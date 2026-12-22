@@ -18,7 +18,7 @@ function money(cents: number): string {
  * entries and its balance. `path` is where the app mounted the ledger's
  * router, and each account links to its page under it.
  */
-<template name="AccountList" (
+<AccountList (
   balances: AccountBalance[],
   path: string = "/ledger",
 )>
@@ -46,4 +46,4 @@ function money(cents: number): string {
       </tbody>
     </table>
   </Table>
-</template>
+</AccountList>
