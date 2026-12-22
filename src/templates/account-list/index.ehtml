@@ -15,8 +15,8 @@ function money(cents: number): string {
 
 /**
  * The chart of accounts as a table: each account, its code, the number of its
- * entries and its balance. `path` is where the app mounted the ledger's
- * router, and each account links to its page under it.
+ * entries and its balance. `path` is where the app routes the ledger's
+ * pages, and each account links to its page under it.
  */
 <AccountList (
   balances: AccountBalance[],

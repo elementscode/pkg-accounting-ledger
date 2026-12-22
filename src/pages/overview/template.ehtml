@@ -1,19 +1,189 @@
 import "./style.css";
-import { OverviewViewData } from "../../models";
-import { LedgerNav } from "../../templates/ledger-nav";
-import { OverviewView } from "../../templates/overview-view";
+import type { OverviewData } from "./index";
+import { LiveView, redirect } from "@elements/app";
+import { ButtonLink } from "@elements/ui/button";
+import { Card, CardContent } from "@elements/ui/card";
+import type { ChartConfig } from "@elements/ui/chart";
+import { AreaChart } from "@elements/ui/chart-area";
+import { Icon } from "@elements/ui/icon";
+import { transactionUrl } from "../../accounts";
+import { sourcesAndUses } from "../../cash-sources";
+import { journalUrl } from "../../filter";
+import { Account, JournalLine } from "../../models";
+import { headline, recentTransactions, transactionCount } from "../../overview";
+import { CashSources } from "../../templates/cash-sources";
+import {
+  Statements,
+  cashDayUrl,
+  cashPoints,
+  periodLabel,
+  statementsOf,
+} from "../../statement-rows";
 
-<html lang="en" (
-  data: OverviewViewData,
+const CASH_CHART: ChartConfig = {
+  cash: { label: "Cash", color: "var(--chart-1)" },
+};
+
+const compactDollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+});
+
+const wholeDollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 0,
+});
+
+function axisDollars(value: number): string {
+  return compactDollars.format(value);
+}
+
+function tooltipDollars(value: unknown): string {
+  return wholeDollars.format(Number(value));
+}
+
+function all(journal: LiveView<JournalLine>, accounts: Account[]): Statements {
+  return statementsOf(accounts, journal.map((line) => line));
+}
+
+/* A click on the cash chart opens the cash entries of that day. */
+function openCashDay(journal: LiveView<JournalLine>, accounts: Account[], path: string, index: number): void {
+  const point = cashPoints(accounts, journal.map((line) => line))[index];
+
+  if (point) {
+    redirect(cashDayUrl(point, `${path}/`, path));
+  }
+}
+
+function journalSummary(journal: LiveView<JournalLine>): string {
+  const count = transactionCount(journal.map((line) => line));
+
+  if (count === 1) {
+    return "1 transaction";
+  }
+
+  return `${count} transactions`;
+}
+
+<Stat (
+  label: string,
+  value: string,
+  href: string,
 )>
-  <head>
-    <title>Ledger</title>
-    <meta name="description" content="Cash, revenue and net income, with the journal and the financial statements.">
-  </head>
-  <body>
-    <main class="container stack is-xl">
-      <LedgerNav path={data.path} active="overview" />
-      <OverviewView {data} />
-    </main>
-  </body>
-</html>
+  <Card>
+    <CardContent>
+      <div class="stack is-xs">
+        <p class="eyebrow">{label}</p>
+        <p class="ledger-overview-stat-value">
+          <a class="ledger-overview-stat-link" {href}>{value}</a>
+        </p>
+      </div>
+    </CardContent>
+  </Card>
+</Stat>
+
+/**
+ * The overview: cash, revenue, net income and liabilities, the cash chart,
+ * the latest transactions, and the sources and uses of cash. data is what
+ * load() returns.
+ */
+<Overview (
+  data: OverviewData,
+)>
+  <div class="ledger-overview stack is-xl">
+    <header class="stack is-xs">
+      <h1>Overview</h1>
+      <p class="lede">{periodLabel(data.journal.map((line) => line))}</p>
+    </header>
+
+    <div class="ledger-overview-stats">
+      <Stat
+        label="Cash"
+        value={headline(all(data.journal, data.accounts).flow.closingCashCents)}
+        href={journalUrl({ kinds: ["cash"], back: `${data.path}/` }, data.path)}
+      />
+
+      <Stat
+        label="Revenue"
+        value={headline(all(data.journal, data.accounts).income.totalRevenueCents)}
+        href={journalUrl({ kinds: ["income"], back: `${data.path}/` }, data.path)}
+      />
+
+      <Stat
+        label="Net income"
+        value={headline(all(data.journal, data.accounts).income.netIncomeCents)}
+        href={journalUrl({ kinds: ["income", "cogs", "expense"], back: `${data.path}/` }, data.path)}
+      />
+
+      <Stat
+        label="Liabilities"
+        value={headline(all(data.journal, data.accounts).sheet.totalLiabilitiesCents)}
+        href={journalUrl({ kinds: ["liability"], back: `${data.path}/` }, data.path)}
+      />
+    </div>
+
+    <div class="ledger-overview-panels">
+      <Card title="Cash at the end of each day">
+        <ButtonLink slot="action" href={`${data.path}/statements`} variant="link">
+          Statements
+          <Icon name="arrow-right" />
+        </ButtonLink>
+
+        <CardContent>
+          <AreaChart
+            data={cashPoints(data.accounts, data.journal.map((line) => line))}
+            config={CASH_CHART}
+            x="day"
+            fill="gradient"
+            label="Cash at the end of each day"
+            valueAxis={{ tickFormatter: axisDollars }}
+            tooltip={{ formatter: tooltipDollars }}
+            onItemClick={(index: number) => openCashDay(data.journal, data.accounts, data.path, index)}
+          />
+        </CardContent>
+      </Card>
+
+      <Card title="Latest transactions" description={journalSummary(data.journal)}>
+        <ButtonLink slot="action" href={`${data.path}/journal`} variant="link">
+          Journal
+          <Icon name="arrow-right" />
+        </ButtonLink>
+
+        <CardContent>
+          <table class="ledger-overview-recent" aria-label="Latest transactions">
+            <tbody>
+              <tr e:for={recent of recentTransactions(data.journal.map((line) => line), 6)}>
+                <td class="ledger-overview-quiet">{recent.day}</td>
+                <th scope="row">
+                  <a class="link-action" href={transactionUrl(recent.reference, data.path)}>{recent.memo}</a>
+                </th>
+                <td>{recent.amount}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <p e:if={data.journal.length === 0} class="ledger-overview-quiet">No transactions yet.</p>
+        </CardContent>
+      </Card>
+    </div>
+
+    <Card
+      title="Sources and uses of cash"
+      titleId="sources-title"
+      description="Where cash came from and where it went."
+    >
+      <CardContent>
+        <CashSources
+          cash={sourcesAndUses(
+            data.accounts,
+            data.journal.map((line) => line),
+            undefined,
+            "/#sources-title",
+          )}
+        />
+      </CardContent>
+    </Card>
+  </div>
+</Overview>

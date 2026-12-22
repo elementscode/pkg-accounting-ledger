@@ -25,11 +25,10 @@ statement.
 ## The `index.ts` edits
 
 The `configure` call goes in the app's `setup/packages.ts`, which every process runs: the web server, the job
-worker and tests. The routes go in `index.ts`.
+worker and tests. The routes go in `index.ts`, one for each page the app adds (see Pages).
 
 ```ts
 import * as ledger from "@elements/ledger";
-import { router } from "@elements/ledger/router";
 
 ledger.configure(config.ledger, {
   authorize: (action) => {
@@ -52,8 +51,6 @@ ledger.configure(config.ledger, {
     return suggestAccount(transaction, accounts);
   },
 });
-
-app.route("/ledger/*", router);
 ```
 
 ```jsoc config.jsoc
@@ -68,7 +65,7 @@ ledger: {
 function configure(opts?: LedgerOptions, hooks?: LedgerHooks): void;
 
 interface LedgerOptions {
-  path?: string; // where the app mounts ledger.router, "/ledger" by default
+  path?: string; // the path the app routes the ledger's pages under, "/ledger" by default
 }
 
 interface LedgerHooks {
@@ -97,7 +94,7 @@ interface LedgerHooks {
 
 | `LedgerAction` | Allows | Functions that pass it to `authorize` |
 |---|---|---|
-| `Read` | Opening the ledger's pages, which read the accounts, the journal, the statements, the imports and the rules. | `overviewPage`, `journalPage`, `transactionPage`, `accountsPage`, `accountPage`, `statementsPage`, `comparePage`, `reviewPage`, `rulesPage` |
+| `Read` | Opening the ledger's pages, which read the accounts, the journal, the statements, the imports and the rules. | The `load` function of every page |
 | `Post` | Starting a transaction, changing its date and memo, and adding, changing or deleting a journal line. | `createTransaction`, `saveTransaction`, and the `insert`, `update` and `delete` of the `journal` LiveTable |
 | `ManageAccounts` | Adding an account, changing an account, and saving a chart of accounts. | `saveAccount`, `saveChart` |
 | `Approve` | Approving imported transactions, which posts their journal entries. | `approveImport`, `approveImports`, `approveAtOrAbove` |
@@ -131,47 +128,74 @@ interface Classification {
 
 ## Pages
 
-Each page is one View template and one page function. The page function
-calls `authorize(LedgerAction.Read)`, reads the request and returns the object the View takes
-as its `data` attribute. The package's own page renders the View with a row
-of links above it. An app with its own layout renders the View in its own
-page:
+The package has no router and no `<html>` page. Each page is a folder under
+`src/pages` with two files. `index.ts` exports the page's data type and a
+default `load(req, res)` function, which calls `authorize(LedgerAction.Read)`,
+reads the request and returns the data. `template.ehtml` exports one template
+that takes the data as its `data` attribute and renders the content of the
+page. The app adds a page of its own for each ledger page it uses, with its
+own `<html>`, title and layout:
 
 ```ts
-// app/pages/journal/index.ts
+// app/pages/books/journal/index.ts
+import { Request, Response } from "@elements/app";
+import load from "@elements/ledger/pages/journal";
+import html from "./template";
+
 export default function route(req: Request, res: Response) {
-  return new html({ shell: shellOf(req), data: ledger.journalPage(req) });
+  return new html({
+    data: load(req, res),
+  });
 }
 ```
 
 ```ehtml
-// app/pages/journal/template.ehtml
-import { JournalView } from "@elements/ledger/templates/journal-view";
+// app/pages/books/journal/template.ehtml
+import type { JournalData } from "@elements/ledger/pages/journal";
+import { Journal } from "@elements/ledger/pages/journal/template";
+import { SiteLayout } from "#app/shared/templates/site-layout";
 
-<SiteLayout {shell}>
-  <JournalView {data} />
-</SiteLayout>
+<html lang="en" (
+  data: JournalData,
+)>
+  <head>
+    <title>{data.title}</title>
+  </head>
+  <body>
+    <SiteLayout>
+      <Journal {data} />
+    </SiteLayout>
+  </body>
+</html>
 ```
 
-| Route under `path` | View | Import | Page function |
-|---|---|---|---|
-| `/` | `OverviewView` | `@elements/ledger/templates/overview-view` | `overviewPage(req)` |
-| `/journal` | `JournalView` | `@elements/ledger/templates/journal-view` | `journalPage(req)` |
-| `/transactions/:reference` | `TransactionView` | `@elements/ledger/templates/transaction-view` | `transactionPage(req)` |
-| `/accounts` | `AccountsView` | `@elements/ledger/templates/accounts-view` | `accountsPage(req)` |
-| `/accounts/:code` | `AccountView` | `@elements/ledger/templates/account-view` | `accountPage(req)` |
-| `/statements` | `StatementsView` | `@elements/ledger/templates/statements-view` | `statementsPage(req)` |
-| `/statements/compare` | `CompareView` | `@elements/ledger/templates/compare-view` | `comparePage(req)` |
-| `/review` | `ReviewView` | `@elements/ledger/templates/review-view` | `reviewPage(req)` |
-| `/rules` | `RulesView` | `@elements/ledger/templates/rules-view` | `rulesPage(req)` |
+```ts
+// index.ts
+import journal from "#app/pages/books/journal";
 
-The data type of each View is exported from `@elements/ledger/models`:
-`OverviewViewData`, `JournalViewData`, `TransactionViewData`,
-`AccountsViewData`, `AccountViewData`, `StatementsViewData`,
-`CompareViewData`, `ReviewViewData`, `RulesViewData`.
+app.route("/books/journal", journal);
+```
 
-A View links to the other pages at `path`, so an app that renders the Views
-in its own pages routes them at the same paths under `path`.
+The import of a page is `@elements/ledger/pages/<folder>` for `load` and the
+data type, and `@elements/ledger/pages/<folder>/template` for the template.
+`load` has the signature of a route, so it can call `redirect()`, throw a
+not-found error, or set a status, cookie or header. Every `load` returns
+`title`, the title of the page, and `path`.
+
+| Page folder | Template | Data type | Route under `path` | What `load` checks and reads |
+|---|---|---|---|---|
+| `overview` | `<Overview>` | `OverviewData` | `/` | `Read`. |
+| `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries: `account`, `kinds`, `from`, `to`, `back`. |
+| `transaction` | `<Transaction>` | `TransactionData` | `/transactions/:reference` | `Read`. Throws a not-found error when no transaction has `req.params.reference`. |
+| `accounts` | `<Accounts>` | `AccountsData` | `/accounts` | `Read`. |
+| `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. Throws a not-found error when no account has `req.params.code`. |
+| `statements` | `<Statements>` | `StatementsData` | `/statements` | `Read`. The query picks the period: `span` and `period`. |
+| `compare` | `<Compare>` | `CompareData` | `/statements/compare` | `Read`. The `span` query is `month` or `quarter`. |
+| `review` | `<Review>` | `ReviewData` | `/review` | `Read`. |
+| `rules` | `<Rules>` | `RulesData` | `/rules` | `Read`. |
+
+Each template links to the other pages at these paths under `path`, so the
+app routes its pages at the same paths.
 
 Smaller templates an app can use in its own page:
 

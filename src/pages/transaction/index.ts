@@ -1,7 +1,54 @@
-import { Request, Response } from "@elements/app";
-import { transactionPage } from "../../pages";
-import html from "./template";
+import { LiveView, Request, Response } from "@elements/app";
+import { authorize, ledgerOptions } from "../../configure";
+import { ownPage } from "../../filter";
+import { Account, JournalLine, LedgerAction, Transaction } from "../../models";
+import { findTransaction, journal, listAccounts } from "../../services";
 
-export default function route(req: Request, res: Response) {
-  return new html({ data: transactionPage(req) });
+/** What the page of one transaction shows. path is where the app routes the ledger's pages. */
+export interface TransactionData {
+  title: string;
+  path: string;
+  transaction: Transaction;
+  accounts: Account[];
+  lines: LiveView<JournalLine>;
+
+  /** The page the transaction was opened from. */
+  back: string;
+}
+
+/* The page a transaction was opened from: a page of this app, or the
+   journal when the request names none. */
+function cameFrom(value: unknown, path: string): string {
+  const back = ownPage(value);
+
+  if (back === "") {
+    return `${path}/journal`;
+  }
+
+  return back;
+}
+
+/**
+ * Loads the page of one transaction. It reads the reference from
+ * req.params.reference and the page to return to from the back query, and
+ * throws a not-found error when no transaction has that reference. It has a
+ * route's signature, so it can call redirect() or set a status, cookie or
+ * header.
+ *
+ * @server
+ */
+export default function load(req: Request, res: Response): TransactionData {
+  authorize(LedgerAction.Read);
+
+  const path = ledgerOptions().path;
+  const transaction = findTransaction(req.params.reference);
+
+  return {
+    title: "Transaction",
+    path,
+    transaction,
+    accounts: listAccounts(),
+    lines: journal.view({ transactionId: transaction.id }),
+    back: cameFrom(req.query.back, path),
+  };
 }

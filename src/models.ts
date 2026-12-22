@@ -308,69 +308,15 @@ export interface JournalFilter {
   back: string;
 }
 
-/**
- * The attributes of each View template, as its page function returns them.
- * path is where the app mounted the ledger's router. Every link in a View
- * starts with it.
- */
-export interface OverviewViewData {
-  path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
-}
-
-export interface JournalViewData {
-  path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
-  filter: JournalFilter;
-}
-
-export interface TransactionViewData {
-  path: string;
-  transaction: Transaction;
-  accounts: Account[];
-  lines: LiveView<JournalLine>;
-
-  /** The page the transaction was opened from. */
-  back: string;
-}
-
-export interface AccountsViewData {
-  path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
-}
-
-export interface AccountViewData {
-  path: string;
-  account: Account;
-  journal: LiveView<JournalLine>;
-}
-
 /** The span the statements show, and which quarter or month of it by id. */
 export interface StatementsChoice {
   span: "ytd" | "quarter" | "month";
   period: string;
 }
 
-export interface StatementsViewData {
-  path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
-  view: StatementsChoice;
-}
-
 /** How long each column of a comparison covers. */
 export interface CompareChoice {
   span: "month" | "quarter";
-}
-
-export interface CompareViewData {
-  path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
-  view: CompareChoice;
 }
 
 /**
@@ -470,16 +416,4 @@ export interface Approved {
   importId: string;
   transactionId: string;
   rule?: Rule;
-}
-
-export interface ReviewViewData {
-  path: string;
-  accounts: Account[];
-  imports: PendingImport[];
-}
-
-export interface RulesViewData {
-  path: string;
-  accounts: Account[];
-  rules: Rule[];
 }

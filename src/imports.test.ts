@@ -16,8 +16,8 @@ import {
 import { Account, Classification, ImportedTransaction } from "./models";
 import { derivePattern } from "./patterns";
 import { addAccounts, findAccount, ledgerBalance, listAccounts } from "./services";
-import { ReviewView } from "./templates/review-view";
-import { RulesView } from "./templates/rules-view";
+import { Review } from "./pages/review/template";
+import { Rules } from "./pages/rules/template";
 
 const CHART = [
   { code: "1010", name: "Checking", kind: "asset" as const },
@@ -320,8 +320,8 @@ test("imports", () => {
     importTransaction(bank("TX1001", "AWS Monthly Bill", -89983));
     saveRule({ pattern: "ACME PAYROLL", accountId: findAccount("6200").id });
 
-    const review = new ReviewView({
-      data: { path: "/books", accounts: listAccounts(), imports: listPendingImports() },
+    const review = new Review({
+      data: { title: "Review", path: "/books", accounts: listAccounts(), imports: listPendingImports() },
     }).toHtml();
 
     assert(review.includes("AWS Monthly Bill"), "the description is not listed");
@@ -330,8 +330,8 @@ test("imports", () => {
     assert(review.includes("AWS is cloud hosting"), "the reason is not listed");
     assert(review.includes("href='/books/rules'"), "no link to the rules");
 
-    const rules = new RulesView({
-      data: { path: "/books", accounts: listAccounts(), rules: listRules() },
+    const rules = new Rules({
+      data: { title: "Rules", path: "/books", accounts: listAccounts(), rules: listRules() },
     }).toHtml();
 
     assert(rules.includes("ACME PAYROLL"), "the rule is not listed");

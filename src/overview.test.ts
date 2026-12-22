@@ -2,7 +2,7 @@ import { test, assert, equal } from "@elements/app";
 import { JournalLine } from "./models";
 import { journal, listAccounts } from "./services";
 import { headline, money, recentTransactions, transactionCount } from "./overview";
-import { OverviewView } from "./templates/overview-view";
+import { Overview } from "./pages/overview/template";
 import { seedChart } from "./test-chart";
 
 function entry(
@@ -46,8 +46,8 @@ test("overview", () => {
   test("the overview links to the journal and the statements", () => {
     seedChart();
 
-    const page = new OverviewView({
-      data: { path: "/books", accounts: listAccounts(), journal: journal.view() },
+    const page = new Overview({
+      data: { title: "Ledger", path: "/books", accounts: listAccounts(), journal: journal.view() },
     }).toHtml();
 
     assert(page.includes("href='/books/journal'"), "no link to the journal");

@@ -1,25 +1,25 @@
-import { ForbiddenError, Request, test, assert, equal, throws } from "@elements/app";
+import { ForbiddenError, Request, Response, test, assert, equal, throws } from "@elements/app";
 import { configure } from "./configure";
 import { approveAtOrAbove, approveImport, approveImports, deleteRule, saveRule } from "./imports";
 import { JournalLine, LedgerAction, Transaction } from "./models";
-import {
-  accountPage,
-  accountsPage,
-  comparePage,
-  journalPage,
-  overviewPage,
-  reviewPage,
-  rulesPage,
-  statementsPage,
-  transactionPage,
-} from "./pages";
+import accountLoad from "./pages/account";
+import accountsLoad from "./pages/accounts";
+import compareLoad from "./pages/compare";
+import journalLoad from "./pages/journal";
+import overviewLoad from "./pages/overview";
+import reviewLoad from "./pages/review";
+import rulesLoad from "./pages/rules";
+import statementsLoad from "./pages/statements";
+import transactionLoad from "./pages/transaction";
 import { createTransaction, journal, saveAccount, saveChart, saveTransaction } from "./services";
 
 const NO_ID = "00000000-0000-4000-8000-000000000000";
 
-/* A request with no params and no query. A refused page function throws
-   before it reads either. */
+/* A request with no params and no query, and a response nothing reads. A
+   refused load function throws before it reads either. */
 const REQUEST = { params: {}, query: {} } as unknown as Request;
+
+const RESPONSE = {} as unknown as Response;
 
 const TRANSACTION: Transaction = { id: NO_ID, reference: "TX-0001", postedOn: "2026-12-18", memo: "Stripe sale" };
 
@@ -47,15 +47,15 @@ const ACTIONS = [
    authorize hook. */
 const GUARDED: Record<LedgerAction, Record<string, () => unknown>> = {
   [LedgerAction.Read]: {
-    overviewPage: () => overviewPage(REQUEST),
-    journalPage: () => journalPage(REQUEST),
-    transactionPage: () => transactionPage(REQUEST),
-    accountsPage: () => accountsPage(REQUEST),
-    accountPage: () => accountPage(REQUEST),
-    statementsPage: () => statementsPage(REQUEST),
-    comparePage: () => comparePage(REQUEST),
-    reviewPage: () => reviewPage(REQUEST),
-    rulesPage: () => rulesPage(REQUEST),
+    "overview load": () => overviewLoad(REQUEST, RESPONSE),
+    "journal load": () => journalLoad(REQUEST, RESPONSE),
+    "transaction load": () => transactionLoad(REQUEST, RESPONSE),
+    "accounts load": () => accountsLoad(REQUEST, RESPONSE),
+    "account load": () => accountLoad(REQUEST, RESPONSE),
+    "statements load": () => statementsLoad(REQUEST, RESPONSE),
+    "compare load": () => compareLoad(REQUEST, RESPONSE),
+    "review load": () => reviewLoad(REQUEST, RESPONSE),
+    "rules load": () => rulesLoad(REQUEST, RESPONSE),
   },
 
   [LedgerAction.Post]: {
@@ -85,7 +85,7 @@ const GUARDED: Record<LedgerAction, Record<string, () => unknown>> = {
 
 /* One call of each action that returns when the hook allows it. */
 const ALLOWED: Record<LedgerAction, () => unknown> = {
-  [LedgerAction.Read]: () => rulesPage(REQUEST),
+  [LedgerAction.Read]: () => rulesLoad(REQUEST, RESPONSE),
   [LedgerAction.Post]: () => createTransaction(),
   [LedgerAction.ManageAccounts]: () => saveChart([]),
   [LedgerAction.Approve]: () => approveImports([]),
@@ -124,7 +124,7 @@ function refusesOnly(refused: LedgerAction): void {
 }
 
 test("authorize", () => {
-  test("a hook that refuses Read refuses every page function and nothing else", () => {
+  test("a hook that refuses Read refuses every page's load function and nothing else", () => {
     refusesOnly(LedgerAction.Read);
   });
 

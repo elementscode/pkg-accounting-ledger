@@ -1,14 +1,14 @@
 import { test, assert } from "@elements/app";
 import { findAccount, journal, post } from "./services";
-import { AccountView } from "./templates/account-view";
+import { Account } from "./pages/account/template";
 import { seedChart } from "./test-chart";
 
 test("account", () => {
   test("the page names the account and lists its entries under a running balance", () => {
     seedChart();
 
-    const page = new AccountView({
-      data: { path: "/books", account: findAccount("1000"), journal: journal.view() },
+    const page = new Account({
+      data: { title: "Account", path: "/books", account: findAccount("1000"), journal: journal.view() },
     }).toHtml();
 
     assert(page.includes("<h1>Operating Bank</h1>"), "the page is headed by the account");
@@ -28,8 +28,8 @@ test("account", () => {
       ],
     });
 
-    const page = new AccountView({
-      data: { path: "/books", account: findAccount("1000"), journal: journal.view() },
+    const page = new Account({
+      data: { title: "Account", path: "/books", account: findAccount("1000"), journal: journal.view() },
     }).toHtml();
 
     assert(page.includes("?back=%2Fbooks%2Faccounts%2F1000"), "a reference carries the way back");

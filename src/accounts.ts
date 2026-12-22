@@ -33,7 +33,7 @@ export function kindName(kind: AccountKind): string {
 
 /**
  * The page of one account: its entries with a running balance. path is
- * where the app mounted the ledger's router.
+ * where the app routes the ledger's pages.
  */
 export function accountUrl(code: string, path: string = "/ledger"): string {
   return `${path}/accounts/${code}`;

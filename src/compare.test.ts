@@ -9,7 +9,7 @@ import {
 } from "./comparison";
 import { Account, JournalLine } from "./models";
 import { journal, listAccounts } from "./services";
-import { CompareView } from "./templates/compare-view";
+import { Compare } from "./pages/compare/template";
 import { seedChart } from "./test-chart";
 
 const ACCOUNTS: Account[] = [
@@ -119,8 +119,9 @@ test("compare", () => {
   test("the page draws the three statements", () => {
     seedChart();
 
-    const page = new CompareView({
+    const page = new Compare({
       data: {
+        title: "Compare",
         path: "/books",
         accounts: listAccounts(),
         journal: journal.view(),

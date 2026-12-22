@@ -1,1 +1,10 @@
-@import "../page.css";
+@layer templates {
+  /* The title on one side and the length of a column on the other. */
+  .ledger-compare-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+}

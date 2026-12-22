@@ -48,7 +48,7 @@ export function ownPage(value: unknown): string {
 
 /**
  * The journal url that shows the entries of a filter. path is where the app
- * mounted the ledger's router.
+ * routes the ledger's pages.
  */
 export function journalUrl(filter: Partial<JournalFilter>, path: string = "/ledger"): string {
   const parts: string[] = [];

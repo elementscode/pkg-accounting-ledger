@@ -26,17 +26,6 @@ export {
   saveRule,
 } from "./imports";
 export {
-  accountPage,
-  accountsPage,
-  comparePage,
-  journalPage,
-  overviewPage,
-  reviewPage,
-  rulesPage,
-  statementsPage,
-  transactionPage,
-} from "./pages";
-export {
   SavedAccount,
   accountBalances,
   addAccounts,

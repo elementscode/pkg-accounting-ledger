@@ -2,7 +2,7 @@ import { test, assert, equal } from "@elements/app";
 import { balanceByDay, chartOfAccounts, register } from "./accounts";
 import { Account, JournalLine } from "./models";
 import { journal, listAccounts } from "./services";
-import { AccountsView } from "./templates/accounts-view";
+import { Accounts } from "./pages/accounts/template";
 import { seedChart } from "./test-chart";
 
 const BANK: Account = { id: "bank", code: "1000", name: "Operating Bank", kind: "asset" };
@@ -92,8 +92,8 @@ test("accounts", () => {
   test("the page lists each account with a link to its register", () => {
     seedChart();
 
-    const page = new AccountsView({
-      data: { path: "/books", accounts: listAccounts(), journal: journal.view() },
+    const page = new Accounts({
+      data: { title: "Accounts", path: "/books", accounts: listAccounts(), journal: journal.view() },
     }).toHtml();
 
     assert(page.includes("<h1>Accounts</h1>"), "the page has its heading");

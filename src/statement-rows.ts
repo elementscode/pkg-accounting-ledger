@@ -93,7 +93,7 @@ interface Days {
   /** The address of the statement, which the journal offers as its way back. */
   back?: string;
 
-  /** Where the app mounted the ledger's router. */
+  /** Where the app routes the ledger's pages. */
   path: string;
 }
 

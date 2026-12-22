@@ -8,7 +8,7 @@ import {
   saveTransaction,
 } from "./services";
 import { toDisplay } from "./models";
-import { TransactionView } from "./templates/transaction-view";
+import { Transaction } from "./pages/transaction/template";
 import { seedChart } from "./test-chart";
 import {
   defaultAccount,
@@ -188,8 +188,9 @@ test("transaction", () => {
       createdAt: new Date(),
     });
 
-    const page = new TransactionView({
+    const page = new Transaction({
       data: {
+        title: "Transaction",
         path: "/books",
         transaction,
         accounts: listAccounts(),
