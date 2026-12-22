@@ -399,3 +399,69 @@ export interface ImportResult {
   transactionId?: string;
   importId?: string;
 }
+
+/** A saved rule: a description pattern and the account it maps to. */
+export interface Rule {
+  id: string;
+
+  /** The text looked for in a description, compared without regard to case. */
+  pattern: string;
+
+  /** contains matches the pattern anywhere in a description. exact matches all of it. */
+  kind: "contains" | "exact";
+  accountId: string;
+}
+
+/** A rule to save. With an id it changes that rule. */
+export interface SavedRule {
+  id?: string;
+  pattern: string;
+  kind?: "contains" | "exact";
+  accountId: string;
+}
+
+/**
+ * An imported transaction that is not posted yet. accountId, confidence and
+ * reason are the suggestion of the classify hook, and are null and "" when
+ * there is none. newAccount is an account the hook proposed.
+ */
+export interface PendingImport extends ImportedTransaction {
+  id: string;
+  status: "pending" | "review";
+  accountId: string | null;
+  confidence: number | null;
+  reason: string;
+  newAccount: NewAccount | null;
+}
+
+/**
+ * How a person approves an import. With nothing set, the suggestion is
+ * approved as it is. accountId picks another account. createNewAccount
+ * creates the proposed account and posts to it. pattern is the rule to save
+ * when the account differs from the suggestion: left out, it is derived
+ * from the description, and "" saves no rule.
+ */
+export interface Approval {
+  accountId?: string;
+  createNewAccount?: boolean;
+  pattern?: string;
+}
+
+/** What approving an import did: the ledger transaction, and the rule it saved if any. */
+export interface Approved {
+  importId: string;
+  transactionId: string;
+  rule?: Rule;
+}
+
+export interface ReviewViewData {
+  path: string;
+  accounts: Account[];
+  imports: PendingImport[];
+}
+
+export interface RulesViewData {
+  path: string;
+  accounts: Account[];
+  rules: Rule[];
+}

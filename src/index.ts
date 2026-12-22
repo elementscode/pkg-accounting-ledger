@@ -7,6 +7,22 @@ export * from "./statement-rows";
 export * from "./comparison";
 export * from "./cash-sources";
 export * from "./overview";
+export * from "./patterns";
+export {
+  ImportOptions,
+  approveAtOrAbove,
+  approveImport,
+  approveImports,
+  classifyPending,
+  deleteRule,
+  importTransaction,
+  importTransaction as import,
+  importTransactions,
+  listPendingImports,
+  listRules,
+  matchRule,
+  saveRule,
+} from "./imports";
 export {
   accountPage,
   accountsPage,
