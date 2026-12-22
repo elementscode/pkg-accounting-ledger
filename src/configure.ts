@@ -1,3 +1,4 @@
+import { ForbiddenError } from "@elements/app";
 import { Account, Classification, ImportedTransaction } from "./models";
 
 /**
@@ -64,7 +65,7 @@ export function ledgerOptions(): Required<LedgerOptions> {
  */
 export function authorize(): void {
   if (!hooks.authorize) {
-    throw new Error("@elements/ledger: pass an authorize function to ledger.configure() to allow access.");
+    throw new ForbiddenError("@elements/ledger: pass an authorize function to ledger.configure() to allow access.");
   }
 
   hooks.authorize();
