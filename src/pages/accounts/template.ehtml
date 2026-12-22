@@ -1,0 +1,22 @@
+import { AccountBalance } from "../../models";
+import { AccountList } from "../../templates/account-list";
+
+<html lang="en" class="page-ledger-accounts" (
+  balances: AccountBalance[],
+  path: string = "/ledger",
+)>
+  <head>
+    <title>Accounts</title>
+    <meta name="description" content="The chart of accounts: every account and its balance.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <header class="stack is-xs">
+        <p class="eyebrow">Chart of accounts</p>
+        <h1>Accounts</h1>
+      </header>
+
+      <AccountList {balances} {path} />
+    </main>
+  </body>
+</html>
