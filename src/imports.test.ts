@@ -15,6 +15,8 @@ import {
 import { Account, Classification, ImportedTransaction } from "./models";
 import { derivePattern } from "./patterns";
 import { addAccounts, findAccount, ledgerBalance, listAccounts } from "./services";
+import { ReviewView } from "./templates/review-view";
+import { RulesView } from "./templates/rules-view";
 
 const CHART = [
   { code: "1010", name: "Checking", kind: "asset" as const },
@@ -309,5 +311,29 @@ test("imports", () => {
 
     equal(approveImports([listPendingImports()[0].id]).length, 1);
     equal(ledgerBalance("6120", "2026-12-31"), 900);
+  });
+
+  test("the review page lists each waiting import with its suggestion, and the rules page each rule", () => {
+    setUp(hosting);
+
+    importTransaction(bank("TX1001", "AWS Monthly Bill", -89983));
+    saveRule({ pattern: "ACME PAYROLL", accountId: findAccount("6200").id });
+
+    const review = new ReviewView({
+      data: { path: "/books", accounts: listAccounts(), imports: listPendingImports() },
+    }).toHtml();
+
+    assert(review.includes("AWS Monthly Bill"), "the description is not listed");
+    assert(review.includes("($899.83)"), "the amount is not listed");
+    assert(review.includes("97%"), "the confidence is not listed");
+    assert(review.includes("AWS is cloud hosting"), "the reason is not listed");
+    assert(review.includes("href='/books/rules'"), "no link to the rules");
+
+    const rules = new RulesView({
+      data: { path: "/books", accounts: listAccounts(), rules: listRules() },
+    }).toHtml();
+
+    assert(rules.includes("ACME PAYROLL"), "the rule is not listed");
+    assert(rules.includes("1 rule"), "the rules are not counted");
   });
 });

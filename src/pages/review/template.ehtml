@@ -1,0 +1,19 @@
+import "./style.css";
+import { ReviewViewData } from "../../models";
+import { LedgerNav } from "../../templates/ledger-nav";
+import { ReviewView } from "../../templates/review-view";
+
+<html lang="en" (
+  data: ReviewViewData,
+)>
+  <head>
+    <title>Review imports</title>
+    <meta name="description" content="Imported transactions waiting for an account.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <LedgerNav path={data.path} active="review" />
+      <ReviewView {data} />
+    </main>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+import "./style.css";
+import { RulesViewData } from "../../models";
+import { LedgerNav } from "../../templates/ledger-nav";
+import { RulesView } from "../../templates/rules-view";
+
+<html lang="en" (
+  data: RulesViewData,
+)>
+  <head>
+    <title>Rules</title>
+    <meta name="description" content="The rules that map a description to an account.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <LedgerNav path={data.path} active="rules" />
+      <RulesView {data} />
+    </main>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 import { Request } from "@elements/app";
 import { authorize, ledgerOptions } from "./configure";
 import { ownPage, parseFilter } from "./filter";
+import { listPendingImports, listRules } from "./imports";
 import { parseCompareSpan } from "./comparison";
 import {
   AccountViewData,
@@ -8,6 +9,8 @@ import {
   CompareViewData,
   JournalViewData,
   OverviewViewData,
+  ReviewViewData,
+  RulesViewData,
   StatementsViewData,
   TransactionViewData,
 } from "./models";
@@ -152,5 +155,35 @@ export function comparePage(req: Request): CompareViewData {
     accounts: listAccounts(),
     journal: journal.view(),
     view: { span: parseCompareSpan(req.query.span) },
+  };
+}
+
+/**
+ * The imports waiting for a person, for ReviewView.
+ *
+ * @server
+ */
+export function reviewPage(req: Request): ReviewViewData {
+  authorize();
+
+  return {
+    path: ledgerOptions().path,
+    accounts: listAccounts(),
+    imports: listPendingImports(),
+  };
+}
+
+/**
+ * The saved rules, for RulesView.
+ *
+ * @server
+ */
+export function rulesPage(req: Request): RulesViewData {
+  authorize();
+
+  return {
+    path: ledgerOptions().path,
+    accounts: listAccounts(),
+    rules: listRules(),
   };
 }
