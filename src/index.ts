@@ -3,7 +3,19 @@ export * from "./models";
 export * from "./accounts";
 export * from "./filter";
 export * from "./statements";
-export { accountPage, accountsPage, journalPage, transactionPage } from "./pages";
+export * from "./statement-rows";
+export * from "./comparison";
+export * from "./cash-sources";
+export * from "./overview";
+export {
+  accountPage,
+  accountsPage,
+  comparePage,
+  journalPage,
+  overviewPage,
+  statementsPage,
+  transactionPage,
+} from "./pages";
 export {
   SavedAccount,
   accountBalances,

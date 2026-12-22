@@ -1,12 +1,17 @@
 import { Request } from "@elements/app";
 import { authorize, ledgerOptions } from "./configure";
 import { ownPage, parseFilter } from "./filter";
+import { parseCompareSpan } from "./comparison";
 import {
   AccountViewData,
   AccountsViewData,
+  CompareViewData,
   JournalViewData,
+  OverviewViewData,
+  StatementsViewData,
   TransactionViewData,
 } from "./models";
+import { parseSpan } from "./statement-rows";
 import { findAccount, findTransaction, journal, listAccounts } from "./services";
 
 /**
@@ -94,5 +99,58 @@ export function accountPage(req: Request): AccountViewData {
     path: ledgerOptions().path,
     account: findAccount(req.params.code),
     journal: journal.view(),
+  };
+}
+
+/**
+ * The overview, for OverviewView.
+ *
+ * @server
+ */
+export function overviewPage(req: Request): OverviewViewData {
+  authorize();
+
+  return {
+    path: ledgerOptions().path,
+    accounts: listAccounts(),
+    journal: journal.view(),
+  };
+}
+
+/**
+ * The financial statements, for StatementsView. The query picks the
+ * period: span is "ytd", "quarter" or "month", and period is the id of one
+ * quarter or month, such as "2026-Q4" or "2026-12".
+ *
+ * @server
+ */
+export function statementsPage(req: Request): StatementsViewData {
+  authorize();
+
+  return {
+    path: ledgerOptions().path,
+    accounts: listAccounts(),
+    journal: journal.view(),
+    view: {
+      span: parseSpan(req.query.span),
+      period: String(req.query.period ?? ""),
+    },
+  };
+}
+
+/**
+ * The statements with a column for each period, for CompareView. The span
+ * query is "month" or "quarter".
+ *
+ * @server
+ */
+export function comparePage(req: Request): CompareViewData {
+  authorize();
+
+  return {
+    path: ledgerOptions().path,
+    accounts: listAccounts(),
+    journal: journal.view(),
+    view: { span: parseCompareSpan(req.query.span) },
   };
 }

@@ -1,0 +1,19 @@
+import "./style.css";
+import { CompareViewData } from "../../models";
+import { LedgerNav } from "../../templates/ledger-nav";
+import { CompareView } from "../../templates/compare-view";
+
+<html lang="en" (
+  data: CompareViewData,
+)>
+  <head>
+    <title>Compare periods</title>
+    <meta name="description" content="The financial statements with a column for each month or quarter.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <LedgerNav path={data.path} active="compare" />
+      <CompareView {data} />
+    </main>
+  </body>
+</html>

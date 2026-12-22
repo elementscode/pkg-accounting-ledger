@@ -1,0 +1,27 @@
+import "./style.css";
+import { StatementRow } from "../../statement-rows";
+
+/**
+ * One statement as it is printed: headings, lines, subtotals and a total.
+ * rows is what incomeRows, balanceRows or cashRows returns. A row with an
+ * href links to the journal entries behind it.
+ */
+<StatementTable (
+  rows: StatementRow[],
+  label: string,
+)>
+  <table class="ledger-statement" aria-label={label}>
+    <tbody>
+      <tr e:for={row of rows} class={`is-${row.level}`}>
+        <th scope="row">
+          <a e:if={row.href !== ""} class="ledger-statement-link" href={row.href}>{row.label}</a>
+          <span e:else>{row.label}</span>
+        </th>
+        <td>
+          <a e:if={row.href !== ""} class="ledger-statement-link" href={row.href}>{row.amount}</a>
+          <span e:else>{row.amount}</span>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</StatementTable>

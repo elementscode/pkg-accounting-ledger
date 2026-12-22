@@ -1,0 +1,48 @@
+import "./style.css";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { Comparison, TOTAL } from "../../comparison";
+
+function totalClass(total: boolean): string {
+  if (total) {
+    return "ledger-comparison-total-column";
+  }
+
+  return "";
+}
+
+/**
+ * One statement with a column for each period, to read across. comparison
+ * is what incomeComparison, balanceComparison or cashComparison returns.
+ */
+<ComparisonTable (
+  comparison: Comparison,
+  label: string,
+)>
+  <Table {label} class="ledger-comparison">
+    <table>
+      <thead>
+        <tr>
+          <TableHead class="ledger-comparison-label">
+            <span class="sr-only">{label}</span>
+          </TableHead>
+          <TableHead
+            e:for={column of comparison.columns}
+            align="end"
+            class={totalClass(column.id === TOTAL)}
+          >
+            {column.label}
+          </TableHead>
+        </tr>
+      </thead>
+      <tbody>
+        <tr e:for={row of comparison.rows} class={`is-${row.level}`}>
+          <TableHead scope="row" class="ledger-comparison-label">{row.label}</TableHead>
+          <TableCell e:for={cell of row.cells} align="end" class={totalClass(cell.total)}>
+            <a e:if={cell.href !== ""} class="ledger-comparison-link" href={cell.href}>{cell.amount}</a>
+            <span e:else>{cell.amount}</span>
+          </TableCell>
+        </tr>
+      </tbody>
+    </table>
+  </Table>
+</ComparisonTable>

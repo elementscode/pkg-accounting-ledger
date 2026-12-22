@@ -1,7 +1,10 @@
 import { Router } from "@elements/app";
 import account from "./pages/account";
 import accounts from "./pages/accounts";
+import compare from "./pages/compare";
 import journal from "./pages/journal";
+import overview from "./pages/overview";
+import statements from "./pages/statements";
 import transaction from "./pages/transaction";
 
 /**
@@ -13,7 +16,10 @@ import transaction from "./pages/transaction";
  */
 export const router: Router = new Router();
 
+router.route("/", overview);
 router.route("/journal", journal);
 router.route("/transactions/:reference", transaction);
 router.route("/accounts", accounts);
 router.route("/accounts/:code", account);
+router.route("/statements", statements);
+router.route("/statements/compare", compare);

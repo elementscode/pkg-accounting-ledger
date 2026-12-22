@@ -1,0 +1,19 @@
+import "./style.css";
+import { StatementsViewData } from "../../models";
+import { LedgerNav } from "../../templates/ledger-nav";
+import { StatementsView } from "../../templates/statements-view";
+
+<html lang="en" (
+  data: StatementsViewData,
+)>
+  <head>
+    <title>Financial statements</title>
+    <meta name="description" content="The income statement, balance sheet and cash flow statement.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <LedgerNav path={data.path} active="statements" />
+      <StatementsView {data} />
+    </main>
+  </body>
+</html>

@@ -1,0 +1,341 @@
+import "./style.css";
+import { LiveView, redirect } from "@elements/app";
+import { Card, CardContent } from "@elements/ui/card";
+import type { ChartConfig } from "@elements/ui/chart";
+import { AreaChart } from "@elements/ui/chart-area";
+import { BarChart } from "@elements/ui/chart-bar";
+import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
+import { sourcesAndUses } from "../../cash-sources";
+import { Account, JournalLine, StatementsChoice, StatementsViewData } from "../../models";
+import { DateRange } from "../../statements";
+import { CashSources } from "../cash-sources";
+import { StatementTable } from "../statement-table";
+import {
+  Span,
+  Statements,
+  balanceRows,
+  cashDayUrl,
+  cashPoints,
+  cashRows,
+  equityMonthUrl,
+  incomeMonthUrl,
+  equityMonths,
+  incomeMonths,
+  incomeRows,
+  chosenPeriod,
+  periodChoices,
+  rangeLabel,
+  statementsOf,
+  statementsUrl,
+} from "../../statement-rows";
+
+const INCOME_CHART: ChartConfig = {
+  revenue: { label: "Revenue", color: "var(--chart-1)" },
+  costs: { label: "Costs", color: "var(--chart-4)" },
+};
+
+const EQUITY_CHART: ChartConfig = {
+  invested: { label: "Invested", color: "var(--chart-1)" },
+  retained: { label: "Earned and kept", color: "var(--chart-3)" },
+};
+
+const CASH_CHART: ChartConfig = {
+  cash: { label: "Cash", color: "var(--chart-1)" },
+};
+
+const wholeDollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 0,
+});
+
+const compactDollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+});
+
+function axisDollars(value: number): string {
+  return compactDollars.format(value);
+}
+
+function tooltipDollars(value: unknown): string {
+  return wholeDollars.format(Number(value));
+}
+
+/* The span the page shows, which quarter or month of it by id, and where
+   the app mounted the ledger's router. */
+interface View extends StatementsChoice {
+  path: string;
+}
+
+function lines(journal: LiveView<JournalLine>): JournalLine[] {
+  return journal.map((line) => line);
+}
+
+function range(journal: LiveView<JournalLine>, view: View): DateRange | undefined {
+  return chosenPeriod(lines(journal), view.span, view.period)?.range;
+}
+
+function all(journal: LiveView<JournalLine>, accounts: Account[], view: View): Statements {
+  return statementsOf(accounts, lines(journal), range(journal, view));
+}
+
+/* The address of the page as it is now, with its span and period. */
+function here(journal: LiveView<JournalLine>, view: View): string {
+  const period = chosenPeriod(lines(journal), view.span, view.period)?.id ?? "";
+
+  return statementsUrl(view.span, period, view.path);
+}
+
+/* The way back to one statement: this page as it is now, at that statement. */
+function backTo(journal: LiveView<JournalLine>, view: View, statement: string): string {
+  return `${here(journal, view)}#${statement}`;
+}
+
+/* A click on a chart opens the journal entries behind what was clicked: a
+   month of income and costs, the position at a month's end, or the cash
+   entries of a day. */
+function openIncomeMonth(journal: LiveView<JournalLine>, accounts: Account[], view: View, index: number): void {
+  const month = incomeMonths(accounts, lines(journal), range(journal, view))[index];
+
+  if (month) {
+    redirect(incomeMonthUrl(month, backTo(journal, view, "income-title"), view.path));
+  }
+}
+
+function openEquityMonth(journal: LiveView<JournalLine>, accounts: Account[], view: View, index: number): void {
+  const month = equityMonths(accounts, lines(journal), range(journal, view))[index];
+
+  if (month) {
+    redirect(equityMonthUrl(month, backTo(journal, view, "balance-title"), view.path));
+  }
+}
+
+function openCashDay(journal: LiveView<JournalLine>, accounts: Account[], view: View, index: number): void {
+  const point = cashPoints(accounts, lines(journal), range(journal, view))[index];
+
+  if (point) {
+    redirect(cashDayUrl(point, backTo(journal, view, "cash-title"), view.path));
+  }
+}
+
+/* The chosen span and period are written into the address, so a reload, a
+   shared link and the Back button from the journal all open the same
+   statements. It replaces the address in place: choosing a period is not a
+   step to go back through. */
+function remember(journal: LiveView<JournalLine>, view: View): void {
+  history.replaceState(null, "", here(journal, view));
+}
+
+/* A new span opens on its latest period: this quarter, or this month.
+   Pressing the span that is already chosen would leave none chosen, so that
+   press is cancelled. */
+function chooseSpan(
+  journal: LiveView<JournalLine>,
+  view: View,
+  span: string,
+  press: { cancel(): void },
+): void {
+  if (span === "") {
+    press.cancel();
+    return;
+  }
+
+  view.span = span as Span;
+  view.period = chosenPeriod(lines(journal), view.span, "")?.id ?? "";
+  remember(journal, view);
+}
+
+function choosePeriod(
+  journal: LiveView<JournalLine>,
+  view: View,
+  period: string,
+  press: { cancel(): void },
+): void {
+  if (period === "") {
+    press.cancel();
+    return;
+  }
+
+  view.period = period;
+  remember(journal, view);
+}
+
+/**
+ * The income statement, balance sheet and cash flow statement of a period,
+ * each beside its chart, with the sources and uses of cash. The period is
+ * the year to date, a quarter or a month. data is what statementsPage(req)
+ * returns.
+ */
+<StatementsView (
+  data: StatementsViewData,
+  private view: View = { span: data.view.span, period: data.view.period, path: data.path },
+)>
+  <div class="ledger-statements stack is-xl">
+    <header class="ledger-statements-header">
+      <div class="stack is-xs">
+        <h1>Financial statements</h1>
+        <p class="lede">{rangeLabel(range(data.journal, view))}</p>
+      </div>
+
+      <div class="ledger-statements-periods">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          spacing={0}
+          value={view.span}
+          label="Length of the period"
+          onValueChange={(span: string, press: { cancel(): void }) =>
+            chooseSpan(data.journal, view, span, press)}
+        >
+          <ToggleGroupItem value="ytd">Year to date</ToggleGroupItem>
+          <ToggleGroupItem value="quarter">Quarterly</ToggleGroupItem>
+          <ToggleGroupItem value="month">Monthly</ToggleGroupItem>
+        </ToggleGroup>
+
+        <ToggleGroup
+          e:if={view.span !== "ytd"}
+          type="single"
+          variant="outline"
+          size="sm"
+          spacing={0}
+          value={chosenPeriod(lines(data.journal), view.span, view.period)?.id ?? ""}
+          label="Period"
+          onValueChange={(chosen: string, press: { cancel(): void }) =>
+            choosePeriod(data.journal, view, chosen, press)}
+        >
+          <ToggleGroupItem e:for={choice of periodChoices(lines(data.journal), view.span)} value={choice.id}>
+            {choice.label}
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+    </header>
+
+    <section class="ledger-statements-section" aria-labelledby="income-title">
+      <Card
+        title="Income statement"
+        titleId="income-title"
+        description="What you earned and what it cost over the period."
+      >
+        <CardContent>
+          <StatementTable
+            rows={incomeRows(
+              all(data.journal, data.accounts, view).income,
+              range(data.journal, view),
+              backTo(data.journal, view, "income-title"),
+              view.path,
+            )}
+            label="Income statement"
+          />
+        </CardContent>
+      </Card>
+
+      <Card title="Revenue and costs by month">
+        <CardContent>
+          <BarChart
+            data={incomeMonths(data.accounts, lines(data.journal), range(data.journal, view))}
+            config={INCOME_CHART}
+            x="month"
+            label="Revenue and costs by month"
+            valueAxis={{ tickFormatter: axisDollars }}
+            tooltip={{ formatter: tooltipDollars }}
+            legend
+            onItemClick={(index: number) => openIncomeMonth(data.journal, data.accounts, view, index)}
+          />
+        </CardContent>
+      </Card>
+    </section>
+
+    <section class="ledger-statements-section" aria-labelledby="balance-title">
+      <Card
+        title="Balance sheet"
+        titleId="balance-title"
+        description="What you have and who has a claim on it, on the last day of the period."
+      >
+        <CardContent>
+          <StatementTable
+            rows={balanceRows(
+              all(data.journal, data.accounts, view).sheet,
+              range(data.journal, view),
+              backTo(data.journal, view, "balance-title"),
+              view.path,
+            )}
+            label="Balance sheet"
+          />
+        </CardContent>
+      </Card>
+
+      <Card title="Equity at the end of each month">
+        <CardContent>
+          <BarChart
+            data={equityMonths(data.accounts, lines(data.journal), range(data.journal, view))}
+            config={EQUITY_CHART}
+            x="month"
+            stack="sign"
+            label="Equity at the end of each month"
+            valueAxis={{ tickFormatter: axisDollars }}
+            tooltip={{ formatter: tooltipDollars }}
+            legend
+            onItemClick={(index: number) => openEquityMonth(data.journal, data.accounts, view, index)}
+          />
+        </CardContent>
+      </Card>
+    </section>
+
+    <section aria-labelledby="sources-title">
+      <Card
+        title="Sources and uses of cash"
+        titleId="sources-title"
+        description="Where cash came from and where it went over the period."
+      >
+        <CardContent>
+          <CashSources
+            cash={sourcesAndUses(
+              data.accounts,
+              lines(data.journal),
+              range(data.journal, view),
+              backTo(data.journal, view, "sources-title"),
+              view.path,
+            )}
+          />
+        </CardContent>
+      </Card>
+    </section>
+
+    <section class="ledger-statements-section" aria-labelledby="cash-title">
+      <Card
+        title="Cash flow statement"
+        titleId="cash-title"
+        description="Why cash changed over the period, starting from net income."
+      >
+        <CardContent>
+          <StatementTable
+            rows={cashRows(
+              all(data.journal, data.accounts, view).flow,
+              range(data.journal, view),
+              backTo(data.journal, view, "cash-title"),
+              view.path,
+            )}
+            label="Cash flow statement"
+          />
+        </CardContent>
+      </Card>
+
+      <Card title="Cash at the end of each day">
+        <CardContent>
+          <AreaChart
+            data={cashPoints(data.accounts, lines(data.journal), range(data.journal, view))}
+            config={CASH_CHART}
+            x="day"
+            fill="gradient"
+            label="Cash at the end of each day"
+            valueAxis={{ tickFormatter: axisDollars }}
+            tooltip={{ formatter: tooltipDollars }}
+            onItemClick={(index: number) => openCashDay(data.journal, data.accounts, view, index)}
+          />
+        </CardContent>
+      </Card>
+    </section>
+  </div>
+</StatementsView>

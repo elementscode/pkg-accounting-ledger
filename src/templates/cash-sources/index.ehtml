@@ -1,0 +1,72 @@
+import "./style.css";
+import {
+  CashMovement,
+  SourcesAndUses,
+  barWidth,
+  cashSumRows,
+} from "../../cash-sources";
+
+function barClass(use: boolean): string {
+  if (use) {
+    return "ledger-cash-sources-bar is-use";
+  }
+
+  return "ledger-cash-sources-bar";
+}
+
+function totalClass(total: boolean): string {
+  if (total) {
+    return "is-total";
+  }
+
+  return "";
+}
+
+<MovementList (
+  title: string,
+  movements: CashMovement[],
+  use: boolean,
+)>
+  <section class="stack is-md" aria-label={title}>
+    <p class="eyebrow">{title}</p>
+
+    <ul class="ledger-cash-sources-list">
+      <li e:for={movement of movements}>
+        <a class="ledger-cash-sources-item" href={movement.href}>
+          <span class="ledger-cash-sources-name">{movement.label}</span>
+          <span class="ledger-cash-sources-amount">{movement.amount}</span>
+          <span class="ledger-cash-sources-track">
+            <span
+              class={barClass(use)}
+              style={`width: ${barWidth(movement)}`}
+            ></span>
+          </span>
+        </a>
+      </li>
+    </ul>
+
+    <p e:if={movements.length === 0} class="ledger-cash-sources-none">None in this period.</p>
+  </section>
+</MovementList>
+
+/**
+ * Where cash came from and where it went, as two lists of bars and a sum.
+ * cash is what sourcesAndUses returns.
+ */
+<CashSources (
+  cash: SourcesAndUses,
+)>
+  <div class="ledger-cash-sources">
+    <MovementList title="Sources" movements={cash.sources} use={false} />
+    <MovementList title="Uses" movements={cash.uses} use={true} />
+
+    <table class="ledger-cash-sources-sum" aria-label="Change in cash">
+      <tbody>
+        <tr e:for={row of cashSumRows(cash)} class={totalClass(row.total)}>
+          <th scope="row">{row.label}</th>
+          <td>{row.amount}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</CashSources>

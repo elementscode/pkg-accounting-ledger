@@ -1,0 +1,19 @@
+import "./style.css";
+import { OverviewViewData } from "../../models";
+import { LedgerNav } from "../../templates/ledger-nav";
+import { OverviewView } from "../../templates/overview-view";
+
+<html lang="en" (
+  data: OverviewViewData,
+)>
+  <head>
+    <title>Ledger</title>
+    <meta name="description" content="Cash, revenue and net income, with the journal and the financial statements.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <LedgerNav path={data.path} active="overview" />
+      <OverviewView {data} />
+    </main>
+  </body>
+</html>
