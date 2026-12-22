@@ -533,6 +533,7 @@ function exportName(): string {
       sorting={JOURNAL_ORDER}
       pageSize={50}
       cellSelection
+      fillHandle={false}
       searchPlaceholder="Search the journal..."
       exportFilename={exportName()}
       emptyText="No entries yet. Add a transaction to post the first one."

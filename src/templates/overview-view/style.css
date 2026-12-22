@@ -6,9 +6,17 @@
     gap: var(--space-4);
   }
 
+  /* The card measures itself, so the number can be sized to it: a long
+     figure such as ($1,323,647) gets a smaller size and still fits. */
+  .ledger-overview-stats > * {
+    container-type: inline-size;
+    min-width: 0;
+  }
+
   .ledger-overview-stat-value {
     margin: 0;
-    font-size: var(--text-3xl);
+    font-size: clamp(var(--text-lg), 11.5cqi, var(--text-3xl));
+    white-space: nowrap;
     font-weight: var(--weight-semibold);
     font-variant-numeric: tabular-nums lining-nums;
   }

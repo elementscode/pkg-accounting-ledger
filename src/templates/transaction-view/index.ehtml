@@ -236,6 +236,7 @@ function backLabel(accounts: Account[], back: string): string {
         table={sheetTable(data.lines, data.accounts, data.transaction, view)}
         density="comfortable"
         cellSelection
+        fillHandle={false}
         toolbar={false}
         footer={false}
         pagination={false}
