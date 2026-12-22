@@ -59,9 +59,22 @@
     border-bottom: 0;
   }
 
+  /* The amount keeps its own column: it never wraps, and a long memo
+     beside it wraps inside its own cell and stops at two lines. */
   .ledger-overview-recent td:last-child {
+    padding-inline-start: var(--space-4);
     text-align: end;
+    white-space: nowrap;
     font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .ledger-overview-recent th a,
+  .ledger-overview-recent td a {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
   }
 
   @media (max-width: 60rem) {
