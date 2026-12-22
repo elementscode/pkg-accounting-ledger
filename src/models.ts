@@ -1,5 +1,23 @@
 import type { LiveView } from "@elements/app";
 
+/** What a person can do in the ledger. The app's authorize hook is given one. */
+export enum LedgerAction {
+  /** Open the ledger's pages and read the accounts, the journal, the statements, the imports and the rules. */
+  Read,
+
+  /** Start a transaction, change its date and memo, and add, change or delete a journal line. */
+  Post,
+
+  /** Add an account, change an account's code, name and kind, and save a chart of accounts. */
+  ManageAccounts,
+
+  /** Approve imported transactions, which posts their journal entries. */
+  Approve,
+
+  /** Add, change and delete the rules that match an imported transaction to an account. */
+  ManageRules,
+}
+
 export type AccountKind = "asset" | "liability" | "equity" | "income" | "cogs" | "expense";
 
 export interface Account {

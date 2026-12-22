@@ -1,5 +1,5 @@
 import { ForbiddenError } from "@elements/app";
-import { Account, Classification, ImportedTransaction } from "./models";
+import { Account, Classification, ImportedTransaction, LedgerAction } from "./models";
 
 /**
  * Plain values from the app's config.jsoc, passed as `config.ledger`.
@@ -15,11 +15,13 @@ export interface LedgerOptions {
  */
 export interface LedgerHooks {
   /**
-   * Decides whether the current session may use the ledger. It throws to
-   * refuse. Every page and every `@rpc` function of the ledger calls it
-   * first. With no `authorize` passed, they refuse.
+   * Decides whether the current session may take an action in the ledger.
+   * It throws to refuse. Every page function, every `@rpc` function and
+   * every write to the journal calls it first with the action it performs.
+   * A hook that takes no argument allows or refuses every action alike.
+   * With no `authorize` passed, they refuse.
    */
-  authorize?: () => void;
+  authorize?: (action: LedgerAction) => unknown;
 
   /**
    * Suggests the account an imported transaction belongs to, from the
@@ -59,16 +61,17 @@ export function ledgerOptions(): Required<LedgerOptions> {
 }
 
 /**
- * Throws unless the app's `authorize` hook allows the current session.
+ * Throws unless the app's `authorize` hook allows the current session to
+ * take the action.
  *
  * @server
  */
-export function authorize(): void {
+export function authorize(action: LedgerAction): void {
   if (!hooks.authorize) {
     throw new ForbiddenError("@elements/ledger: pass an authorize function to ledger.configure() to allow access.");
   }
 
-  hooks.authorize();
+  hooks.authorize(action);
 }
 
 /** @server */

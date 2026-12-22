@@ -8,6 +8,7 @@ import {
   AccountsViewData,
   CompareViewData,
   JournalViewData,
+  LedgerAction,
   OverviewViewData,
   ReviewViewData,
   RulesViewData,
@@ -31,7 +32,7 @@ import { findAccount, findTransaction, journal, listAccounts } from "./services"
  * @server
  */
 export function journalPage(req: Request): JournalViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   return {
     path: ledgerOptions().path,
@@ -60,7 +61,7 @@ function cameFrom(value: unknown, path: string): string {
  * @server
  */
 export function transactionPage(req: Request): TransactionViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   const path = ledgerOptions().path;
   const transaction = findTransaction(req.params.reference);
@@ -80,7 +81,7 @@ export function transactionPage(req: Request): TransactionViewData {
  * @server
  */
 export function accountsPage(req: Request): AccountsViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   return {
     path: ledgerOptions().path,
@@ -96,7 +97,7 @@ export function accountsPage(req: Request): AccountsViewData {
  * @server
  */
 export function accountPage(req: Request): AccountViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   return {
     path: ledgerOptions().path,
@@ -111,7 +112,7 @@ export function accountPage(req: Request): AccountViewData {
  * @server
  */
 export function overviewPage(req: Request): OverviewViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   return {
     path: ledgerOptions().path,
@@ -128,7 +129,7 @@ export function overviewPage(req: Request): OverviewViewData {
  * @server
  */
 export function statementsPage(req: Request): StatementsViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   return {
     path: ledgerOptions().path,
@@ -148,7 +149,7 @@ export function statementsPage(req: Request): StatementsViewData {
  * @server
  */
 export function comparePage(req: Request): CompareViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   return {
     path: ledgerOptions().path,
@@ -164,7 +165,7 @@ export function comparePage(req: Request): CompareViewData {
  * @server
  */
 export function reviewPage(req: Request): ReviewViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   return {
     path: ledgerOptions().path,
@@ -179,7 +180,7 @@ export function reviewPage(req: Request): ReviewViewData {
  * @server
  */
 export function rulesPage(req: Request): RulesViewData {
-  authorize();
+  authorize(LedgerAction.Read);
 
   return {
     path: ledgerOptions().path,

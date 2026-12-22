@@ -4,6 +4,7 @@ import {
   Account,
   AccountBalance,
   JournalLine,
+  LedgerAction,
   NewAccount,
   PostedLine,
   Posting,
@@ -354,7 +355,7 @@ export function findTransaction(reference: string): Transaction {
  * @rpc
  */
 export function createTransaction(): string {
-  authorize();
+  authorize(LedgerAction.Post);
 
   return db.query<{ reference: string }>`
     insert into ledger.transactions (
@@ -372,7 +373,7 @@ export function createTransaction(): string {
  * @rpc
  */
 export function saveTransaction(transaction: Transaction): void {
-  authorize();
+  authorize(LedgerAction.Post);
 
   if (!DAY.test(transaction.postedOn)) {
     throw new ValidationError("Pick a date.");
@@ -403,7 +404,7 @@ const KINDS = ["asset", "liability", "equity", "income", "cogs", "expense"];
  * @rpc
  */
 export function saveChart(accounts: NewAccount[]): Account[] {
-  authorize();
+  authorize(LedgerAction.ManageAccounts);
 
   const codes = new Set<string>();
 
@@ -444,7 +445,7 @@ export function saveChart(accounts: NewAccount[]): Account[] {
  * @rpc
  */
 export function saveAccount(account: SavedAccount): Account {
-  authorize();
+  authorize(LedgerAction.ManageAccounts);
 
   const code = String(account.code ?? "").trim();
   const name = String(account.name ?? "").trim();
@@ -516,7 +517,7 @@ function checkedSides(line: Sides): Sides {
 }
 
 function insertLine(item: Partial<JournalLine>): JournalLine {
-  authorize();
+  authorize(LedgerAction.Post);
 
   const line = item as JournalLine;
   const sides = checkedSides(line);
@@ -563,7 +564,7 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
 }
 
 function updateLine(line: JournalLine): JournalLine {
-  authorize();
+  authorize(LedgerAction.Post);
 
   return db.tx(() => {
     const sides = checkedSides(line);
@@ -592,7 +593,7 @@ function updateLine(line: JournalLine): JournalLine {
 /* The transaction stays when its last line goes, so it keeps its reference
    while it is being built. */
 function deleteLine(line: JournalLine): void {
-  authorize();
+  authorize(LedgerAction.Post);
 
   db.query`
     delete from ledger.entries

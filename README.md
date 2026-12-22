@@ -29,8 +29,20 @@ import * as ledger from "@elements/ledger";
 import { router } from "@elements/ledger/router";
 
 ledger.configure(config.ledger, {
-  authorize: () => {
-    requireFinance();
+  authorize: (action) => {
+    switch (action) {
+      case ledger.LedgerAction.Read:
+        requireStaff();
+        break;
+
+      case ledger.LedgerAction.Post:
+      case ledger.LedgerAction.Approve:
+        requireBookkeeper();
+        break;
+
+      default:
+        requireFinance();
+    }
   },
 
   classify: (transaction, accounts) => {
@@ -57,7 +69,7 @@ interface LedgerOptions {
 }
 
 interface LedgerHooks {
-  authorize?: () => void;
+  authorize?: (action: LedgerAction) => unknown;
 
   classify?: (
     transaction: ImportedTransaction,
@@ -66,12 +78,35 @@ interface LedgerHooks {
 }
 ```
 
-- `authorize` throws to refuse the current session. Every page function and
-  every `@rpc` function of the ledger calls `authorize` first. When the app
-  passes no `authorize`, each of them throws.
+- `authorize` throws to refuse the current session. Every page function,
+  every `@rpc` function and every write to the `journal` LiveTable calls
+  `authorize` first, with the `LedgerAction` it performs. The `switch` in the
+  example above gives each action its own check. A hook written with no
+  parameter, `authorize: () => requireFinance()`, applies one check to every
+  action. When the app passes no `authorize`, each guarded function throws
+  `ForbiddenError`.
 - `classify` returns the account an imported transaction belongs to. The
   ledger calls `classify` only for a transaction that no saved rule matches.
   `classify` may return a promise.
+
+`LedgerAction` is an enum exported from `@elements/ledger` and
+`@elements/ledger/models`.
+
+| `LedgerAction` | Allows | Functions that pass it to `authorize` |
+|---|---|---|
+| `Read` | Opening the ledger's pages, which read the accounts, the journal, the statements, the imports and the rules. | `overviewPage`, `journalPage`, `transactionPage`, `accountsPage`, `accountPage`, `statementsPage`, `comparePage`, `reviewPage`, `rulesPage` |
+| `Post` | Starting a transaction, changing its date and memo, and adding, changing or deleting a journal line. | `createTransaction`, `saveTransaction`, and the `insert`, `update` and `delete` of the `journal` LiveTable |
+| `ManageAccounts` | Adding an account, changing an account, and saving a chart of accounts. | `saveAccount`, `saveChart` |
+| `Approve` | Approving imported transactions, which posts their journal entries. | `approveImport`, `approveImports`, `approveAtOrAbove` |
+| `ManageRules` | Adding, changing and deleting rules. | `saveRule`, `deleteRule` |
+
+A browser receives the rows of `journal` only through a view that a page
+function opened with `journal.view()`, after the page function called
+`authorize(LedgerAction.Read)`. App code that calls `journal.view()` in its
+own route or `@rpc` function checks access in that route or function first.
+The server functions without the `@rpc` build tag, such as `post` and
+`importTransaction`, do not call `authorize`. Browser code cannot call them,
+and the app code that calls them decides who may.
 
 ```ts
 interface ImportedTransaction {
@@ -94,7 +129,7 @@ interface Classification {
 ## Pages
 
 Each page is one View template and one page function. The page function
-calls `authorize`, reads the request and returns the object the View takes
+calls `authorize(LedgerAction.Read)`, reads the request and returns the object the View takes
 as its `data` attribute. The package's own page renders the View with a row
 of links above it. An app with its own layout renders the View in its own
 page:
@@ -164,7 +199,8 @@ Smaller templates an app can use in its own page:
   by its reference.
 - `journalEntries(range?: { from?: string; to?: string }): JournalLine[]`
   returns the journal lines dated in a period.
-- `journal` is the `LiveTable<JournalLine>` the pages read and write.
+- `journal` is the `LiveTable<JournalLine>` the pages read and write. Its
+  `insert`, `update` and `delete` call `authorize(LedgerAction.Post)`.
 - `createTransaction(): string` (`@rpc`) starts an empty transaction and
   returns its reference.
 - `saveTransaction(transaction: Transaction): void` (`@rpc`) saves a

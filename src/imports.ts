@@ -7,6 +7,7 @@ import {
   Classification,
   ImportResult,
   ImportedTransaction,
+  LedgerAction,
   NewAccount,
   PendingImport,
   Rule,
@@ -133,7 +134,7 @@ function writeRule(rule: SavedRule): Rule {
  * @rpc
  */
 export function saveRule(rule: SavedRule): Rule {
-  authorize();
+  authorize(LedgerAction.ManageRules);
 
   return writeRule(rule);
 }
@@ -144,7 +145,7 @@ export function saveRule(rule: SavedRule): Rule {
  * @rpc
  */
 export function deleteRule(id: string): void {
-  authorize();
+  authorize(LedgerAction.ManageRules);
 
   db.query`
     delete from ledger.rules
@@ -604,7 +605,7 @@ function approve(importId: string, approval: Approval): Approved {
  * @rpc
  */
 export function approveImport(importId: string, approval: Approval = {}): Approved {
-  authorize();
+  authorize(LedgerAction.Approve);
 
   return approve(importId, approval);
 }
@@ -624,7 +625,7 @@ function approveSuggested(rows: { id: string }[]): Approved[] {
  * @rpc
  */
 export function approveImports(importIds: string[]): Approved[] {
-  authorize();
+  authorize(LedgerAction.Approve);
 
   if (importIds.length === 0) {
     return [];
@@ -654,7 +655,7 @@ export function approveImports(importIds: string[]): Approved[] {
  * @rpc
  */
 export function approveAtOrAbove(confidence: number): Approved[] {
-  authorize();
+  authorize(LedgerAction.Approve);
 
   const rows = db.query<{ id: string }>`
     select id
