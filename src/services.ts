@@ -395,6 +395,49 @@ export interface SavedAccount extends NewAccount {
 const KINDS = ["asset", "liability", "equity", "income", "cogs", "expense"];
 
 /**
+ * Saves a chart of accounts in one call, for a setup page. Each account is
+ * checked before any is saved: a code such as "6120", a name, a kind, and no
+ * code twice. An account whose code exists keeps its entries and takes the
+ * new name and kind. Returns the chart of accounts after the save.
+ *
+ * @rpc
+ */
+export function saveChart(accounts: NewAccount[]): Account[] {
+  authorize();
+
+  const codes = new Set<string>();
+
+  const chart = accounts.map((account) => {
+    const code = String(account.code ?? "").trim();
+    const name = String(account.name ?? "").trim();
+
+    if (code === "") {
+      throw new ValidationError("An account needs a code, such as 6120.");
+    }
+
+    if (name === "") {
+      throw new ValidationError(`Account ${code} needs a name.`);
+    }
+
+    if (!KINDS.includes(account.kind)) {
+      throw new ValidationError(`Pick what kind of account ${code} is.`);
+    }
+
+    if (codes.has(code)) {
+      throw new ValidationError(`The code ${code} is used twice.`);
+    }
+
+    codes.add(code);
+
+    return { code, name, kind: account.kind };
+  });
+
+  addAccounts(chart);
+
+  return listAccounts();
+}
+
+/**
  * Adds an account to the chart of accounts, or with an id, changes the
  * code, name and kind of the account that has it. Returns the account.
  *

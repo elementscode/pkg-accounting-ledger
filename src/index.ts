@@ -50,5 +50,6 @@ export {
   listAccounts,
   post,
   saveAccount,
+  saveChart,
   saveTransaction,
 } from "./services";

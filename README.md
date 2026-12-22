@@ -169,6 +169,9 @@ Smaller templates an app can use in its own page:
   returns its reference.
 - `saveTransaction(transaction: Transaction): void` (`@rpc`) saves a
   transaction's date and memo.
+- `saveChart(accounts: NewAccount[]): Account[]` (`@rpc`) saves a chart of
+  accounts in one call, for a setup page. Every account is checked before any
+  is saved, and an account whose code exists takes the new name and kind.
 - `saveAccount(account: SavedAccount): Account` (`@rpc`) adds an account, or
   with an `id` changes that account's code, name and kind.
 
