@@ -26,6 +26,7 @@ statement.
 
 ```ts
 import * as ledger from "@elements/ledger";
+import { router } from "@elements/ledger/router";
 
 ledger.configure(config.ledger, {
   authorize: () => {
@@ -37,7 +38,7 @@ ledger.configure(config.ledger, {
   },
 });
 
-app.route("/ledger/*", ledger.router);
+app.route("/ledger/*", router);
 ```
 
 ```jsoc config.jsoc

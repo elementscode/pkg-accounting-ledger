@@ -1,6 +1,5 @@
 export { configure, LedgerHooks, LedgerOptions } from "./configure";
 export * from "./models";
-export { router } from "./router";
 export * from "./accounts";
 export * from "./filter";
 export * from "./statements";
