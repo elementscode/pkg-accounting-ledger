@@ -1,3 +1,5 @@
+import { Account, Classification, ImportedTransaction } from "./models";
+
 /**
  * Plain values from the app's config.jsoc, passed as `config.ledger`.
  */
@@ -17,6 +19,18 @@ export interface LedgerHooks {
    * first. With no `authorize` passed, they refuse.
    */
   authorize?: () => void;
+
+  /**
+   * Suggests the account an imported transaction belongs to, from the
+   * transaction and the chart of accounts. The ledger calls it for a
+   * transaction no saved rule matches, and stores the answer for a person
+   * to approve. It may return a promise. A throw keeps the transaction for
+   * review with the error text as the reason.
+   */
+  classify?: (
+    transaction: ImportedTransaction,
+    accounts: Account[],
+  ) => Classification | Promise<Classification>;
 }
 
 const DEFAULTS: Required<LedgerOptions> = {
@@ -54,4 +68,9 @@ export function authorize(): void {
   }
 
   hooks.authorize();
+}
+
+/** @server */
+export function ledgerHooks(): LedgerHooks {
+  return hooks;
 }

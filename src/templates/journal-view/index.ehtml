@@ -1,0 +1,541 @@
+import "./style.css";
+import { LiveView, redirect } from "@elements/app";
+import {
+  filteredLines,
+  filteredTotalCents,
+  isFiltered,
+  journalUrl,
+  noFilter,
+  setSubject,
+  subjectOf,
+  subjectOptions,
+} from "../../filter";
+import { transactionUrl } from "../../accounts";
+import { createTransaction } from "../../services";
+import { Icon } from "@elements/ui/icon";
+import { NativeSelect } from "@elements/ui/native-select";
+import { Button } from "@elements/ui/button";
+import { Badge, BadgeVariant } from "@elements/ui/badge";
+import {
+  CellChange,
+  CellContent,
+  EditableColumn,
+  DataGrid,
+  RowAction,
+  dataTable,
+} from "@elements/ui/data-grid";
+import {
+  Account,
+  AccountKind,
+  GridRow,
+  JournalFilter,
+  JournalLine,
+  JournalViewData,
+  accountLabel,
+  imbalances,
+  sidesOf,
+  toCents,
+  toDay,
+  toDisplay,
+  toDollars,
+  toLine,
+} from "../../models";
+
+const KIND_LABELS: Record<AccountKind, string> = {
+  asset: "Asset",
+  liability: "Liability",
+  equity: "Equity",
+  income: "Income",
+  cogs: "Cost of goods sold",
+  expense: "Expense",
+};
+
+const KIND_TONES: Record<AccountKind, BadgeVariant> = {
+  asset: "info",
+  liability: "warning",
+  equity: "secondary",
+  income: "success",
+  cogs: "danger",
+  expense: "outline",
+};
+
+/* Dates are calendar days held at midnight UTC, so they are shown in UTC:
+   in the reader's own zone the first of the month would read as the day
+   before. */
+const DAY_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
+
+/* A debit sorts ahead of a credit, the order a journal lists them in. */
+const JOURNAL_ORDER = [
+  { id: "postedOn", desc: false },
+  { id: "reference", desc: false },
+  { id: "credit", desc: false },
+];
+
+const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+/* Accounting notation: a negative amount is written in parentheses. */
+const accountingDollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  currencySign: "accounting",
+});
+
+/* A journal leaves the side a line does not post to blank. */
+function side(value: number): string {
+  if (!value) {
+    return "";
+  }
+
+  return dollars.format(value);
+}
+
+/* The change to the account: plain when it went up, in parentheses when it
+   went down. */
+function signed(value: number): string {
+  if (!value) {
+    return "";
+  }
+
+  return accountingDollars.format(value);
+}
+
+/* A transaction opened from a narrowed journal comes back to that journal,
+   so its link carries this page's address. */
+function openUrl(row: GridRow, filter: JournalFilter, path: string): string {
+  if (!isFiltered(filter)) {
+    return transactionUrl(row.reference, path);
+  }
+
+  return transactionUrl(row.reference, path, journalUrl(filter, path));
+}
+
+/* The reference links to its transaction. A row the server has not numbered
+   yet has no page to link to. */
+function referenceCell(row: GridRow, filter: JournalFilter, path: string): CellContent {
+  if (!String(row.reference).startsWith("TX-")) {
+    return { text: row.reference, mono: true, muted: true };
+  }
+
+  return { text: row.reference, href: openUrl(row, filter, path), mono: true };
+}
+
+function kindOf(accounts: Account[], accountId: string): AccountKind | "" {
+  const account = accounts.find((each) => each.id === accountId);
+
+  if (!account) {
+    return "";
+  }
+
+  return account.kind;
+}
+
+function journalColumns(accounts: Account[], filter: JournalFilter, path: string): EditableColumn<GridRow>[] {
+  const accountOptions = accounts.map((account) => ({
+    value: account.id,
+    label: accountLabel(account),
+    tone: KIND_TONES[account.kind],
+  }));
+
+  const kindOptions = Object.entries(KIND_LABELS).map(([kind, label]) => ({
+    value: kind,
+    label,
+    tone: KIND_TONES[kind as AccountKind],
+  }));
+
+  return [
+    {
+      key: "postedOn",
+      header: "Date",
+      type: "date",
+      format: DAY_FORMAT,
+      editable: true,
+    },
+    {
+      key: "reference",
+      header: "Ref",
+      cell: (row: GridRow) => referenceCell(row, filter, path),
+    },
+    {
+      key: "memo",
+      header: "Memo",
+      editable: true,
+      rowHeader: true,
+    },
+    {
+      key: "accountId",
+      header: "Account",
+      type: "tag",
+      options: accountOptions,
+      editable: true,
+      editor: "select",
+      facet: "select",
+      sortByOptions: true,
+    },
+    {
+      id: "kind",
+      header: "Type",
+      type: "tag",
+      value: (row: GridRow) => kindOf(accounts, row.accountId),
+      options: kindOptions,
+      facet: "select",
+      sortByOptions: true,
+      hidden: true,
+    },
+    {
+      key: "amount",
+      header: "Amount",
+      type: "currency",
+      cell: (row: GridRow) => signed(row.amount),
+      editable: true,
+    },
+    {
+      key: "debit",
+      header: "Debit",
+      type: "currency",
+      cell: (row: GridRow) => side(row.debit),
+      editable: true,
+      min: 0,
+      aggregate: "sum",
+      summary: "sum",
+      hidden: true,
+    },
+    {
+      key: "credit",
+      header: "Credit",
+      type: "currency",
+      cell: (row: GridRow) => side(row.credit),
+      editable: true,
+      min: 0,
+      aggregate: "sum",
+      summary: "sum",
+      hidden: true,
+    },
+  ];
+}
+
+/* The balancing line of a transaction: the same date, reference and memo,
+   with the amount still owed on the side that is short. */
+function addLine(journal: LiveView<JournalLine>, row: GridRow): void {
+  const short = imbalances(journal.map((line) => line)).get(row.transactionId) ?? 0;
+
+  journal.insert({
+    transactionId: row.transactionId,
+    reference: row.reference,
+    postedOn: row.postedOn,
+    memo: row.memo,
+    accountId: row.accountId,
+    debitCents: Math.max(-short, 0),
+    creditCents: Math.max(short, 0),
+    createdAt: new Date(),
+  });
+}
+
+function journalActions(
+  journal: LiveView<JournalLine>,
+  filter: JournalFilter,
+  path: string,
+): RowAction<GridRow>[] {
+  return [
+    {
+      id: "open",
+      label: "Open transaction",
+      icon: "panel-right",
+      inline: true,
+      onSelect: (row: GridRow) => redirect(openUrl(row, filter, path)),
+    },
+    {
+      id: "add-line",
+      label: "Add an entry to this transaction",
+      icon: "plus",
+      onSelect: (row: GridRow) => addLine(journal, row),
+    },
+    {
+      id: "delete-line",
+      label: "Delete entry",
+      icon: "trash",
+      variant: "danger",
+      separator: true,
+      onSelect: (row: GridRow) => journal.delete(toLine(row)),
+    },
+  ];
+}
+
+/* A typed debit clears the credit, and a typed credit the debit. Clearing
+   one leaves the other as it was. */
+function withTypedSide(line: JournalLine, key: string, cents: number): JournalLine {
+  if (key === "debit") {
+    const creditCents = cents > 0 ? 0 : line.creditCents;
+
+    return { ...line, debitCents: cents, creditCents };
+  }
+
+  const debitCents = cents > 0 ? 0 : line.debitCents;
+
+  return { ...line, debitCents, creditCents: cents };
+}
+
+/* The journal line a committed cell edit asks for. The grid shows and edits
+   dollars, and a typed amount becomes whole cents here, as the debit or the
+   credit it stands for. */
+function editedLine(accounts: Account[], change: CellChange<GridRow>): JournalLine {
+  const line = toLine(change.row);
+
+  if (change.key === "amount") {
+    const kind = kindOf(accounts, line.accountId) || "asset";
+
+    return { ...line, ...sidesOf(kind, toCents(Number(change.value ?? 0))) };
+  }
+
+  if (change.key === "debit" || change.key === "credit") {
+    return withTypedSide(line, change.key, Math.abs(toCents(Number(change.value ?? 0))));
+  }
+
+  return { ...line, [change.key]: change.value };
+}
+
+/* The rows of the grid: each journal line the filter shows, with its amounts
+   in dollars. */
+function journalRows(
+  journal: LiveView<JournalLine>,
+  accounts: Account[],
+  filter: JournalFilter,
+): GridRow[] {
+  const shown = filteredLines(accounts, journal.map((line) => line), filter);
+
+  return shown.map((line) => toDisplay(accounts, line));
+}
+
+/** The choice in the accounts select, which the filter's account or kinds follow. */
+interface Chosen {
+  subject: string;
+}
+
+/* The filter is written into the address, so a reload or a shared link
+   shows the same entries. It replaces the address in place: changing a
+   filter is not a step to go back through. */
+function remember(filter: JournalFilter, path: string): void {
+  history.replaceState(null, "", journalUrl(filter, path));
+}
+
+function chooseSubject(filter: JournalFilter, chosen: Chosen, path: string): void {
+  setSubject(filter, chosen.subject);
+  remember(filter, path);
+}
+
+/* A new transaction is built on its own page. */
+function startTransaction(path: string): void {
+  const reference = createTransaction();
+
+  redirect(transactionUrl(reference, path));
+}
+
+/* The page the reader came from, named for the link back to it. */
+function backLabel(filter: JournalFilter): string {
+  if (filter.back.includes("/statements/compare")) {
+    return "Compare periods";
+  }
+
+  if (filter.back.includes("/statements")) {
+    return "Statements";
+  }
+
+  return "Back";
+}
+
+/* How many entries a filter shows and what they add up to. With every
+   account shown the debits and credits cancel, so only the count is given. */
+function filterTotal(
+  journal: LiveView<JournalLine>,
+  accounts: Account[],
+  filter: JournalFilter,
+): string {
+  const lines = journal.map((line) => line);
+  const count = filteredLines(accounts, lines, filter).length;
+  const entries = count === 1 ? "1 entry" : `${count} entries`;
+
+  if (filter.account === "" && filter.kinds.length === 0) {
+    return entries;
+  }
+
+  const total = accountingDollars.format(toDollars(filteredTotalCents(accounts, lines, filter)));
+
+  return `${entries}, ${total}`;
+}
+
+/* Saves the edited line. The date and memo belong to the transaction, so an
+   edit to either is written to the other lines of that transaction too. */
+function onCellEdit(
+  journal: LiveView<JournalLine>,
+  accounts: Account[],
+  change: CellChange<GridRow>,
+): void {
+  journal.update(editedLine(accounts, change));
+
+  if (change.key !== "postedOn" && change.key !== "memo") {
+    return;
+  }
+
+  const siblings = journal.filter((line) => {
+    return line.transactionId === change.row.transactionId && line.id !== change.rowId;
+  });
+
+  for (const sibling of siblings) {
+    journal.update({ ...sibling, [change.key]: change.value });
+  }
+}
+
+/* The rows of the grid and everything that reads one: its columns, its row
+   menu, its tone and the handler that saves an edit. */
+function journalTable(
+  journal: LiveView<JournalLine>,
+  accounts: Account[],
+  filter: JournalFilter,
+  path: string,
+) {
+  return dataTable(journalRows(journal, accounts, filter), {
+    columns: journalColumns(accounts, filter, path),
+    actions: journalActions(journal, filter, path),
+    rowTone: (row: GridRow) => rowTone(journal, row),
+    onCellEdit: (change: CellChange<GridRow>) => onCellEdit(journal, accounts, change),
+  });
+}
+
+function offBalance(journal: LiveView<JournalLine>): string[] {
+  const off = new Set<string>();
+  const byTransaction = imbalances(journal.map((line) => line));
+
+  for (const line of journal) {
+    if (byTransaction.get(line.transactionId) !== 0) {
+      off.add(line.transactionId);
+    }
+  }
+
+  return [...off];
+}
+
+function rowTone(journal: LiveView<JournalLine>, row: GridRow): string {
+  if (offBalance(journal).includes(row.transactionId)) {
+    return "warning";
+  }
+
+  return "";
+}
+
+function transactionCount(journal: LiveView<JournalLine>): number {
+  return new Set(journal.map((line) => line.transactionId)).size;
+}
+
+function balanceSummary(journal: LiveView<JournalLine>): string {
+  const off = offBalance(journal).length;
+
+  if (off === 0) {
+    return `${transactionCount(journal)} transactions, all balanced`;
+  }
+
+  if (off === 1) {
+    return "1 transaction out of balance";
+  }
+
+  return `${off} transactions out of balance`;
+}
+
+function balanceVariant(journal: LiveView<JournalLine>): "success" | "warning" {
+  if (offBalance(journal).length === 0) {
+    return "success";
+  }
+
+  return "warning";
+}
+
+function exportName(): string {
+  return `journal-${toDay(new Date())}.csv`;
+}
+
+/**
+ * The journal page: every entry in a grid that edits in place, narrowed by
+ * account, kind of account and period, with a button that starts a new
+ * transaction. data is what journalPage(req) returns.
+ */
+<JournalView (
+  data: JournalViewData,
+  private chosen: Chosen = { subject: subjectOf(data.filter) },
+)>
+  <div class="ledger-journal stack is-xl">
+    <a e:if={data.filter.back !== ""} class="link-muted row is-sm" href={data.filter.back}>
+      <Icon name="arrow-left" />
+      {backLabel(data.filter)}
+    </a>
+
+    <header class="cluster is-lg justify-between items-end">
+      <div class="stack is-xs">
+        <p class="eyebrow">General ledger</p>
+        <h1>Journal</h1>
+        <p class="lede">
+          Every transaction and the entries it posts.
+        </p>
+      </div>
+
+      <div class="cluster is-md items-center">
+        <Badge variant={balanceVariant(data.journal)} dot>{balanceSummary(data.journal)}</Badge>
+
+        <Button variant="primary" size="sm" onclick={() => startTransaction(data.path)}>
+          <Icon name="plus" />
+          New transaction
+        </Button>
+      </div>
+    </header>
+
+    <div class="ledger-journal-filter" role="group" aria-label="What the journal shows">
+      <NativeSelect
+        value={chosen.subject}
+        options={subjectOptions(data.accounts, data.filter)}
+        aria-label="Accounts"
+        onchange={() => chooseSubject(data.filter, chosen, data.path)}
+      />
+
+      <label>
+        From
+        <input
+          type="date"
+          name="from"
+          value={data.filter.from}
+          onchange={() => remember(data.filter, data.path)}
+        >
+      </label>
+
+      <label>
+        To
+        <input
+          type="date"
+          name="to"
+          value={data.filter.to}
+          onchange={() => remember(data.filter, data.path)}
+        >
+      </label>
+
+      <span class="ledger-journal-filter-total">
+        {filterTotal(data.journal, data.accounts, data.filter)}
+      </span>
+
+      <a
+        e:if={isFiltered(data.filter)}
+        class="link-action ledger-journal-filter-clear"
+        href={journalUrl({}, data.path)}
+      >
+        Show every entry
+      </a>
+    </div>
+
+    <DataGrid
+      label="Journal"
+      table={journalTable(data.journal, data.accounts, data.filter, data.path)}
+      density="comfortable"
+      sorting={JOURNAL_ORDER}
+      pageSize={50}
+      cellSelection
+      searchPlaceholder="Search the journal..."
+      exportFilename={exportName()}
+      emptyText="No entries yet. Add a transaction to post the first one."
+    />
+  </div>
+</JournalView>

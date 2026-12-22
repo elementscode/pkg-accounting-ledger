@@ -1,0 +1,19 @@
+import "./style.css";
+import { TransactionViewData } from "../../models";
+import { LedgerNav } from "../../templates/ledger-nav";
+import { TransactionView } from "../../templates/transaction-view";
+
+<html lang="en" (
+  data: TransactionViewData,
+)>
+  <head>
+    <title>Transaction</title>
+    <meta name="description" content="One transaction and its entries.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <LedgerNav path={data.path} active="journal" />
+      <TransactionView {data} />
+    </main>
+  </body>
+</html>

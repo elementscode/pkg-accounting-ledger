@@ -1,0 +1,19 @@
+import "./style.css";
+import { JournalViewData } from "../../models";
+import { JournalView } from "../../templates/journal-view";
+import { LedgerNav } from "../../templates/ledger-nav";
+
+<html lang="en" (
+  data: JournalViewData,
+)>
+  <head>
+    <title>Journal</title>
+    <meta name="description" content="The general journal: every transaction and the entries it posts.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <LedgerNav path={data.path} active="journal" />
+      <JournalView {data} />
+    </main>
+  </body>
+</html>

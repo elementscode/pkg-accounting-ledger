@@ -1,0 +1,242 @@
+import { Account, JournalFilter, JournalLine, risesWithDebit, toDay } from "./models";
+import { isCash } from "./statements";
+
+const KINDS = ["asset", "liability", "equity", "income", "cogs", "expense", "cash"];
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export function noFilter(): JournalFilter {
+  return { account: "", kinds: [], from: "", to: "", back: "" };
+}
+
+export function isFiltered(filter: JournalFilter): boolean {
+  return filter.account !== "" || filter.kinds.length > 0 || filter.from !== "" || filter.to !== "";
+}
+
+function day(value: unknown): string {
+  const text = String(value ?? "");
+
+  return DAY.test(text) ? text : "";
+}
+
+/** The filter a journal url asks for. A value it does not know is left out. */
+export function parseFilter(query: Record<string, unknown>): JournalFilter {
+  const kinds = String(query.kinds ?? "").split(",");
+
+  return {
+    account: /^\d+$/.test(String(query.account ?? "")) ? String(query.account) : "",
+    kinds: kinds.filter((kind) => KINDS.includes(kind)),
+    from: day(query.from),
+    to: day(query.to),
+    back: ownPage(query.back),
+  };
+}
+
+/**
+ * The page to go back to is a path of this app. An address of another site
+ * is never followed.
+ */
+export function ownPage(value: unknown): string {
+  const path = String(value ?? "");
+
+  if (path.startsWith("/") && !path.startsWith("//") && !path.includes("\\")) {
+    return path;
+  }
+
+  return "";
+}
+
+/**
+ * The journal url that shows the entries of a filter. path is where the app
+ * mounted the ledger's router.
+ */
+export function journalUrl(filter: Partial<JournalFilter>, path: string = "/ledger"): string {
+  const parts: string[] = [];
+
+  if (filter.account) {
+    parts.push(`account=${filter.account}`);
+  }
+
+  if (filter.kinds && filter.kinds.length > 0) {
+    parts.push(`kinds=${filter.kinds.join(",")}`);
+  }
+
+  if (filter.from) {
+    parts.push(`from=${filter.from}`);
+  }
+
+  if (filter.to) {
+    parts.push(`to=${filter.to}`);
+  }
+
+  if (filter.back) {
+    parts.push(`back=${encodeURIComponent(filter.back)}`);
+  }
+
+  if (parts.length === 0) {
+    return `${path}/journal`;
+  }
+
+  return `${path}/journal?${parts.join("&")}`;
+}
+
+function wantsAccount(filter: JournalFilter, account: Account): boolean {
+  if (filter.account !== "") {
+    return account.code === filter.account;
+  }
+
+  if (filter.kinds.length === 0) {
+    return true;
+  }
+
+  if (filter.kinds.includes("cash") && isCash(account)) {
+    return true;
+  }
+
+  return filter.kinds.includes(account.kind);
+}
+
+/** The accounts a filter shows. */
+export function filteredAccounts(accounts: Account[], filter: JournalFilter): Account[] {
+  return accounts.filter((account) => wantsAccount(filter, account));
+}
+
+/** The lines a filter shows. */
+export function filteredLines(accounts: Account[], lines: JournalLine[], filter: JournalFilter): JournalLine[] {
+  if (!isFiltered(filter)) {
+    return lines;
+  }
+
+  const wanted = new Set(filteredAccounts(accounts, filter).map((account) => account.id));
+
+  return lines.filter((line) => {
+    const posted = toDay(line.postedOn);
+
+    if (filter.from !== "" && posted < filter.from) {
+      return false;
+    }
+
+    if (filter.to !== "" && posted > filter.to) {
+      return false;
+    }
+
+    return wanted.has(line.accountId);
+  });
+}
+
+/**
+ * The total of the lines a filter shows, in cents, the way the statements
+ * add them up. Accounts that go up with a debit, such as cash or costs
+ * alone, total debits less credits. Any other set totals credits less
+ * debits, so income with costs gives net income.
+ */
+export function filteredTotalCents(accounts: Account[], lines: JournalLine[], filter: JournalFilter): number {
+  const shown = filteredAccounts(accounts, filter);
+  const debits = filteredLines(accounts, lines, filter).reduce((sum, line) => {
+    return sum + line.debitCents - line.creditCents;
+  }, 0);
+
+  if (shown.length > 0 && shown.every((account) => risesWithDebit(account.kind))) {
+    return debits;
+  }
+
+  return -debits;
+}
+
+const KIND_NAMES: Record<string, string> = {
+  asset: "assets",
+  liability: "liabilities",
+  equity: "equity",
+  income: "revenue",
+  cogs: "cost of sales",
+  expense: "operating costs",
+  cash: "cash",
+};
+
+/** What a filter shows, in words: "License Subscriptions", or "Revenue, cost of sales". */
+export function filterSubject(accounts: Account[], filter: JournalFilter): string {
+  if (filter.account !== "") {
+    return accounts.find((account) => account.code === filter.account)?.name ?? "No such account";
+  }
+
+  if (filter.kinds.length === 0) {
+    return "Every account";
+  }
+
+  const names = filter.kinds.map((kind) => KIND_NAMES[kind]).join(", ");
+
+  return names.charAt(0).toUpperCase() + names.slice(1);
+}
+
+/** One choice of what the journal shows: every account, a group, or one account. */
+export interface SubjectOption {
+  value: string;
+  label: string;
+  group?: string;
+}
+
+const GROUPS: [string, string][] = [
+  ["kinds:cash", "Cash"],
+  ["kinds:asset", "Assets"],
+  ["kinds:liability", "Liabilities"],
+  ["kinds:equity", "Equity"],
+  ["kinds:income", "Revenue"],
+  ["kinds:cogs", "Cost of sales"],
+  ["kinds:expense", "Operating costs"],
+  ["kinds:income,cogs,expense", "Net income"],
+];
+
+/**
+ * The subject of a filter as one value: "" for every account, "account:4000"
+ * for one account, "kinds:income,cogs" for kinds of account.
+ */
+export function subjectOf(filter: JournalFilter): string {
+  if (filter.account !== "") {
+    return `account:${filter.account}`;
+  }
+
+  if (filter.kinds.length > 0) {
+    return `kinds:${filter.kinds.join(",")}`;
+  }
+
+  return "";
+}
+
+/** Sets the account or the kinds of a filter from a subject value. */
+export function setSubject(filter: JournalFilter, subject: string): void {
+  filter.account = "";
+  filter.kinds = [];
+
+  if (subject.startsWith("account:")) {
+    filter.account = subject.slice("account:".length);
+  }
+
+  if (subject.startsWith("kinds:")) {
+    filter.kinds = subject.slice("kinds:".length).split(",");
+  }
+}
+
+/**
+ * The subjects to choose from: every account, the groups the statements use,
+ * then each account. A filter a link set that is none of those, such as two
+ * kinds together, is listed too, so the select can show it.
+ */
+export function subjectOptions(accounts: Account[], filter: JournalFilter): SubjectOption[] {
+  const options: SubjectOption[] = [{ value: "", label: "Every account" }];
+
+  for (const [value, label] of GROUPS) {
+    options.push({ value, label, group: "Groups" });
+  }
+
+  for (const account of accounts) {
+    options.push({ value: `account:${account.code}`, label: account.name, group: "Accounts" });
+  }
+
+  const current = subjectOf(filter);
+
+  if (!options.some((option) => option.value === current)) {
+    options.push({ value: current, label: filterSubject(accounts, filter), group: "Groups" });
+  }
+
+  return options;
+}

@@ -1,0 +1,53 @@
+import "./style.css";
+
+/** The pages of the ledger. A page names itself so its link is marked. */
+export type LedgerPage =
+  | "overview"
+  | "journal"
+  | "accounts"
+  | "statements"
+  | "compare"
+  | "review"
+  | "rules"
+  | "";
+
+interface PageLink {
+  page: LedgerPage;
+  label: string;
+  href: string;
+}
+
+function links(path: string): PageLink[] {
+  return [
+    { page: "overview", label: "Overview", href: `${path}/` },
+    { page: "journal", label: "Journal", href: `${path}/journal` },
+    { page: "accounts", label: "Accounts", href: `${path}/accounts` },
+    { page: "statements", label: "Statements", href: `${path}/statements` },
+    { page: "compare", label: "Compare", href: `${path}/statements/compare` },
+    { page: "review", label: "Review", href: `${path}/review` },
+    { page: "rules", label: "Rules", href: `${path}/rules` },
+  ];
+}
+
+function current(link: PageLink, active: LedgerPage): "page" | undefined {
+  if (link.page === active) {
+    return "page";
+  }
+
+  return undefined;
+}
+
+/**
+ * Links to the ledger's pages, for the package's own pages. An app with its
+ * own layout leaves this out and links to the pages from its sidebar.
+ */
+<LedgerNav (
+  path: string = "/ledger",
+  active: LedgerPage = "",
+)>
+  <nav class="ledger-nav" aria-label="Ledger">
+    <a e:for={link of links(path)} class="ledger-nav-link" href={link.href} aria-current={current(link, active)}>
+      {link.label}
+    </a>
+  </nav>
+</LedgerNav>

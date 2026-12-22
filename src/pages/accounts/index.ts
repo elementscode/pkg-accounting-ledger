@@ -1,13 +1,7 @@
 import { Request, Response } from "@elements/app";
-import { authorize, ledgerOptions } from "../../configure";
-import { accountBalances } from "../../services";
+import { accountsPage } from "../../pages";
 import html from "./template";
 
 export default function route(req: Request, res: Response) {
-  authorize();
-
-  return new html({
-    balances: accountBalances(),
-    path: ledgerOptions().path,
-  });
+  return new html({ data: accountsPage(req) });
 }

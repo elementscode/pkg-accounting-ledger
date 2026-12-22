@@ -1,0 +1,19 @@
+import "./style.css";
+import { AccountViewData } from "../../models";
+import { LedgerNav } from "../../templates/ledger-nav";
+import { AccountView } from "../../templates/account-view";
+
+<html lang="en" (
+  data: AccountViewData,
+)>
+  <head>
+    <title>Account</title>
+    <meta name="description" content="The entries of one account, with its balance after each.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <LedgerNav path={data.path} active="accounts" />
+      <AccountView {data} />
+    </main>
+  </body>
+</html>

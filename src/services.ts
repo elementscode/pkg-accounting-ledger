@@ -1,5 +1,28 @@
-import { ValidationError, db } from "@elements/app";
-import { Account, AccountBalance, NewAccount, PostedLine, Posting, risesWithDebit } from "./models";
+import { LiveTable, Sql, ValidationError, db, sql } from "@elements/app";
+import { authorize } from "./configure";
+import {
+  Account,
+  AccountBalance,
+  JournalLine,
+  NewAccount,
+  PostedLine,
+  Posting,
+  Sides,
+  Transaction,
+  risesWithDebit,
+  signedCents,
+  toDay,
+} from "./models";
+import {
+  BalanceSheet,
+  CashFlow,
+  DateRange,
+  IncomeStatement,
+  balanceSheetOf,
+  cashFlowOf,
+  cashHeld,
+  incomeStatementOf,
+} from "./statements";
 
 /** @server */
 export function listAccounts(): Account[] {
@@ -186,3 +209,372 @@ export function accountBalances(): AccountBalance[] {
     return { account, entries: row.entries, cents: -net };
   });
 }
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/* A calendar day written "2026-12-14", or a refusal. */
+function checkedDay(day: string): string {
+  if (!DAY.test(day)) {
+    throw new ValidationError("A date is written as a calendar day, such as 2026-12-14.");
+  }
+
+  return day;
+}
+
+/**
+ * The balance of one account at the end of a day, in whole cents. An asset
+ * or a cost is positive when its debits are larger, and a liability, equity
+ * or income account when its credits are. An app passes this to a bank feed
+ * to reconcile a cash account against the bank's ending balance.
+ *
+ * @server
+ */
+export function ledgerBalance(code: string, asOf: string): number {
+  const account = findAccount(code);
+
+  const sums = db.query<Sides>`
+    select
+      coalesce(sum(e.debitCents), 0)::float8 as debitCents,
+      coalesce(sum(e.creditCents), 0)::float8 as creditCents
+    from ledger.entries e
+    join ledger.transactions t on t.id = e.transactionId
+    where e.accountId = ${account.id}
+      and t.postedOn <= ${checkedDay(asOf)}::date
+  `.firstOrThrow();
+
+  return signedCents(account.kind, sums);
+}
+
+/* Every ledger entry joined to its transaction and account, oldest first.
+   filter is a where clause, or nothing for every entry. */
+function journalLines(filter: Sql): Sql {
+  return sql`
+    select
+      e.id,
+      e.transactionId,
+      t.reference,
+      t.postedOn::text as postedOn,
+      t.memo,
+      e.accountId,
+      e.debitCents::float8 as debitCents,
+      e.creditCents::float8 as creditCents,
+      e.createdAt
+    from ledger.entries e
+    join ledger.transactions t on t.id = e.transactionId
+    join ledger.accounts a on a.id = e.accountId
+    ${filter}
+    order by
+      e.createdAt,
+      a.code,
+      e.id
+  `;
+}
+
+function readLine(id: string): JournalLine {
+  const line = journalLines(sql`where e.id = ${id}`);
+
+  return db.query<JournalLine>(line).firstOrThrow("No such journal line.");
+}
+
+/**
+ * The journal lines dated in a period, oldest first. With no from, the
+ * period starts at the first entry. With no to, it ends at the last. The
+ * statement functions that take lines, such as incomeStatementOf, read
+ * these.
+ *
+ * @server
+ */
+export function journalEntries(range: Partial<DateRange> = {}): JournalLine[] {
+  const from = range.from ? checkedDay(range.from) : "0001-01-01";
+  const to = range.to ? checkedDay(range.to) : "9999-12-31";
+
+  const lines = journalLines(sql`
+    where t.postedOn >= ${from}::date
+      and t.postedOn <= ${to}::date
+  `);
+
+  return db.query<JournalLine>(lines).all();
+}
+
+/**
+ * The income statement of a period: what was earned, what it cost and the
+ * result, from the entries dated from range.from to range.to.
+ *
+ * @server
+ */
+export function incomeStatement(range: DateRange): IncomeStatement {
+  return incomeStatementOf(listAccounts(), journalEntries(range));
+}
+
+/**
+ * The balance sheet at the end of a day: what the company has and who has a
+ * claim on it, from every entry dated on or before the day.
+ *
+ * @server
+ */
+export function balanceSheet(asOf: string): BalanceSheet {
+  return balanceSheetOf(listAccounts(), journalEntries({ to: asOf }));
+}
+
+/**
+ * The cash flow statement of a period. It starts from the cash held at the
+ * end of the day before range.from.
+ *
+ * @server
+ */
+export function cashFlow(range: DateRange): CashFlow {
+  const accounts = listAccounts();
+  const through = journalEntries({ to: range.to });
+  const before = through.filter((line) => toDay(line.postedOn) < range.from);
+  const during = through.filter((line) => toDay(line.postedOn) >= range.from);
+
+  return cashFlowOf(accounts, during, cashHeld(accounts, before));
+}
+
+/**
+ * The transaction with a reference such as "TX-0002".
+ *
+ * @server
+ */
+export function findTransaction(reference: string): Transaction {
+  return db.query<Transaction>`
+    select
+      id,
+      reference,
+      postedOn::text as postedOn,
+      memo
+    from ledger.transactions
+    where reference = ${reference}
+  `.firstOrThrow(`No transaction has the reference ${reference}.`);
+}
+
+/**
+ * Starts a transaction dated today with no lines, and returns its reference.
+ *
+ * @rpc
+ */
+export function createTransaction(): string {
+  authorize();
+
+  return db.query<{ reference: string }>`
+    insert into ledger.transactions (
+      memo
+    ) values (
+      ''
+    )
+    returning reference
+  `.firstOrThrow().reference;
+}
+
+/**
+ * Saves the date and memo of a transaction.
+ *
+ * @rpc
+ */
+export function saveTransaction(transaction: Transaction): void {
+  authorize();
+
+  if (!DAY.test(transaction.postedOn)) {
+    throw new ValidationError("Pick a date.");
+  }
+
+  db.query`
+    update ledger.transactions
+    set
+      postedOn = ${transaction.postedOn}::date,
+      memo = ${transaction.memo}
+    where id = ${transaction.id}
+  `;
+}
+
+/** An account to add, or with an id, an account to change. */
+export interface SavedAccount extends NewAccount {
+  id?: string;
+}
+
+const KINDS = ["asset", "liability", "equity", "income", "cogs", "expense"];
+
+/**
+ * Adds an account to the chart of accounts, or with an id, changes the
+ * code, name and kind of the account that has it. Returns the account.
+ *
+ * @rpc
+ */
+export function saveAccount(account: SavedAccount): Account {
+  authorize();
+
+  const code = String(account.code ?? "").trim();
+  const name = String(account.name ?? "").trim();
+
+  if (code === "") {
+    throw new ValidationError("An account needs a code, such as 6120.");
+  }
+
+  if (name === "") {
+    throw new ValidationError("An account needs a name.");
+  }
+
+  if (!KINDS.includes(account.kind)) {
+    throw new ValidationError("Pick what kind of account it is.");
+  }
+
+  const taken = db.query<{ id: string }>`
+    select id
+    from ledger.accounts
+    where code = ${code}
+  `.first();
+
+  if (taken && taken.id !== account.id) {
+    throw new ValidationError(`Another account has the code ${code}.`);
+  }
+
+  if (account.id) {
+    return db.query<Account>`
+      update ledger.accounts
+      set
+        code = ${code},
+        name = ${name},
+        kind = ${account.kind}
+      where id = ${account.id}
+      returning
+        id,
+        code,
+        name,
+        kind
+    `.firstOrThrow("No such account.");
+  }
+
+  return db.query<Account>`
+    insert into ledger.accounts (
+      code,
+      name,
+      kind
+    ) values (
+      ${code},
+      ${name},
+      ${account.kind}
+    )
+    returning
+      id,
+      code,
+      name,
+      kind
+  `.firstOrThrow();
+}
+
+/* The debit or credit of a line the browser sent, checked the way post
+   checks a line, so a fraction of a cent can never be stored. */
+function checkedSides(line: Sides): Sides {
+  const sides = { debitCents: line.debitCents, creditCents: line.creditCents };
+
+  checkLine({ code: "", ...sides });
+
+  return sides;
+}
+
+function insertLine(item: Partial<JournalLine>): JournalLine {
+  authorize();
+
+  const line = item as JournalLine;
+  const sides = checkedSides(line);
+
+  return db.tx(() => {
+    // A new line either starts a transaction or joins one that exists. The
+    // select returns no row for one that exists, so no number is drawn from
+    // the sequence and the references stay without gaps.
+    db.query`
+      insert into ledger.transactions (
+        id,
+        postedOn,
+        memo
+      )
+      select
+        ${line.transactionId}::uuid,
+        ${toDay(line.postedOn)}::date,
+        ${line.memo ?? ""}
+      where not exists (
+        select 1
+        from ledger.transactions
+        where id = ${line.transactionId}
+      )
+    `;
+
+    db.query`
+      insert into ledger.entries (
+        id,
+        transactionId,
+        accountId,
+        debitCents,
+        creditCents
+      ) values (
+        ${line.id},
+        ${line.transactionId},
+        ${line.accountId},
+        ${sides.debitCents},
+        ${sides.creditCents}
+      )
+    `;
+
+    return readLine(line.id);
+  });
+}
+
+function updateLine(line: JournalLine): JournalLine {
+  authorize();
+
+  return db.tx(() => {
+    const sides = checkedSides(line);
+
+    db.query`
+      update ledger.entries
+      set
+        accountId = ${line.accountId},
+        debitCents = ${sides.debitCents},
+        creditCents = ${sides.creditCents}
+      where id = ${line.id}
+    `;
+
+    db.query`
+      update ledger.transactions
+      set
+        postedOn = ${toDay(line.postedOn)}::date,
+        memo = ${line.memo ?? ""}
+      where id = ${line.transactionId}
+    `;
+
+    return readLine(line.id);
+  });
+}
+
+/* The transaction stays when its last line goes, so it keeps its reference
+   while it is being built. */
+function deleteLine(line: JournalLine): void {
+  authorize();
+
+  db.query`
+    delete from ledger.entries
+    where id = ${line.id}
+  `;
+}
+
+/**
+ * The journal: every ledger entry joined to its transaction, so one row
+ * carries the date and memo of the transaction and the account and amount of
+ * the entry. A write goes to both tables. journal.view() is every line, and
+ * journal.view({ transactionId }) the lines of one transaction.
+ */
+export const journal: LiveTable<JournalLine> = new LiveTable<JournalLine>({
+  table: "ledger.entries",
+
+  select: ({ transactionId }) => {
+    if (transactionId) {
+      return journalLines(sql`where e.transactionId = ${transactionId}`);
+    }
+
+    return journalLines(sql``);
+  },
+
+  insert: insertLine,
+  update: updateLine,
+  delete: deleteLine,
+});

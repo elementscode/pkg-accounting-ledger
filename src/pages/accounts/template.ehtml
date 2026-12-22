@@ -1,9 +1,10 @@
-import { AccountBalance } from "../../models";
-import { AccountList } from "../../templates/account-list";
+import "./style.css";
+import { AccountsViewData } from "../../models";
+import { LedgerNav } from "../../templates/ledger-nav";
+import { AccountsView } from "../../templates/accounts-view";
 
-<html lang="en" class="page-ledger-accounts" (
-  balances: AccountBalance[],
-  path: string = "/ledger",
+<html lang="en" (
+  data: AccountsViewData,
 )>
   <head>
     <title>Accounts</title>
@@ -11,12 +12,8 @@ import { AccountList } from "../../templates/account-list";
   </head>
   <body>
     <main class="container stack is-xl">
-      <header class="stack is-xs">
-        <p class="eyebrow">Chart of accounts</p>
-        <h1>Accounts</h1>
-      </header>
-
-      <AccountList {balances} {path} />
+      <LedgerNav path={data.path} active="accounts" />
+      <AccountsView {data} />
     </main>
   </body>
 </html>
