@@ -9,6 +9,8 @@ export * from "./cash-sources";
 export * from "./overview";
 export * from "./patterns";
 export {
+  addRules,
+  NewRule,
   ImportOptions,
   approveAtOrAbove,
   approveImport,

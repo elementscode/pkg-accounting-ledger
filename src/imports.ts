@@ -126,6 +126,43 @@ function writeRule(rule: SavedRule): Rule {
   `.firstOrThrow();
 }
 
+/** A rule to add, naming its account by code. */
+export interface NewRule {
+  pattern: string;
+  code: string;
+  kind?: "contains" | "exact";
+}
+
+/**
+ * Adds rules, for an app that sets up its books when it starts. A rule
+ * whose pattern already has a rule is left as it is, so calling this again
+ * adds nothing twice and keeps a rule a person changed. A rule whose account
+ * code is not in the chart of accounts is skipped. Returns how many it
+ * added. It makes no access check: it is not an `@rpc`, and the app calls
+ * it from its own code.
+ *
+ * @server
+ */
+export function addRules(rules: NewRule[]): number {
+  return db.tx(() => {
+    const accounts = listAccounts();
+    const taken = new Set(listRules().map((rule) => rule.pattern.toLowerCase()));
+    let added = 0;
+
+    for (const rule of rules) {
+      const account = accounts.find((each) => each.code === rule.code);
+
+      if (account && !taken.has(rule.pattern.trim().toLowerCase())) {
+        writeRule({ pattern: rule.pattern, kind: rule.kind, accountId: account.id });
+        taken.add(rule.pattern.trim().toLowerCase());
+        added += 1;
+      }
+    }
+
+    return added;
+  });
+}
+
 /**
  * Saves a rule and returns it. With an id it changes that rule. Without
  * one it adds a rule, or gives the rule that already has the pattern its

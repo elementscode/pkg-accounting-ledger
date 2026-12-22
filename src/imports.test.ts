@@ -1,6 +1,7 @@
 import { test, assert, equal } from "@elements/app";
 import { configure } from "./configure";
 import {
+  addRules,
   approveAtOrAbove,
   approveImport,
   approveImports,
@@ -335,5 +336,18 @@ test("imports", () => {
 
     assert(rules.includes("ACME PAYROLL"), "the rule is not listed");
     assert(rules.includes("1 rule"), "the rules are not counted");
+  });
+
+  test("addRules adds each rule once, by account code, and skips a code not in the chart", () => {
+    addAccounts([{ code: "4900", name: "Interest Income", kind: "income" }]);
+
+    const rules = [
+      { pattern: "INTEREST PAYMENT", code: "4900" },
+      { pattern: "NO SUCH ACCOUNT", code: "9999" },
+    ];
+
+    equal(addRules(rules), 1);
+    equal(addRules(rules), 0);
+    equal(matchRule("interest payment 12/31")?.pattern, "INTEREST PAYMENT");
   });
 });
