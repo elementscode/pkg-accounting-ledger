@@ -23,7 +23,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    min-width: 16rem;
+    min-width: 12rem;
   }
 
   .ledger-review-rule {
@@ -34,7 +34,28 @@
     font-size: var(--text-label);
   }
 
-  .ledger-review-reason,
+  /* The description with the reason for the suggested account under it.
+     The reason has the description's width, so a row stays a few lines tall
+     and the Approve button stays on the page. */
+  .ledger-review-what {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 12rem;
+  }
+
+  /* How sure the suggestion is, in front of its reason. */
+  .ledger-review-confidence {
+    margin-inline-end: var(--space-1);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .ledger-review-reason {
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
   .ledger-review-none {
     color: var(--ink-soft);
   }

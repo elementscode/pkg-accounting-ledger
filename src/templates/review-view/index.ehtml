@@ -252,8 +252,6 @@ function waitingCount(rows: ReviewRow[]): string {
             <TableHead>Description</TableHead>
             <TableHead align="end">Amount</TableHead>
             <TableHead>Account</TableHead>
-            <TableHead align="end">Confidence</TableHead>
-            <TableHead>Reason</TableHead>
             <TableHead align="end">
               <span class="sr-only">Approve</span>
             </TableHead>
@@ -265,7 +263,15 @@ function waitingCount(rows: ReviewRow[]): string {
               <input type="checkbox" checked={row.selected} aria-label={`Select ${row.item.description}`}>
             </TableCell>
             <TableCell>{day(row.item)}</TableCell>
-            <TableCell wrap>{row.item.description}</TableCell>
+            <TableCell wrap>
+              <div class="ledger-review-what">
+                <span>{row.item.description}</span>
+                <span class="ledger-review-reason">
+                  <strong e:if={confidence(row.item) !== ""} class="ledger-review-confidence">{confidence(row.item)}</strong>
+                  {reason(row.item)}
+                </span>
+              </div>
+            </TableCell>
             <TableCell align="end" class="ledger-review-amount">{money(row.item.amountCents)}</TableCell>
             <TableCell>
               <div class="ledger-review-account">
@@ -283,8 +289,6 @@ function waitingCount(rows: ReviewRow[]): string {
                 <p e:if={row.error !== ""} class="ledger-review-error" role="alert">{row.error}</p>
               </div>
             </TableCell>
-            <TableCell align="end">{confidence(row.item)}</TableCell>
-            <TableCell wrap class="ledger-review-reason">{reason(row.item)}</TableCell>
             <TableCell align="end">
               <Button variant="primary" size="sm" onclick={() => approveOne(rows, row)}>Approve</Button>
             </TableCell>
