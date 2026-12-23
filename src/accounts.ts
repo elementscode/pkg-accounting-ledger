@@ -9,21 +9,21 @@ export interface AccountGroup {
 }
 
 const GROUPS: [AccountKind, string][] = [
-  ["asset", "Assets"],
-  ["liability", "Liabilities"],
-  ["equity", "Equity"],
-  ["income", "Revenue"],
-  ["cogs", "Cost of sales"],
-  ["expense", "Operating costs"],
+  [AccountKind.Asset, "Assets"],
+  [AccountKind.Liability, "Liabilities"],
+  [AccountKind.Equity, "Equity"],
+  [AccountKind.Income, "Revenue"],
+  [AccountKind.Cogs, "Cost of sales"],
+  [AccountKind.Expense, "Operating costs"],
 ];
 
 const KIND_NAMES: Record<AccountKind, string> = {
-  asset: "Asset",
-  liability: "Liability",
-  equity: "Equity",
-  income: "Revenue",
-  cogs: "Cost of sales",
-  expense: "Operating cost",
+  [AccountKind.Asset]: "Asset",
+  [AccountKind.Liability]: "Liability",
+  [AccountKind.Equity]: "Equity",
+  [AccountKind.Income]: "Revenue",
+  [AccountKind.Cogs]: "Cost of sales",
+  [AccountKind.Expense]: "Operating cost",
 };
 
 /** The kind of an account as a reader names it: "Asset", "Operating cost". */

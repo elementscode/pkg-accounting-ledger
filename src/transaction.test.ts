@@ -1,5 +1,5 @@
 import { test, assert, equal } from "@elements/app";
-import { Account, JournalLine } from "./models";
+import { Account, AccountKind, JournalLine } from "./models";
 import {
   createTransaction,
   findTransaction,
@@ -21,11 +21,11 @@ import {
 } from "./transaction-sheet";
 
 const ACCOUNTS: Account[] = [
-  { id: "stripe", code: "1050", name: "Stripe Balance", kind: "asset" },
-  { id: "bank", code: "1000", name: "Operating Bank", kind: "asset" },
-  { id: "tax", code: "2100", name: "Sales Tax Payable", kind: "liability" },
-  { id: "sales", code: "4000", name: "License Subscriptions", kind: "income" },
-  { id: "fees", code: "5100", name: "Payment Processing Fees", kind: "cogs" },
+  { id: "stripe", code: "1050", name: "Stripe Balance", kind: AccountKind.Asset },
+  { id: "bank", code: "1000", name: "Operating Bank", kind: AccountKind.Asset },
+  { id: "tax", code: "2100", name: "Sales Tax Payable", kind: AccountKind.Liability },
+  { id: "sales", code: "4000", name: "License Subscriptions", kind: AccountKind.Income },
+  { id: "fees", code: "5100", name: "Payment Processing Fees", kind: AccountKind.Cogs },
 ];
 
 function entry(accountId: string, debitCents: number, creditCents: number): JournalLine {

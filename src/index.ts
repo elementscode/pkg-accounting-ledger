@@ -33,6 +33,7 @@ export {
   cashFlow,
   createTransaction,
   findAccount,
+  findAccountById,
   findTransaction,
   incomeStatement,
   journal,

@@ -1,6 +1,7 @@
 import { CellChange, CellContent, EditableColumn } from "@elements/ui/data-grid";
 import {
   Account,
+  AccountKind,
   EquationColumn,
   EquationSide,
   GridRow,
@@ -29,10 +30,10 @@ export function sideOf(accounts: Account[], line: JournalLine): EquationSide {
  */
 export function defaultAccount(accounts: Account[], lines: JournalLine[]): Account | undefined {
   if (lines.length === 0) {
-    return accounts.find((account) => account.kind === "asset");
+    return accounts.find((account) => account.kind === AccountKind.Asset);
   }
 
-  return accounts.find((account) => account.kind === "income");
+  return accounts.find((account) => account.kind === AccountKind.Income);
 }
 
 /** What a line does to its side of the equation, in cents. */

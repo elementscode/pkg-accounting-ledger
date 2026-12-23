@@ -7,7 +7,7 @@ import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { deleteRule, saveRule } from "../../imports";
-import { Account, Rule } from "../../models";
+import { Account, Rule, RuleKind } from "../../models";
 
 /** A rule as the page edits it, with the refusal of its last save if any. */
 interface RuleRow {
@@ -26,8 +26,8 @@ interface RuleForm {
 }
 
 const KIND_OPTIONS = [
-  { value: "contains", label: "Contains" },
-  { value: "exact", label: "Is exactly" },
+  { value: RuleKind.Contains, label: "Contains" },
+  { value: RuleKind.Exact, label: "Is exactly" },
 ];
 
 function toRow(rule: Rule): RuleRow {
@@ -35,7 +35,7 @@ function toRow(rule: Rule): RuleRow {
 }
 
 function blankForm(): RuleForm {
-  return { pattern: "", kind: "contains", accountId: "", error: "" };
+  return { pattern: "", kind: RuleKind.Contains, accountId: "", error: "" };
 }
 
 function accountOptions(accounts: Account[]): { value: string; label: string }[] {

@@ -11,7 +11,7 @@ import {
   compareUrl,
   incomeComparison,
 } from "../../comparison";
-import { Account, CompareChoice, JournalLine } from "../../models";
+import { Account, CompareChoice, JournalLine, postedLines } from "../../models";
 import { periodLabel } from "../../statement-rows";
 import { ComparisonTable } from "../../templates/comparison-table";
 
@@ -22,7 +22,7 @@ interface View extends CompareChoice {
 }
 
 function lines(journal: LiveView<JournalLine>): JournalLine[] {
-  return journal.map((line) => line);
+  return postedLines(journal.map((line) => line));
 }
 
 /* The way back to one statement: this page as it is now, at that statement. */

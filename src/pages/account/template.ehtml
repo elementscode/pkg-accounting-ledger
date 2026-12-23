@@ -14,7 +14,7 @@ import {
   register,
   transactionUrl,
 } from "../../accounts";
-import { Account, JournalLine, toDay, toDollars } from "../../models";
+import { Account, JournalLine, toDay, toDollars, postedLines } from "../../models";
 
 const BALANCE_CHART: ChartConfig = {
   balance: { label: "Balance", color: "var(--chart-1)" },
@@ -67,7 +67,7 @@ function day(line: JournalLine): string {
 }
 
 function rows(account: Account, journal: LiveView<JournalLine>): RegisterRow[] {
-  return register(account, journal.map((line) => line));
+  return register(account, postedLines(journal.map((line) => line)));
 }
 
 function balance(account: Account, journal: LiveView<JournalLine>): string {

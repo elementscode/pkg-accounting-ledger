@@ -1,6 +1,7 @@
 import { LiveTable, Sql, ValidationError, db, sql } from "@elements/app";
 import { authorize } from "./configure";
 import {
+  ACCOUNT_KINDS,
   Account,
   AccountBalance,
   JournalLine,
@@ -10,6 +11,7 @@ import {
   Posting,
   Sides,
   Transaction,
+  TransactionStatus,
   risesWithDebit,
   signedCents,
   toDay,
@@ -56,6 +58,23 @@ export function findAccount(code: string): Account {
 }
 
 /**
+ * The account with an id.
+ *
+ * @server
+ */
+export function findAccountById(id: string): Account {
+  return db.query<Account>`
+    select
+      id,
+      code,
+      name,
+      kind
+    from ledger.accounts
+    where id = ${id}
+  `.firstOrThrow("No account has that id.");
+}
+
+/**
  * Adds accounts to the chart of accounts. An account whose code exists keeps
  * its row and takes the new name and kind, so an app can call this at every
  * start with its chart.
@@ -73,7 +92,7 @@ export function addAccounts(accounts: NewAccount[]): void {
         ) values (
           ${account.code},
           ${account.name},
-          ${account.kind}
+          ${account.kind}::ledger.accountKind
         )
         on conflict (code) do update
         set
@@ -101,9 +120,11 @@ function checkLine(line: PostedLine): void {
 
 /**
  * Posts a transaction with its lines and returns its id. The lines must
- * balance: a transaction whose debits and credits differ is refused. This is
- * how an app writes to the ledger, for example from a billing hook. Called
- * inside the caller's `db.tx()`, the transaction is part of it.
+ * balance: a transaction whose debits and credits differ is refused here,
+ * and again by the database when the write commits. This is how an app
+ * writes to the ledger, for example from a billing hook. Called inside the
+ * caller's `db.tx()`, the transaction is part of it. A source and a sourceId
+ * are given together or not at all.
  *
  * @server
  */
@@ -118,11 +139,16 @@ export function post(posting: Posting): string {
     throw new ValidationError("The lines of a transaction must balance.");
   }
 
-  const source = posting.source ?? "";
-  const sourceId = posting.sourceId ?? "";
+  // An empty source or sourceId is none, and is stored as null.
+  const source = posting.source || null;
+  const sourceId = posting.sourceId || null;
+
+  if ((source === null) !== (sourceId === null)) {
+    throw new ValidationError("A posting names a source and a sourceId together, or neither.");
+  }
 
   return db.tx(() => {
-    if (sourceId !== "") {
+    if (sourceId !== null) {
       const existing = db.query<{ id: string }>`
         select id
         from ledger.transactions
@@ -139,11 +165,13 @@ export function post(posting: Posting): string {
       insert into ledger.transactions (
         postedOn,
         memo,
+        status,
         source,
         sourceId
       ) values (
         ${posting.postedOn}::date,
-        ${posting.memo},
+        ${posting.memo ?? ""},
+        ${TransactionStatus.Posted}::ledger.transactionStatus,
         ${source},
         ${sourceId}
       )
@@ -177,7 +205,8 @@ interface BalanceRow extends Account {
 }
 
 /**
- * Every account with the number of its entries and its balance. An asset or
+ * Every account with the number of its entries and its balance, from the
+ * posted transactions. An asset or
  * a cost has a positive balance when its debits are larger. A liability,
  * equity or income account has a positive balance when its credits are.
  *
@@ -194,7 +223,16 @@ export function accountBalances(): AccountBalance[] {
       coalesce(sum(e.debitCents), 0)::float8 as debitCents,
       coalesce(sum(e.creditCents), 0)::float8 as creditCents
     from ledger.accounts a
-    left join ledger.entries e on e.accountId = a.id
+    left join (
+      select
+        posted.id,
+        posted.accountId,
+        posted.debitCents,
+        posted.creditCents
+      from ledger.entries posted
+      join ledger.transactions t on t.id = posted.transactionId
+      where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    ) e on e.accountId = a.id
     group by a.id
     order by a.code
   `.all();
@@ -223,7 +261,8 @@ function checkedDay(day: string): string {
 }
 
 /**
- * The balance of one account at the end of a day, in whole cents. An asset
+ * The balance of one account at the end of a day, in whole cents, from the
+ * posted transactions. An asset
  * or a cost is positive when its debits are larger, and a liability, equity
  * or income account when its credits are. An app passes this to a bank feed
  * to reconcile a cash account against the bank's ending balance.
@@ -240,6 +279,7 @@ export function ledgerBalance(code: string, asOf: string): number {
     from ledger.entries e
     join ledger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
+      and t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
       and t.postedOn <= ${checkedDay(asOf)}::date
   `.firstOrThrow();
 
@@ -278,10 +318,10 @@ function readLine(id: string): JournalLine {
 }
 
 /**
- * The journal lines dated in a period, oldest first. With no from, the
- * period starts at the first entry. With no to, it ends at the last. The
- * statement functions that take lines, such as incomeStatementOf, read
- * these.
+ * The journal lines of the posted transactions dated in a period, oldest
+ * first. A draft's lines are left out. With no from, the period starts at
+ * the first entry. With no to, it ends at the last. The statement functions
+ * that take lines, such as incomeStatementOf, read these.
  *
  * @server
  */
@@ -290,7 +330,8 @@ export function journalEntries(range: Partial<DateRange> = {}): JournalLine[] {
   const to = range.to ? checkedDay(range.to) : "9999-12-31";
 
   const lines = journalLines(sql`
-    where t.postedOn >= ${from}::date
+    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      and t.postedOn >= ${from}::date
       and t.postedOn <= ${to}::date
   `);
 
@@ -343,14 +384,16 @@ export function findTransaction(reference: string): Transaction {
       id,
       reference,
       postedOn::text as postedOn,
-      memo
+      memo,
+      status
     from ledger.transactions
     where reference = ${reference}
   `.firstOrThrow(`No transaction has the reference ${reference}.`);
 }
 
 /**
- * Starts a transaction dated today with no lines, and returns its reference.
+ * Starts a draft transaction dated today with no lines, and returns its
+ * reference.
  *
  * @rpc
  */
@@ -359,9 +402,11 @@ export function createTransaction(): string {
 
   return db.query<{ reference: string }>`
     insert into ledger.transactions (
-      memo
+      memo,
+      status
     ) values (
-      ''
+      '',
+      ${TransactionStatus.Draft}::ledger.transactionStatus
     )
     returning reference
   `.firstOrThrow().reference;
@@ -393,8 +438,6 @@ export interface SavedAccount extends NewAccount {
   id?: string;
 }
 
-const KINDS = ["asset", "liability", "equity", "income", "cogs", "expense"];
-
 /**
  * Saves a chart of accounts in one call, for a setup page. Each account is
  * checked before any is saved: a code such as "6120", a name, a kind, and no
@@ -420,7 +463,7 @@ export function saveChart(accounts: NewAccount[]): Account[] {
       throw new ValidationError(`Account ${code} needs a name.`);
     }
 
-    if (!KINDS.includes(account.kind)) {
+    if (!ACCOUNT_KINDS.includes(account.kind)) {
       throw new ValidationError(`Pick what kind of account ${code} is.`);
     }
 
@@ -458,7 +501,7 @@ export function saveAccount(account: SavedAccount): Account {
     throw new ValidationError("An account needs a name.");
   }
 
-  if (!KINDS.includes(account.kind)) {
+  if (!ACCOUNT_KINDS.includes(account.kind)) {
     throw new ValidationError("Pick what kind of account it is.");
   }
 
@@ -478,7 +521,7 @@ export function saveAccount(account: SavedAccount): Account {
       set
         code = ${code},
         name = ${name},
-        kind = ${account.kind}
+        kind = ${account.kind}::ledger.accountKind
       where id = ${account.id}
       returning
         id,
@@ -496,7 +539,7 @@ export function saveAccount(account: SavedAccount): Account {
     ) values (
       ${code},
       ${name},
-      ${account.kind}
+      ${account.kind}::ledger.accountKind
     )
     returning
       id,
@@ -516,6 +559,29 @@ function checkedSides(line: Sides): Sides {
   return sides;
 }
 
+/* Sets the status of a transaction from its entries, after a line of it was
+   written in the journal: posted when its debits and credits are equal and
+   more than zero, a draft otherwise. It runs in the database transaction of
+   the line's write, so a line that takes a posted transaction out of balance
+   makes it a draft in the same commit, and the commit is not refused. */
+function settle(transactionId: string): void {
+  db.query`
+    update ledger.transactions t
+    set status = (
+      select
+        (case
+          when coalesce(sum(e.debitCents), 0) = coalesce(sum(e.creditCents), 0)
+            and coalesce(sum(e.debitCents), 0) > 0
+            then ${TransactionStatus.Posted}
+          else ${TransactionStatus.Draft}
+        end)::ledger.transactionStatus
+      from ledger.entries e
+      where e.transactionId = t.id
+    )
+    where t.id = ${transactionId}
+  `;
+}
+
 function insertLine(item: Partial<JournalLine>): JournalLine {
   authorize(LedgerAction.Post);
 
@@ -530,12 +596,14 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
       insert into ledger.transactions (
         id,
         postedOn,
-        memo
+        memo,
+        status
       )
       select
         ${line.transactionId}::uuid,
         ${toDay(line.postedOn)}::date,
-        ${line.memo ?? ""}
+        ${line.memo ?? ""},
+        ${TransactionStatus.Draft}::ledger.transactionStatus
       where not exists (
         select 1
         from ledger.transactions
@@ -559,6 +627,8 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
       )
     `;
 
+    settle(line.transactionId);
+
     return readLine(line.id);
   });
 }
@@ -569,22 +639,27 @@ function updateLine(line: JournalLine): JournalLine {
   return db.tx(() => {
     const sides = checkedSides(line);
 
-    db.query`
+    // The transaction is the one the stored entry has, whatever the browser
+    // sent.
+    const entry = db.query<{ transactionId: string }>`
       update ledger.entries
       set
         accountId = ${line.accountId},
         debitCents = ${sides.debitCents},
         creditCents = ${sides.creditCents}
       where id = ${line.id}
-    `;
+      returning transactionId
+    `.firstOrThrow("No such journal line.");
 
     db.query`
       update ledger.transactions
       set
         postedOn = ${toDay(line.postedOn)}::date,
         memo = ${line.memo ?? ""}
-      where id = ${line.transactionId}
+      where id = ${entry.transactionId}
     `;
+
+    settle(entry.transactionId);
 
     return readLine(line.id);
   });
@@ -595,17 +670,27 @@ function updateLine(line: JournalLine): JournalLine {
 function deleteLine(line: JournalLine): void {
   authorize(LedgerAction.Post);
 
-  db.query`
-    delete from ledger.entries
-    where id = ${line.id}
-  `;
+  db.tx(() => {
+    const entry = db.query<{ transactionId: string }>`
+      delete from ledger.entries
+      where id = ${line.id}
+      returning transactionId
+    `.first();
+
+    if (entry) {
+      settle(entry.transactionId);
+    }
+  });
 }
 
 /**
  * The journal: every ledger entry joined to its transaction, so one row
  * carries the date and memo of the transaction and the account and amount of
- * the entry. A write goes to both tables. journal.view() is every line, and
- * journal.view({ transactionId }) the lines of one transaction.
+ * the entry. A write goes to both tables, and sets the transaction's status
+ * from its entries: posted when they balance, a draft when they do not.
+ * journal.view() is every line, of drafts too, and
+ * journal.view({ transactionId }) the lines of one transaction. postedLines
+ * picks the lines of the posted transactions out of a view.
  */
 export const journal: LiveTable<JournalLine> = new LiveTable<JournalLine>({
   table: "ledger.entries",

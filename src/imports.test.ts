@@ -13,17 +13,24 @@ import {
   matchRule,
   saveRule,
 } from "./imports";
-import { Account, Classification, ImportedTransaction } from "./models";
+import {
+  Account,
+  AccountKind,
+  Classification,
+  ImportOutcome,
+  ImportStatus,
+  ImportedTransaction,
+} from "./models";
 import { derivePattern } from "./patterns";
 import { addAccounts, findAccount, ledgerBalance, listAccounts } from "./services";
 import { Review } from "./pages/review/template";
 import { Rules } from "./pages/rules/template";
 
 const CHART = [
-  { code: "1010", name: "Checking", kind: "asset" as const },
-  { code: "4000", name: "Subscriptions", kind: "income" as const },
-  { code: "6120", name: "Cloud Hosting", kind: "expense" as const },
-  { code: "6200", name: "Software", kind: "expense" as const },
+  { code: "1010", name: "Checking", kind: AccountKind.Asset },
+  { code: "4000", name: "Subscriptions", kind: AccountKind.Income },
+  { code: "6120", name: "Cloud Hosting", kind: AccountKind.Expense },
+  { code: "6200", name: "Software", kind: AccountKind.Expense },
 ];
 
 /* What the classify hook was asked, so a test can tell whether it ran. */
@@ -72,10 +79,10 @@ test("imports", () => {
     const result = importTransaction(bank("TX1001", "AWS Monthly Bill", -89983));
     const waiting = listPendingImports();
 
-    equal(result.status, "review");
+    equal(result.status, ImportOutcome.Review);
     equal(waiting.length, 1);
     equal(waiting[0].id, result.importId);
-    equal(waiting[0].status, "review");
+    equal(waiting[0].status, ImportStatus.Review);
     equal(waiting[0].accountId, findAccount("6120").id);
     equal(waiting[0].confidence, 0.97);
     equal(waiting[0].reason, "AWS is cloud hosting");
@@ -126,13 +133,13 @@ test("imports", () => {
     const first = importTransaction(bank("TX1001", "AWS Monthly Bill", -89983));
     const again = importTransaction(bank("TX1001", "AWS Monthly Bill", -89983));
 
-    equal(first.status, "review");
-    equal(again.status, "duplicate");
+    equal(first.status, ImportOutcome.Review);
+    equal(again.status, ImportOutcome.Duplicate);
     equal(listPendingImports().length, 1);
 
     approveImport(first.importId ?? "");
 
-    equal(importTransaction(bank("TX1001", "AWS Monthly Bill", -89983)).status, "duplicate");
+    equal(importTransaction(bank("TX1001", "AWS Monthly Bill", -89983)).status, ImportOutcome.Duplicate);
     equal(ledgerBalance("6120", "2026-12-31"), 89983);
   });
 
@@ -143,7 +150,7 @@ test("imports", () => {
 
     const result = importTransaction(bank("TX1001", "AWS Monthly Bill 12/14", -89983));
 
-    equal(result.status, "posted");
+    equal(result.status, ImportOutcome.Posted);
     assert(result.transactionId !== undefined, "no ledger transaction");
     equal(asked.length, 0);
     equal(ledgerBalance("6120", "2026-12-31"), 89983);
@@ -176,7 +183,7 @@ test("imports", () => {
 
     const next = importTransaction({ ...bank("TX1002", "GITHUB INC 01/14 CARD 3785", -2100), postedOn: "2027-01-14" });
 
-    equal(next.status, "posted");
+    equal(next.status, ImportOutcome.Posted);
     equal(asked.length, 0);
     equal(ledgerBalance("6200", "2027-01-31"), 4200);
   });
@@ -199,10 +206,10 @@ test("imports", () => {
     const result = importTransaction(bank("TX1001", "AWS Monthly Bill", -89983));
     const waiting = listPendingImports()[0];
 
-    equal(result.status, "review");
+    equal(result.status, ImportOutcome.Review);
     equal(waiting.accountId, null);
     equal(waiting.confidence, null);
-    equal(waiting.reason, "");
+    equal(waiting.reason, null);
 
     let refused = "";
 
@@ -224,7 +231,7 @@ test("imports", () => {
     const result = importTransaction(bank("TX1001", "AWS Monthly Bill", -89983));
     const waiting = listPendingImports();
 
-    equal(result.status, "review");
+    equal(result.status, ImportOutcome.Review);
     equal(waiting.length, 1);
     equal(waiting[0].accountId, null);
     equal(waiting[0].reason, "The model did not answer.");
@@ -236,7 +243,7 @@ test("imports", () => {
         accountId: idOf(accounts, "6200"),
         confidence: 0.6,
         reason: "Legal fees have no account yet",
-        newAccount: { code: "6300", name: "Professional Fees", kind: "expense" },
+        newAccount: { code: "6300", name: "Professional Fees", kind: AccountKind.Expense },
       };
     });
 
@@ -339,7 +346,7 @@ test("imports", () => {
   });
 
   test("addRules adds each rule once, by account code, and skips a code not in the chart", () => {
-    addAccounts([{ code: "4900", name: "Interest Income", kind: "income" }]);
+    addAccounts([{ code: "4900", name: "Interest Income", kind: AccountKind.Income }]);
 
     const rules = [
       { pattern: "INTEREST PAYMENT", code: "4900" },

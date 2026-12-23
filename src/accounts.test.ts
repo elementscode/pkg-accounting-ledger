@@ -1,15 +1,15 @@
 import { test, assert, equal } from "@elements/app";
 import { balanceByDay, chartOfAccounts, register } from "./accounts";
-import { Account, JournalLine } from "./models";
+import { Account, AccountKind, JournalLine } from "./models";
 import { journal, listAccounts } from "./services";
 import { Accounts } from "./pages/accounts/template";
 import { seedChart } from "./test-chart";
 
-const BANK: Account = { id: "bank", code: "1000", name: "Operating Bank", kind: "asset" };
+const BANK: Account = { id: "bank", code: "1000", name: "Operating Bank", kind: AccountKind.Asset };
 
-const TAX: Account = { id: "tax", code: "2100", name: "Sales Tax Payable", kind: "liability" };
+const TAX: Account = { id: "tax", code: "2100", name: "Sales Tax Payable", kind: AccountKind.Liability };
 
-const UNUSED: Account = { id: "ap", code: "2000", name: "Accounts Payable", kind: "liability" };
+const UNUSED: Account = { id: "ap", code: "2000", name: "Accounts Payable", kind: AccountKind.Liability };
 
 function entry(
   id: string,

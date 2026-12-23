@@ -1,0 +1,548 @@
+import { test, assert, equal, throws, db } from "@elements/app";
+import { configure } from "./configure";
+import {
+  approveImport,
+  classifyPending,
+  importTransaction,
+  importTransactions,
+  listPendingImports,
+  listRules,
+  saveRule,
+} from "./imports";
+import {
+  ACCOUNT_KINDS,
+  Account,
+  AccountKind,
+  Classification,
+  ImportOutcome,
+  ImportStatus,
+  ImportedTransaction,
+  JournalLine,
+  RuleKind,
+  TransactionStatus,
+  postedLines,
+} from "./models";
+import {
+  accountBalances,
+  addAccounts,
+  createTransaction,
+  findAccount,
+  findTransaction,
+  journal,
+  journalEntries,
+  ledgerBalance,
+  listAccounts,
+  post,
+  saveAccount,
+} from "./services";
+
+const CHART = [
+  { code: "1010", name: "Checking", kind: AccountKind.Asset },
+  { code: "4000", name: "Subscriptions", kind: AccountKind.Income },
+  { code: "6120", name: "Cloud Hosting", kind: AccountKind.Expense },
+];
+
+function setUp(classify?: (t: ImportedTransaction, accounts: Account[]) => Classification): void {
+  configure({}, { authorize: () => {}, classify });
+  addAccounts(CHART);
+}
+
+function bank(sourceId: string, cash: Partial<ImportedTransaction>): ImportedTransaction {
+  return {
+    source: "bank",
+    sourceId,
+    postedOn: "2026-12-14",
+    description: "AWS Monthly Bill",
+    amountCents: -89983,
+    ...cash,
+  };
+}
+
+/* A sale posted with post(), and its transaction id. */
+function sale(cents: number): string {
+  return post({
+    postedOn: "2026-12-02",
+    memo: "Subscription",
+    lines: [
+      { code: "1010", debitCents: cents, creditCents: 0 },
+      { code: "4000", debitCents: 0, creditCents: cents },
+    ],
+  });
+}
+
+function statusOf(transactionId: string): TransactionStatus {
+  return db.query<{ status: TransactionStatus }>`
+    select status
+    from ledger.transactions
+    where id = ${transactionId}
+  `.firstOrThrow().status;
+}
+
+/* Runs the checks Postgres holds until the commit now, as a commit would.
+   A test runs in a database transaction that never commits. */
+function commitChecks(): void {
+  db.query`set constraints all immediate`;
+  db.query`set constraints all deferred`;
+}
+
+function line(transactionId: string, code: string, debitCents: number, creditCents: number): JournalLine {
+  return {
+    id: crypto.randomUUID(),
+    transactionId,
+    reference: "",
+    postedOn: "2026-12-18",
+    memo: "Stripe sale",
+    accountId: findAccount(code).id,
+    debitCents,
+    creditCents,
+    createdAt: new Date(),
+  };
+}
+
+function balanceOf(code: string): number {
+  return accountBalances().find((each) => each.account.code === code)?.cents ?? 0;
+}
+
+test("schema", () => {
+  test("every kind of account is stored and read back as its enum member", () => {
+    configure({}, { authorize: () => {} });
+
+    ACCOUNT_KINDS.forEach((kind, index) => {
+      saveAccount({ code: `9${index}00`, name: `Account ${kind}`, kind });
+    });
+
+    equal(listAccounts().map((account) => account.kind), ACCOUNT_KINDS);
+    equal(Object.values(AccountKind), ACCOUNT_KINDS);
+  });
+
+  test("a kind of account outside the enum is refused by the database", () => {
+    const err = throws(() => addAccounts([{ code: "9999", name: "Other", kind: "other" as AccountKind }]));
+
+    assert(err.message.includes("account_kind"), `got ${err}`);
+  });
+
+  test("an account needs a code and a name, and a code is used once", () => {
+    throws(() => addAccounts([{ code: "", name: "No code", kind: AccountKind.Asset }]));
+    throws(() => addAccounts([{ code: "9999", name: "", kind: AccountKind.Asset }]));
+
+    addAccounts(CHART);
+
+    throws(() => db.query`
+      insert into ledger.accounts (
+        code,
+        name,
+        kind
+      ) values (
+        '1010',
+        'Savings',
+        'asset'
+      )
+    `);
+  });
+
+  test("each kind of rule is stored and read back as its enum member", () => {
+    setUp();
+
+    const account = findAccount("6120");
+
+    equal(saveRule({ pattern: "aws", accountId: account.id }).kind, RuleKind.Contains);
+    equal(saveRule({ pattern: "AWS Monthly Bill", kind: RuleKind.Exact, accountId: account.id }).kind, RuleKind.Exact);
+    equal(listRules().map((rule) => rule.kind), [RuleKind.Contains, RuleKind.Exact]);
+
+    throws(() => saveRule({ pattern: "github", kind: "prefix" as RuleKind, accountId: account.id }));
+
+    const err = throws(() => db.query`
+      update ledger.rules
+      set kind = 'prefix'
+    `);
+
+    assert(err.message.includes("rule_kind"), `got ${err}`);
+  });
+
+  test("an account with a rule cannot be deleted", () => {
+    setUp();
+
+    const account = findAccount("6120");
+
+    saveRule({ pattern: "aws", accountId: account.id });
+
+    throws(() => db.query`
+      delete from ledger.accounts
+      where id = ${account.id}
+    `);
+  });
+
+  test("an import is pending, then waits for review, then is posted", () => {
+    setUp();
+
+    const [stored] = importTransactions([bank("TX1", { cashAccountCode: "1010" })], { classify: false });
+
+    equal(stored.status, ImportOutcome.Review);
+    equal(listPendingImports()[0].status, ImportStatus.Pending);
+
+    classifyPending();
+
+    equal(listPendingImports()[0].status, ImportStatus.Review);
+
+    approveImport(stored.importId ?? "", { accountId: findAccount("6120").id, pattern: "" });
+
+    const posted = db.query<{ status: ImportStatus }>`
+      select status
+      from ledger.imports
+      where id = ${stored.importId ?? ""}
+    `.firstOrThrow();
+
+    equal(posted.status, ImportStatus.Posted);
+    equal(listPendingImports().length, 0);
+
+    const err = throws(() => db.query`
+      update ledger.imports
+      set status = 'archived'
+    `);
+
+    assert(err.message.includes("import_status"), `got ${err}`);
+  });
+
+  test("an import names its cash account by id or by code, and one of them is needed", () => {
+    setUp();
+
+    const cash = findAccount("1010");
+    const byId = importTransaction(bank("TX1", { cashAccountId: cash.id }));
+    const byCode = importTransaction(bank("TX2", { cashAccountCode: "1010" }));
+
+    equal(byId.status, ImportOutcome.Review);
+    equal(byCode.status, ImportOutcome.Review);
+    equal(listPendingImports().map((each) => each.cashAccountId), [cash.id, cash.id]);
+    equal(listPendingImports().map((each) => each.cashAccountCode), ["1010", "1010"]);
+
+    throws(() => importTransaction(bank("TX3", {})));
+    throws(() => importTransaction(bank("TX4", { cashAccountId: crypto.randomUUID() })));
+    throws(() => importTransaction(bank("TX5", { cashAccountCode: "1999" })));
+
+    equal(listPendingImports().length, 2);
+  });
+
+  test("an import keeps its cash account when the account's code changes", () => {
+    setUp();
+
+    const cash = findAccount("1010");
+    const waiting = importTransaction(bank("TX1", { cashAccountCode: "1010" }));
+
+    saveAccount({ ...cash, code: "1020" });
+
+    equal(listPendingImports()[0].cashAccountCode, "1020");
+
+    approveImport(waiting.importId ?? "", { accountId: findAccount("6120").id, pattern: "" });
+
+    equal(ledgerBalance("1020", "2026-12-31"), -89983);
+    equal(ledgerBalance("6120", "2026-12-31"), 89983);
+  });
+
+  test("an account with an import cannot be deleted", () => {
+    setUp();
+
+    importTransaction(bank("TX1", { cashAccountCode: "1010" }));
+
+    throws(() => db.query`
+      delete from ledger.accounts
+      where code = '1010'
+    `);
+  });
+
+  test("a proposed account is stored in three columns, all set or none", () => {
+    setUp((transaction, accounts) => ({
+      accountId: "",
+      confidence: 0.8,
+      reason: "No account fits",
+      newAccount: { code: "6300", name: "Professional Fees", kind: AccountKind.Expense },
+    }));
+
+    importTransaction(bank("TX1", { cashAccountCode: "1010" }));
+
+    equal(listPendingImports()[0].newAccount, { code: "6300", name: "Professional Fees", kind: AccountKind.Expense });
+
+    throws(() => db.query`
+      update ledger.imports
+      set newAccountName = null
+    `);
+
+    const err = throws(() => db.query`
+      update ledger.imports
+      set newAccountKind = 'other'
+    `);
+
+    assert(err.message.includes("account_kind"), `got ${err}`);
+  });
+
+  test("an import refuses no amount, a confidence over 1, and a status that disagrees with its transaction", () => {
+    setUp();
+
+    const waiting = importTransaction(bank("TX1", { cashAccountCode: "1010" }));
+    const transactionId = sale(5000);
+
+    throws(() => db.query`
+      update ledger.imports
+      set amountCents = 0
+    `);
+
+    throws(() => db.query`
+      update ledger.imports
+      set confidence = 1.5
+    `);
+
+    throws(() => db.query`
+      update ledger.imports
+      set status = 'posted'
+    `);
+
+    throws(() => db.query`
+      update ledger.imports
+      set transactionId = ${transactionId}
+    `);
+
+    // Posted with a transaction and no account.
+    throws(() => db.query`
+      update ledger.imports
+      set
+        status = 'posted',
+        transactionId = ${transactionId}
+    `);
+
+    equal(listPendingImports()[0].id, waiting.importId);
+  });
+
+  test("the transaction of a posted import cannot be deleted", () => {
+    setUp();
+
+    const waiting = importTransaction(bank("TX1", { cashAccountCode: "1010" }));
+    const approved = approveImport(waiting.importId ?? "", { accountId: findAccount("6120").id, pattern: "" });
+
+    throws(() => db.query`
+      delete from ledger.transactions
+      where id = ${approved.transactionId}
+    `);
+  });
+
+  test("post writes a posted transaction, and createTransaction a draft", () => {
+    setUp();
+
+    equal(statusOf(sale(5000)), TransactionStatus.Posted);
+    equal(findTransaction(createTransaction()).status, TransactionStatus.Draft);
+
+    const err = throws(() => db.query`
+      update ledger.transactions
+      set status = 'void'
+    `);
+
+    assert(err.message.includes("transaction_status"), `got ${err}`);
+  });
+
+  test("a posted transaction whose entries do not balance is refused at commit", () => {
+    setUp();
+
+    const transactionId = sale(5000);
+
+    commitChecks();
+
+    db.query`
+      update ledger.entries
+      set debitCents = 4000
+      where transactionId = ${transactionId}
+        and debitCents > 0
+    `;
+
+    const err = throws(() => commitChecks());
+
+    assert(err.message.includes("do not balance"), `got ${err}`);
+  });
+
+  test("a posted transaction with no entries is refused at commit", () => {
+    setUp();
+
+    db.query`
+      insert into ledger.transactions (
+        memo,
+        status
+      ) values (
+        'Empty',
+        'posted'
+      )
+    `;
+
+    throws(() => commitChecks());
+  });
+
+  test("a draft with entries that do not balance commits, and cannot be marked posted", () => {
+    setUp();
+
+    const draft = findTransaction(createTransaction());
+
+    db.query`
+      insert into ledger.entries (
+        transactionId,
+        accountId,
+        debitCents
+      ) values (
+        ${draft.id},
+        ${findAccount("1010").id},
+        5000
+      )
+    `;
+
+    commitChecks();
+
+    db.query`
+      update ledger.transactions
+      set status = 'posted'
+      where id = ${draft.id}
+    `;
+
+    throws(() => commitChecks());
+  });
+
+  test("an entry is a debit or a credit, and neither is negative", () => {
+    setUp();
+
+    const transactionId = sale(5000);
+
+    throws(() => db.query`
+      update ledger.entries
+      set
+        debitCents = 5000,
+        creditCents = 5000
+      where transactionId = ${transactionId}
+    `);
+
+    throws(() => db.query`
+      update ledger.entries
+      set debitCents = -1
+      where transactionId = ${transactionId}
+    `);
+
+    throws(() => db.query`
+      update ledger.entries
+      set creditCents = -1
+      where transactionId = ${transactionId}
+    `);
+  });
+
+  test("an account with an entry cannot be deleted", () => {
+    setUp();
+    sale(5000);
+
+    throws(() => db.query`
+      delete from ledger.accounts
+      where code = '4000'
+    `);
+  });
+
+  test("a transaction written a line at a time is a draft until its lines balance", () => {
+    setUp();
+
+    const view = journal.view();
+    const transactionId = crypto.randomUUID();
+    const debit = view.insert(line(transactionId, "1010", 10800, 0));
+
+    equal(statusOf(transactionId), TransactionStatus.Draft);
+    commitChecks();
+
+    const credit = view.insert(line(transactionId, "4000", 0, 10800));
+
+    equal(statusOf(transactionId), TransactionStatus.Posted);
+    commitChecks();
+
+    // A changed amount takes it out of balance, so it is a draft again.
+    view.update({ ...credit, creditCents: 10000 });
+
+    equal(statusOf(transactionId), TransactionStatus.Draft);
+    commitChecks();
+
+    view.update({ ...debit, debitCents: 10000 });
+
+    equal(statusOf(transactionId), TransactionStatus.Posted);
+
+    view.delete(credit);
+
+    equal(statusOf(transactionId), TransactionStatus.Draft);
+    commitChecks();
+  });
+
+  test("a line of zero does not post a transaction", () => {
+    setUp();
+
+    const transactionId = crypto.randomUUID();
+
+    journal.view().insert(line(transactionId, "1010", 0, 0));
+
+    equal(statusOf(transactionId), TransactionStatus.Draft);
+  });
+
+  test("balances and statements count posted transactions only", () => {
+    setUp();
+    sale(5000);
+
+    const draft = crypto.randomUUID();
+
+    journal.view().insert(line(draft, "1010", 700, 0));
+
+    equal(balanceOf("1010"), 5000);
+    equal(accountBalances().find((each) => each.account.code === "1010")?.entries, 1);
+    equal(ledgerBalance("1010", "2026-12-31"), 5000);
+    equal(journalEntries().length, 2);
+
+    // The journal's view holds the draft's line, and postedLines leaves it out.
+    const lines = journal.view().map((each) => each);
+
+    equal(lines.length, 3);
+    equal(postedLines(lines).length, 2);
+    equal(postedLines(lines).some((each) => each.transactionId === draft), false);
+
+    journal.view().insert(line(draft, "4000", 0, 700));
+
+    equal(balanceOf("1010"), 5700);
+    equal(journalEntries().length, 4);
+    equal(postedLines(journal.view().map((each) => each)).length, 4);
+  });
+
+  test("a transaction has a source and a sourceId together, or neither", () => {
+    setUp();
+
+    const lines = [
+      { code: "1010", debitCents: 5000, creditCents: 0 },
+      { code: "4000", debitCents: 0, creditCents: 5000 },
+    ];
+
+    throws(() => post({ postedOn: "2026-12-02", memo: "Sale", source: "billing.payment", lines }));
+    throws(() => post({ postedOn: "2026-12-02", memo: "Sale", sourceId: "pay_1", lines }));
+
+    const first = post({ postedOn: "2026-12-02", memo: "Sale", lines });
+    const second = post({ postedOn: "2026-12-02", memo: "Sale", source: "", sourceId: "", lines });
+
+    assert(first !== second, "two transactions with no source were taken for one");
+
+    const stored = db.query<{ source: string | null; sourceId: string | null }>`
+      select
+        source,
+        sourceId
+      from ledger.transactions
+      where id = ${second}
+    `.firstOrThrow();
+
+    equal(stored.source, null);
+    equal(stored.sourceId, null);
+
+    throws(() => db.query`
+      update ledger.transactions
+      set source = 'bank'
+      where id = ${second}
+    `);
+
+    throws(() => db.query`
+      update ledger.transactions
+      set
+        source = '',
+        sourceId = ''
+      where id = ${second}
+    `);
+  });
+});

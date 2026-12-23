@@ -8,7 +8,7 @@ import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { AccountGroup, accountUrl, chartOfAccounts, kindName } from "../../accounts";
-import { Account, AccountKind, JournalLine, toDollars } from "../../models";
+import { ACCOUNT_KINDS, Account, AccountKind, JournalLine, toDollars, postedLines } from "../../models";
 import { saveAccount } from "../../services";
 
 /* Accounting notation: a negative amount is written in parentheses. */
@@ -18,7 +18,7 @@ const accountingDollars = new Intl.NumberFormat("en-US", {
   currencySign: "accounting",
 });
 
-const KINDS: AccountKind[] = ["asset", "liability", "equity", "income", "cogs", "expense"];
+const KINDS: AccountKind[] = ACCOUNT_KINDS;
 
 const KIND_OPTIONS = KINDS.map((kind) => ({ value: kind, label: kindName(kind) }));
 
@@ -32,7 +32,7 @@ interface AccountForm {
 }
 
 function blankForm(): AccountForm {
-  return { id: "", code: "", name: "", kind: "expense", error: "" };
+  return { id: "", code: "", name: "", kind: AccountKind.Expense, error: "" };
 }
 
 function money(cents: number): string {
@@ -40,7 +40,7 @@ function money(cents: number): string {
 }
 
 function groups(accounts: Account[], journal: LiveView<JournalLine>): AccountGroup[] {
-  return chartOfAccounts(accounts, journal.map((line) => line));
+  return chartOfAccounts(accounts, postedLines(journal.map((line) => line)));
 }
 
 function accountCount(accounts: Account[]): string {

@@ -1,6 +1,6 @@
 import { test, assert, equal } from "@elements/app";
 import { barWidth, cashSumRows, sourcesAndUses } from "./cash-sources";
-import { Account, JournalLine } from "./models";
+import { Account, AccountKind, JournalLine } from "./models";
 import {
   balanceRows,
   cashDayUrl,
@@ -30,15 +30,15 @@ import {
 import { seedChart } from "./test-chart";
 
 const ACCOUNTS: Account[] = [
-  { id: "bank", code: "1000", name: "Operating Bank", kind: "asset" },
-  { id: "stripe", code: "1050", name: "Stripe Balance", kind: "asset" },
-  { id: "owed", code: "1100", name: "Accounts Receivable", kind: "asset" },
-  { id: "tax", code: "2100", name: "Sales Tax Payable", kind: "liability" },
-  { id: "owner", code: "3000", name: "Owner's Equity", kind: "equity" },
-  { id: "sales", code: "4000", name: "License Subscriptions", kind: "income" },
-  { id: "aws", code: "5000", name: "Hosting (AWS)", kind: "cogs" },
-  { id: "fees", code: "5100", name: "Payment Processing Fees", kind: "cogs" },
-  { id: "wages", code: "6000", name: "Salaries & Wages", kind: "expense" },
+  { id: "bank", code: "1000", name: "Operating Bank", kind: AccountKind.Asset },
+  { id: "stripe", code: "1050", name: "Stripe Balance", kind: AccountKind.Asset },
+  { id: "owed", code: "1100", name: "Accounts Receivable", kind: AccountKind.Asset },
+  { id: "tax", code: "2100", name: "Sales Tax Payable", kind: AccountKind.Liability },
+  { id: "owner", code: "3000", name: "Owner's Equity", kind: AccountKind.Equity },
+  { id: "sales", code: "4000", name: "License Subscriptions", kind: AccountKind.Income },
+  { id: "aws", code: "5000", name: "Hosting (AWS)", kind: AccountKind.Cogs },
+  { id: "fees", code: "5100", name: "Payment Processing Fees", kind: AccountKind.Cogs },
+  { id: "wages", code: "6000", name: "Salaries & Wages", kind: AccountKind.Expense },
 ];
 
 function entry(day: string, accountId: string, debitCents: number, creditCents: number): JournalLine {

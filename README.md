@@ -10,13 +10,57 @@ transactions into journal entries. Money is stored as an integer number of cents
 The tables are in the `ledger` Postgres schema. The build applies the
 migrations in `src/migrations/` when the app installs the package.
 
-| Table | Rows |
+Every table has `id`, `createdAt` and `updatedAt`.
+
+| Table | Columns |
 |---|---|
-| `ledger.accounts` | The chart of accounts: `code`, `name`, `kind` (`asset`, `liability`, `equity`, `income`, `cogs`, `expense`). |
-| `ledger.transactions` | One dated event: `postedOn`, `reference` (`TX-0001`), `memo`, `source`, `sourceId`. |
-| `ledger.entries` | The lines of a transaction: `transactionId`, `accountId`, `debitCents`, `creditCents`. |
-| `ledger.rules` | A description `pattern`, its `kind` (`contains` or `exact`) and the `accountId` it maps to. |
-| `ledger.imports` | Each imported transaction, its `status` (`pending`, `review`, `posted`), and the suggested `accountId`, `confidence`, `reason` and `newAccount`. |
+| `ledger.accounts` | The chart of accounts: `code` (unique), `name`, `kind` (`ledger.accountKind`). |
+| `ledger.transactions` | One dated event: `postedOn`, `reference` (`TX-0001`, unique), `memo`, `status` (`ledger.transactionStatus`), and `source` with `sourceId`, which are both null or both set and unique together. |
+| `ledger.entries` | The lines of a transaction: `transactionId` (deleted with the transaction), `accountId`, `debitCents`, `creditCents`. An entry is a debit or a credit, and neither is negative. |
+| `ledger.rules` | A description `pattern` (unique without regard to case), its `kind` (`ledger.ruleKind`) and the `accountId` it maps to. |
+| `ledger.imports` | Each imported transaction: `source` and `sourceId` (unique together), `postedOn`, `description`, `amountCents`, `cashAccountId`, `status` (`ledger.importStatus`), the suggested `accountId`, `confidence` and `reason`, the proposed account in `newAccountCode`, `newAccountName` and `newAccountKind` (`ledger.accountKind`), and `transactionId`. |
+
+Every reference to an account or a transaction is a foreign key to its `id`.
+An account that has an entry, a rule or an import cannot be deleted, and
+neither can the transaction of a posted import. `source` and `sourceId` name
+a record in another package, such as a `billing.payments.id`, and have no
+foreign key.
+
+Each column with a fixed set of values is a Postgres enum type, and the
+package exports a TypeScript `enum` with the same values from
+`@elements/ledger` and `@elements/ledger/models`. A function takes and
+returns the `enum` member, such as `AccountKind.Asset`.
+
+| Postgres type | TypeScript `enum` | Values |
+|---|---|---|
+| `ledger.accountKind` | `AccountKind` | `asset`, `liability`, `equity`, `income`, `cogs`, `expense` |
+| `ledger.transactionStatus` | `TransactionStatus` | `draft`, `posted` |
+| `ledger.ruleKind` | `RuleKind` | `contains`, `exact` |
+| `ledger.importStatus` | `ImportStatus` | `pending`, `review`, `posted` |
+
+`ImportOutcome` (`posted`, `review`, `duplicate`) is the `status` of an
+`ImportResult`. It is not a column.
+
+## Drafts and posted transactions
+
+The debits and credits of a posted transaction are equal and more than zero.
+A constraint trigger checks this when a database transaction commits, for
+every transaction whose entries or status the database transaction wrote, and
+refuses the commit when a posted transaction is out of balance.
+
+`post` writes a posted transaction. A transaction a person writes on the
+journal page or the transaction page is saved one line at a time, so it is
+out of balance until its last line is saved. That transaction is a draft.
+Each write of a line sets the status of its transaction in the same database
+transaction: `posted` when the entries balance, `draft` when the entries do
+not. A changed amount that takes a posted transaction out of balance makes
+the transaction a draft until another line balances it.
+
+`accountBalances`, `ledgerBalance`, `journalEntries` and the three statement
+functions count the entries of posted transactions only. The journal page and
+the transaction page show a draft and how far it is from balancing. The other
+pages count posted transactions only, with `postedLines(lines)`, which picks
+the lines of the posted transactions out of the journal lines a page holds.
 
 An account whose code is below `1100` is cash. An asset whose code is `1500`
 or above is a long-term asset, and buying one is investing in the cash flow
@@ -114,8 +158,9 @@ interface ImportedTransaction {
   sourceId: string;        // the transaction's id in the source system
   postedOn: string;        // "2026-12-14"
   description: string;
-  amountCents: number;     // negative: money left cashAccountCode
-  cashAccountCode: string; // the ledger account of the bank account, "1010"
+  amountCents: number;      // negative: money left the cash account
+  cashAccountId?: string;   // the id of the ledger account of the bank account
+  cashAccountCode?: string; // or that account's code, "1010"
 }
 
 interface Classification {
@@ -125,6 +170,12 @@ interface Classification {
   newAccount?: NewAccount; // created only when a person approves it
 }
 ```
+
+An imported transaction names its cash account with `cashAccountId` or with
+`cashAccountCode`. With both, the ledger uses `cashAccountId`. With neither,
+or with one that no account has, the import throws. The ledger stores the
+account's id, so a later change of the account's code does not affect an
+import that is waiting.
 
 ## Pages
 
@@ -211,25 +262,33 @@ Smaller templates an app can use in its own page:
 
 - `post(posting: Posting): string` posts a transaction with its lines and
   returns the transaction id. `post` refuses lines whose debits and credits
-  differ. Posting the same `source` and `sourceId` again returns the first
-  transaction id. Inside the caller's `db.tx()`, the transaction is part of
-  the caller's database transaction.
+  differ. A posting has a `source` and a `sourceId` together or neither, and
+  `post` throws when it has only one. Posting the same `source` and
+  `sourceId` again returns the first transaction id. Inside the caller's
+  `db.tx()`, the transaction is part of the caller's database transaction.
 - `addAccounts(accounts: NewAccount[]): void` adds accounts. An account
   whose code exists takes the new name and kind.
 - `listAccounts(): Account[]` returns the chart of accounts in code order.
-- `findAccount(code: string): Account` returns one account, or throws.
+- `findAccount(code: string): Account` returns the account with a code, or
+  throws.
+- `findAccountById(id: string): Account` returns the account with an id, or
+  throws.
 - `accountBalances(): AccountBalance[]` returns each account with its entry
-  count and balance.
+  count and balance, from the posted transactions.
 - `ledgerBalance(code: string, asOf: string): number` returns the balance in
-  cents of one account at the end of a day.
+  cents of one account at the end of a day, from the posted transactions.
 - `findTransaction(reference: string): Transaction` returns one transaction
-  by its reference.
+  by its reference, with its `status`.
 - `journalEntries(range?: { from?: string; to?: string }): JournalLine[]`
-  returns the journal lines dated in a period.
+  returns the journal lines of the posted transactions dated in a period.
 - `journal` is the `LiveTable<JournalLine>` the pages read and write. Its
-  `insert`, `update` and `delete` call `authorize(LedgerAction.Post)`.
-- `createTransaction(): string` (`@rpc`) starts an empty transaction and
-  returns its reference.
+  `insert`, `update` and `delete` call `authorize(LedgerAction.Post)` and set
+  the status of the line's transaction. `journal.view()` holds the lines of
+  drafts too.
+- `postedLines(lines: JournalLine[]): JournalLine[]` returns the lines of the
+  posted transactions among every line of the journal.
+- `createTransaction(): string` (`@rpc`) starts a draft transaction with no
+  lines and returns its reference.
 - `saveTransaction(transaction: Transaction): void` (`@rpc`) saves a
   transaction's date and memo.
 - `saveChart(accounts: NewAccount[]): Account[]` (`@rpc`) saves a chart of
@@ -275,20 +334,20 @@ chart data of the statements page.
   status is `pending` and returns how many rows it classified. A job calls
   `classifyPending` until it returns 0.
 
-`ImportResult` is `{ status: "posted" | "review" | "duplicate", transactionId?, importId? }`.
+`ImportResult` is `{ status: ImportOutcome, transactionId?, importId? }`.
 
 1. A transaction whose `source` and `sourceId` were imported before is
-   skipped, and the result is `duplicate`.
+   skipped, and the result is `ImportOutcome.Duplicate`.
 2. The saved rules are checked against the description, ignoring case. When
    several rules match, the rule with the longest pattern is used. A match
    posts the journal entry at once, and `classify` is not called. Money that
-   left the cash account debits the rule's account and credits
-   `cashAccountCode`. Money that arrived debits `cashAccountCode` and
-   credits the rule's account.
+   left the cash account debits the rule's account and credits the cash
+   account. Money that arrived debits the cash account and credits the
+   rule's account.
 3. With no matching rule, the ledger calls `classify` and stores the
    account, confidence and reason with the status `review`. No journal entry
    is posted. With no `classify` hook the import is stored with no
-   suggestion. When `classify` throws, the import is stored with the error
+   suggestion, and its `reason` is null. When `classify` throws, the import is stored with the error
    message as its reason.
 4. A person approves the import on the review page, and the approval posts
    the journal entry. Approving with an account that differs from the
@@ -299,7 +358,9 @@ chart data of the statements page.
    the person approves with `createNewAccount: true`.
 
 - `listPendingImports(): PendingImport[]` returns the imports that are not
-  posted.
+  posted. Each has `cashAccountId` and the code that account has now in
+  `cashAccountCode`. `accountId`, `confidence`, `reason` and `newAccount` are
+  null when the import has no suggestion.
 - `approveImport(importId: string, approval?: Approval): Approved` (`@rpc`)
   posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`.
 - `approveImports(importIds: string[]): Approved[]` (`@rpc`) posts several
@@ -311,7 +372,11 @@ chart data of the statements page.
 - `listRules(): Rule[]` returns the saved rules.
 - `matchRule(description: string): Rule | undefined` returns the rule that
   matches a description.
-- `saveRule(rule: SavedRule): Rule` (`@rpc`) adds or changes a rule.
+- `saveRule(rule: SavedRule): Rule` (`@rpc`) adds or changes a rule. Its
+  `kind` is a `RuleKind`, and `RuleKind.Contains` when left out.
+- `addRules(rules: NewRule[]): number` adds rules by account code when an
+  app starts, skips a pattern that already has a rule, and returns how many
+  rules it added.
 - `deleteRule(id: string): void` (`@rpc`) deletes a rule.
 - `derivePattern(description: string): string` returns the description with
   its dates, trailing reference numbers and card digits removed.

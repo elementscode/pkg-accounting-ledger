@@ -9,7 +9,7 @@ import { Icon } from "@elements/ui/icon";
 import { transactionUrl } from "../../accounts";
 import { sourcesAndUses } from "../../cash-sources";
 import { journalUrl } from "../../filter";
-import { Account, JournalLine } from "../../models";
+import { Account, AccountKind, JournalLine, postedLines } from "../../models";
 import { headline, recentTransactions, transactionCount } from "../../overview";
 import { CashSources } from "../../templates/cash-sources";
 import {
@@ -45,12 +45,12 @@ function tooltipDollars(value: unknown): string {
 }
 
 function all(journal: LiveView<JournalLine>, accounts: Account[]): Statements {
-  return statementsOf(accounts, journal.map((line) => line));
+  return statementsOf(accounts, postedLines(journal.map((line) => line)));
 }
 
 /* A click on the cash chart opens the cash entries of that day. */
 function openCashDay(journal: LiveView<JournalLine>, accounts: Account[], path: string, index: number): void {
-  const point = cashPoints(accounts, journal.map((line) => line))[index];
+  const point = cashPoints(accounts, postedLines(journal.map((line) => line)))[index];
 
   if (point) {
     redirect(cashDayUrl(point, `${path}/`, path));
@@ -58,7 +58,7 @@ function openCashDay(journal: LiveView<JournalLine>, accounts: Account[], path: 
 }
 
 function journalSummary(journal: LiveView<JournalLine>): string {
-  const count = transactionCount(journal.map((line) => line));
+  const count = transactionCount(postedLines(journal.map((line) => line)));
 
   if (count === 1) {
     return "1 transaction";
@@ -95,7 +95,7 @@ function journalSummary(journal: LiveView<JournalLine>): string {
   <div class="ledger-overview stack is-xl">
     <header class="stack is-xs">
       <h1>Overview</h1>
-      <p class="lede">{periodLabel(data.journal.map((line) => line))}</p>
+      <p class="lede">{periodLabel(postedLines(data.journal.map((line) => line)))}</p>
     </header>
 
     <div class="ledger-overview-stats">
@@ -108,19 +108,19 @@ function journalSummary(journal: LiveView<JournalLine>): string {
       <Stat
         label="Revenue"
         value={headline(all(data.journal, data.accounts).income.totalRevenueCents)}
-        href={journalUrl({ kinds: ["income"], back: `${data.path}/` }, data.path)}
+        href={journalUrl({ kinds: [AccountKind.Income], back: `${data.path}/` }, data.path)}
       />
 
       <Stat
         label="Net income"
         value={headline(all(data.journal, data.accounts).income.netIncomeCents)}
-        href={journalUrl({ kinds: ["income", "cogs", "expense"], back: `${data.path}/` }, data.path)}
+        href={journalUrl({ kinds: [AccountKind.Income, AccountKind.Cogs, AccountKind.Expense], back: `${data.path}/` }, data.path)}
       />
 
       <Stat
         label="Liabilities"
         value={headline(all(data.journal, data.accounts).sheet.totalLiabilitiesCents)}
-        href={journalUrl({ kinds: ["liability"], back: `${data.path}/` }, data.path)}
+        href={journalUrl({ kinds: [AccountKind.Liability], back: `${data.path}/` }, data.path)}
       />
     </div>
 
@@ -133,7 +133,7 @@ function journalSummary(journal: LiveView<JournalLine>): string {
 
         <CardContent>
           <AreaChart
-            data={cashPoints(data.accounts, data.journal.map((line) => line))}
+            data={cashPoints(data.accounts, postedLines(data.journal.map((line) => line)))}
             config={CASH_CHART}
             x="day"
             fill="gradient"
@@ -154,7 +154,7 @@ function journalSummary(journal: LiveView<JournalLine>): string {
         <CardContent>
           <table class="ledger-overview-recent" aria-label="Latest transactions">
             <tbody>
-              <tr e:for={recent of recentTransactions(data.journal.map((line) => line), 6)}>
+              <tr e:for={recent of recentTransactions(postedLines(data.journal.map((line) => line)), 6)}>
                 <td class="ledger-overview-quiet">{recent.day}</td>
                 <th scope="row">
                   <a class="link-action" href={transactionUrl(recent.reference, data.path)}>{recent.memo}</a>
@@ -178,7 +178,7 @@ function journalSummary(journal: LiveView<JournalLine>): string {
         <CashSources
           cash={sourcesAndUses(
             data.accounts,
-            data.journal.map((line) => line),
+            postedLines(data.journal.map((line) => line)),
             undefined,
             "/#sources-title",
           )}

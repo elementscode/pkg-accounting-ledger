@@ -1,34 +1,69 @@
-import { ValidationError, db } from "@elements/app";
+import { Sql, ValidationError, db, sql } from "@elements/app";
 import { authorize, ledgerHooks } from "./configure";
 import {
+  ACCOUNT_KINDS,
   Account,
   Approval,
   Approved,
   Classification,
+  ImportOutcome,
   ImportResult,
+  ImportStatus,
   ImportedTransaction,
   LedgerAction,
   NewAccount,
   PendingImport,
   Rule,
+  RuleKind,
   SavedRule,
+  StoredImport,
 } from "./models";
 import { derivePattern } from "./patterns";
-import { addAccounts, findAccount, listAccounts, post } from "./services";
+import { addAccounts, findAccount, findAccountById, listAccounts, post } from "./services";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-const KINDS = ["asset", "liability", "equity", "income", "cogs", "expense"];
-
 /* A stored import: the transaction as it came, and where it stands. */
-interface ImportRow extends ImportedTransaction {
+interface ImportRow extends StoredImport {
   id: string;
-  status: "pending" | "review" | "posted";
+  status: ImportStatus;
   accountId: string | null;
   confidence: number | null;
-  reason: string;
+  reason: string | null;
   newAccount: NewAccount | null;
   transactionId: string | null;
+}
+
+/* Every stored import with the code its cash account has now, and its
+   proposed account as one object or null. filter is a where clause. */
+function importRows(filter: Sql): Sql {
+  return sql`
+    select
+      i.id,
+      i.source,
+      i.sourceId,
+      i.postedOn::text as postedOn,
+      i.description,
+      i.amountCents::float8 as amountCents,
+      i.cashAccountId,
+      cash.code as cashAccountCode,
+      i.status,
+      i.accountId,
+      i.confidence,
+      i.reason,
+      case
+        when i.newAccountCode is null then null
+        else jsonb_build_object(
+          'code', i.newAccountCode,
+          'name', i.newAccountName,
+          'kind', i.newAccountKind
+        )
+      end as newAccount,
+      i.transactionId
+    from ledger.imports i
+    join ledger.accounts cash on cash.id = i.cashAccountId
+    ${filter}
+  `;
 }
 
 /**
@@ -65,8 +100,8 @@ export function matchRule(description: string): Rule | undefined {
       kind,
       accountId
     from ledger.rules
-    where (kind = 'contains' and position(lower(pattern) in lower(${description})) > 0)
-      or (kind = 'exact' and lower(pattern) = lower(${description}))
+    where (kind = ${RuleKind.Contains}::ledger.ruleKind and position(lower(pattern) in lower(${description})) > 0)
+      or (kind = ${RuleKind.Exact}::ledger.ruleKind and lower(pattern) = lower(${description}))
     order by
       length(pattern) desc,
       createdAt
@@ -78,13 +113,13 @@ export function matchRule(description: string): Rule | undefined {
    made one. A pattern that is already a rule takes the new account. */
 function writeRule(rule: SavedRule): Rule {
   const pattern = String(rule.pattern ?? "").trim();
-  const kind = rule.kind ?? "contains";
+  const kind = rule.kind ?? RuleKind.Contains;
 
   if (pattern === "") {
     throw new ValidationError("A rule needs a pattern to look for.");
   }
 
-  if (kind !== "contains" && kind !== "exact") {
+  if (kind !== RuleKind.Contains && kind !== RuleKind.Exact) {
     throw new ValidationError("A rule matches a description that contains its pattern, or one that is its pattern.");
   }
 
@@ -93,7 +128,7 @@ function writeRule(rule: SavedRule): Rule {
       update ledger.rules
       set
         pattern = ${pattern},
-        kind = ${kind},
+        kind = ${kind}::ledger.ruleKind,
         accountId = ${rule.accountId}
       where id = ${rule.id}
       returning
@@ -111,7 +146,7 @@ function writeRule(rule: SavedRule): Rule {
       accountId
     ) values (
       ${pattern},
-      ${kind},
+      ${kind}::ledger.ruleKind,
       ${rule.accountId}
     )
     on conflict (lower(pattern)) do update
@@ -130,7 +165,7 @@ function writeRule(rule: SavedRule): Rule {
 export interface NewRule {
   pattern: string;
   code: string;
-  kind?: "contains" | "exact";
+  kind?: RuleKind;
 }
 
 /**
@@ -190,10 +225,24 @@ export function deleteRule(id: string): void {
   `;
 }
 
+/* The cash account of a transaction to import: the one with its
+   cashAccountId, or with its cashAccountCode when it gives no id. */
+function cashAccount(transaction: ImportedTransaction): Account {
+  if (transaction.cashAccountId) {
+    return findAccountById(transaction.cashAccountId);
+  }
+
+  if (transaction.cashAccountCode) {
+    return findAccount(transaction.cashAccountCode);
+  }
+
+  throw new ValidationError("An imported transaction needs a cashAccountId or a cashAccountCode.");
+}
+
 /* A transaction is refused before it is stored when it could not be posted
    later: a part of a cent, no amount, a date that is not a day, or a cash
-   account the chart does not have. */
-function checkImported(transaction: ImportedTransaction): void {
+   account the chart does not have. Returns its cash account. */
+function checkImported(transaction: ImportedTransaction): Account {
   if (String(transaction.source ?? "") === "" || String(transaction.sourceId ?? "") === "") {
     throw new ValidationError("An imported transaction needs a source and a sourceId.");
   }
@@ -206,68 +255,49 @@ function checkImported(transaction: ImportedTransaction): void {
     throw new ValidationError("amountCents is a whole number of cents, and not zero.");
   }
 
-  findAccount(transaction.cashAccountCode);
+  return cashAccount(transaction);
 }
 
 /* Stores a transaction and returns its row, or undefined when its source
    and sourceId were imported before. */
 function store(transaction: ImportedTransaction): ImportRow | undefined {
-  checkImported(transaction);
+  const cash = checkImported(transaction);
 
-  return db.query<ImportRow>`
+  const stored = db.query<{ id: string }>`
     insert into ledger.imports (
       source,
       sourceId,
       postedOn,
       description,
       amountCents,
-      cashAccountCode
+      cashAccountId
     ) values (
       ${transaction.source},
       ${transaction.sourceId},
       ${transaction.postedOn}::date,
       ${transaction.description ?? ""},
       ${transaction.amountCents},
-      ${transaction.cashAccountCode}
+      ${cash.id}
     )
     on conflict (source, sourceId) do nothing
-    returning
-      id,
-      source,
-      sourceId,
-      postedOn::text as postedOn,
-      description,
-      amountCents::float8 as amountCents,
-      cashAccountCode,
-      status,
-      accountId,
-      confidence,
-      reason,
-      newAccount,
-      transactionId
-  `.first() ?? undefined;
+    returning id
+  `.first();
+
+  if (!stored) {
+    return undefined;
+  }
+
+  return readImport(stored.id);
 }
 
+/* The stored import with an id, locked until the database transaction ends. */
 function readImport(id: string): ImportRow {
-  return db.query<ImportRow>`
-    select
-      id,
-      source,
-      sourceId,
-      postedOn::text as postedOn,
-      description,
-      amountCents::float8 as amountCents,
-      cashAccountCode,
-      status,
-      accountId,
-      confidence,
-      reason,
-      newAccount,
-      transactionId
-    from ledger.imports
-    where id = ${id}
-    for update
-  `.firstOrThrow("No such import.");
+  const row = importRows(sql`
+    where i.id = ${id}
+    for update of i
+  `);
+
+  return db.query<ImportRow>(row).firstOrThrow("No such import.");
 }
 
 /* Posts the journal entry of an import against an account, and marks the
@@ -276,6 +306,7 @@ function readImport(id: string): ImportRow {
 function postImport(row: ImportRow, account: Account): string {
   const cents = Math.abs(row.amountCents);
   const left = row.amountCents < 0;
+  const cashCode = findAccountById(row.cashAccountId).code;
 
   const transactionId = post({
     postedOn: row.postedOn,
@@ -284,12 +315,12 @@ function postImport(row: ImportRow, account: Account): string {
     sourceId: row.sourceId,
     lines: [
       {
-        code: left ? account.code : row.cashAccountCode,
+        code: left ? account.code : cashCode,
         debitCents: cents,
         creditCents: 0,
       },
       {
-        code: left ? row.cashAccountCode : account.code,
+        code: left ? cashCode : account.code,
         debitCents: 0,
         creditCents: cents,
       },
@@ -299,7 +330,7 @@ function postImport(row: ImportRow, account: Account): string {
   db.query`
     update ledger.imports
     set
-      status = 'posted',
+      status = ${ImportStatus.Posted}::ledger.importStatus,
       accountId = ${account.id},
       transactionId = ${transactionId}
     where id = ${row.id}
@@ -320,19 +351,19 @@ function storeAndMatch(transaction: ImportedTransaction): { result: ImportResult
     const row = store(transaction);
 
     if (!row) {
-      return { result: { status: "duplicate" as const } };
+      return { result: { status: ImportOutcome.Duplicate } };
     }
 
     const rule = matchRule(row.description);
     const account = rule ? accountWithId(listAccounts(), rule.accountId) : undefined;
 
     if (!account) {
-      return { result: { status: "review" as const, importId: row.id }, row };
+      return { result: { status: ImportOutcome.Review, importId: row.id }, row };
     }
 
     const transactionId = postImport(row, account);
 
-    return { result: { status: "posted" as const, transactionId, importId: row.id }, row: undefined };
+    return { result: { status: ImportOutcome.Posted, transactionId, importId: row.id }, row: undefined };
   });
 }
 
@@ -375,7 +406,7 @@ function proposedAccount(accounts: Account[], proposed: NewAccount | undefined):
   const code = String(proposed.code ?? "").trim();
   const name = String(proposed.name ?? "").trim();
 
-  if (code === "" || name === "" || !KINDS.includes(proposed.kind)) {
+  if (code === "" || name === "" || !ACCOUNT_KINDS.includes(proposed.kind)) {
     return null;
   }
 
@@ -390,10 +421,10 @@ function proposedAccount(accounts: Account[], proposed: NewAccount | undefined):
    review. Nothing is posted. With no hook the import waits with no
    suggestion. A hook that throws does not lose the transaction: it waits
    with the error text as its reason. */
-function classifyStored(row: ImportedTransaction & { id: string }, accounts: Account[]): void {
+function classifyStored(row: StoredImport & { id: string }, accounts: Account[]): void {
   let accountId: string | null = null;
   let confidence: number | null = null;
-  let reason = "";
+  let reason: string | null = null;
   let newAccount: NewAccount | null = null;
 
   if (ledgerHooks().classify) {
@@ -404,6 +435,7 @@ function classifyStored(row: ImportedTransaction & { id: string }, accounts: Acc
         postedOn: row.postedOn,
         description: row.description,
         amountCents: row.amountCents,
+        cashAccountId: row.cashAccountId,
         cashAccountCode: row.cashAccountCode,
       };
 
@@ -411,26 +443,28 @@ function classifyStored(row: ImportedTransaction & { id: string }, accounts: Acc
 
       accountId = accountWithId(accounts, suggestion.accountId)?.id ?? null;
       newAccount = proposedAccount(accounts, suggestion.newAccount);
-      reason = String(suggestion.reason ?? "");
+      reason = String(suggestion.reason ?? "").trim() || null;
 
       if (accountId !== null || newAccount !== null) {
         confidence = Math.min(1, Math.max(0, Number(suggestion.confidence) || 0));
       }
     } catch (e) {
-      reason = e instanceof Error ? e.message : String(e);
+      reason = (e instanceof Error ? e.message : String(e)) || null;
     }
   }
 
   db.query`
     update ledger.imports
     set
-      status = 'review',
+      status = ${ImportStatus.Review}::ledger.importStatus,
       accountId = ${accountId},
       confidence = ${confidence},
       reason = ${reason},
-      newAccount = ${newAccount === null ? null : JSON.stringify(newAccount)}::jsonb
+      newAccountCode = ${newAccount?.code ?? null},
+      newAccountName = ${newAccount?.name ?? null},
+      newAccountKind = ${newAccount?.kind ?? null}::ledger.accountKind
     where id = ${row.id}
-      and status <> 'posted'
+      and status <> ${ImportStatus.Posted}::ledger.importStatus
   `;
 }
 
@@ -506,22 +540,15 @@ export function importTransactions(
  * @server
  */
 export function classifyPending(limit: number = 50): number {
-  const rows = db.query<ImportRow>`
-    select
-      id,
-      source,
-      sourceId,
-      postedOn::text as postedOn,
-      description,
-      amountCents::float8 as amountCents,
-      cashAccountCode
-    from ledger.imports
-    where status = 'pending'
+  const pending = importRows(sql`
+    where i.status = ${ImportStatus.Pending}::ledger.importStatus
     order by
-      createdAt,
-      id
+      i.createdAt,
+      i.id
     limit ${limit}
-  `.all();
+  `);
+
+  const rows = db.query<ImportRow>(pending).all();
 
   const accounts = listAccounts();
 
@@ -548,27 +575,15 @@ export function classifyPending(limit: number = 50): number {
  * @server
  */
 export function listPendingImports(): PendingImport[] {
-  return db.query<PendingImport>`
-    select
-      id,
-      source,
-      sourceId,
-      postedOn::text as postedOn,
-      description,
-      amountCents::float8 as amountCents,
-      cashAccountCode,
-      status,
-      accountId,
-      confidence,
-      reason,
-      newAccount
-    from ledger.imports
-    where status <> 'posted'
+  const waiting = importRows(sql`
+    where i.status <> ${ImportStatus.Posted}::ledger.importStatus
     order by
-      postedOn,
-      createdAt,
-      id
-  `.all();
+      i.postedOn,
+      i.createdAt,
+      i.id
+  `);
+
+  return db.query<PendingImport>(waiting).all();
 }
 
 /* The account an approval posts to. The proposed account is created here,
@@ -608,7 +623,7 @@ function approve(importId: string, approval: Approval): Approved {
   return db.tx(() => {
     const row = readImport(importId);
 
-    if (row.status === "posted" && row.transactionId) {
+    if (row.status === ImportStatus.Posted && row.transactionId) {
       return { importId, transactionId: row.transactionId };
     }
 
@@ -672,9 +687,9 @@ export function approveImports(importIds: string[]): Approved[] {
     select id
     from ledger.imports
     where id = any(${importIds}::uuid[])
-      and status = 'review'
+      and status = ${ImportStatus.Review}::ledger.importStatus
       and accountId is not null
-      and newAccount is null
+      and newAccountCode is null
     order by
       postedOn,
       createdAt,
@@ -697,9 +712,9 @@ export function approveAtOrAbove(confidence: number): Approved[] {
   const rows = db.query<{ id: string }>`
     select id
     from ledger.imports
-    where status = 'review'
+    where status = ${ImportStatus.Review}::ledger.importStatus
       and accountId is not null
-      and newAccount is null
+      and newAccountCode is null
       and confidence >= ${confidence}
     order by
       postedOn,

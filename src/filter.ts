@@ -1,7 +1,9 @@
-import { Account, JournalFilter, JournalLine, risesWithDebit, toDay } from "./models";
+import { ACCOUNT_KINDS, Account, AccountKind, JournalFilter, JournalLine, risesWithDebit, toDay } from "./models";
 import { isCash } from "./statements";
 
-const KINDS = ["asset", "liability", "equity", "income", "cogs", "expense", "cash"];
+/* The words the kinds filter takes: each kind of account, and "cash" for the
+   accounts that hold cash. */
+const KINDS: string[] = [...ACCOUNT_KINDS, "cash"];
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -144,12 +146,12 @@ export function filteredTotalCents(accounts: Account[], lines: JournalLine[], fi
 }
 
 const KIND_NAMES: Record<string, string> = {
-  asset: "assets",
-  liability: "liabilities",
-  equity: "equity",
-  income: "revenue",
-  cogs: "cost of sales",
-  expense: "operating costs",
+  [AccountKind.Asset]: "assets",
+  [AccountKind.Liability]: "liabilities",
+  [AccountKind.Equity]: "equity",
+  [AccountKind.Income]: "revenue",
+  [AccountKind.Cogs]: "cost of sales",
+  [AccountKind.Expense]: "operating costs",
   cash: "cash",
 };
 

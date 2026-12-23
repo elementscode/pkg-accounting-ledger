@@ -1,4 +1,4 @@
-import { Account, JournalLine, signedCents, toDay } from "./models";
+import { Account, AccountKind, JournalLine, signedCents, toDay } from "./models";
 
 /**
  * One line of a statement: an account or a caption, and its amount in cents.
@@ -91,14 +91,14 @@ export interface CashOnDay {
  * accounts.
  */
 export function isCash(account: Account): boolean {
-  return account.kind === "asset" && account.code < "1100";
+  return account.kind === AccountKind.Asset && account.code < "1100";
 }
 
 /* An asset that is kept and used, such as equipment, has a code from 1500.
    Buying one is investing. The assets between are owed to the company by
    its customers, and are part of operating it. */
 function isLongTermAsset(account: Account): boolean {
-  return account.kind === "asset" && account.code >= "1500";
+  return account.kind === AccountKind.Asset && account.code >= "1500";
 }
 
 /** The balance of each account, in cents, by account id. */
@@ -148,9 +148,9 @@ function total(rows: StatementAmount[]): number {
 
 export function incomeStatementOf(accounts: Account[], lines: JournalLine[]): IncomeStatement {
   const byAccount = balances(accounts, lines);
-  const revenue = amounts(accounts, byAccount, (account) => account.kind === "income");
-  const costOfSales = amounts(accounts, byAccount, (account) => account.kind === "cogs");
-  const operating = amounts(accounts, byAccount, (account) => account.kind === "expense");
+  const revenue = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Income);
+  const costOfSales = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Cogs);
+  const operating = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Expense);
   const grossProfitCents = total(revenue) - total(costOfSales);
 
   return {
@@ -171,9 +171,9 @@ export function incomeStatementOf(accounts: Account[], lines: JournalLine[]): In
  */
 export function balanceSheetOf(accounts: Account[], lines: JournalLine[]): BalanceSheet {
   const byAccount = balances(accounts, lines);
-  const assets = amounts(accounts, byAccount, (account) => account.kind === "asset");
-  const liabilities = amounts(accounts, byAccount, (account) => account.kind === "liability");
-  const equity = amounts(accounts, byAccount, (account) => account.kind === "equity");
+  const assets = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Asset);
+  const liabilities = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Liability);
+  const equity = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Equity);
   const netIncomeCents = incomeStatementOf(accounts, lines).netIncomeCents;
 
   if (netIncomeCents !== 0) {
@@ -213,12 +213,12 @@ export function cashFlowOf(
   const netIncomeCents = incomeStatementOf(accounts, lines).netIncomeCents;
 
   const owedToUs = amounts(accounts, byAccount, (account) => {
-    return account.kind === "asset" && !isCash(account) && !isLongTermAsset(account);
+    return account.kind === AccountKind.Asset && !isCash(account) && !isLongTermAsset(account);
   });
 
-  const owedByUs = amounts(accounts, byAccount, (account) => account.kind === "liability");
+  const owedByUs = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Liability);
   const longTerm = amounts(accounts, byAccount, isLongTermAsset);
-  const fromOwners = amounts(accounts, byAccount, (account) => account.kind === "equity");
+  const fromOwners = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Equity);
 
   const adjustments = [
     ...asUseOfCash(owedToUs, "Change in"),
@@ -285,11 +285,11 @@ export function incomeByMonth(accounts: Account[], lines: JournalLine[]): MonthO
     const month = toDay(line.postedOn).slice(0, 7);
     const found = byMonth.get(month) ?? { month, revenueCents: 0, costCents: 0 };
 
-    if (kind === "income") {
+    if (kind === AccountKind.Income) {
       found.revenueCents += line.creditCents - line.debitCents;
     }
 
-    if (kind === "cogs" || kind === "expense") {
+    if (kind === AccountKind.Cogs || kind === AccountKind.Expense) {
       found.costCents += line.debitCents - line.creditCents;
     }
 
@@ -320,13 +320,13 @@ export function equityByMonth(accounts: Account[], lines: JournalLine[]): MonthO
     const found = changeIn.get(month) ?? { invested: 0, earned: 0 };
     const credit = line.creditCents - line.debitCents;
 
-    if (kind === "equity") {
+    if (kind === AccountKind.Equity) {
       found.invested += credit;
     }
 
     // Income is a credit and a cost a debit, so their credits less their
     // debits is what the month earned.
-    if (kind === "income" || kind === "cogs" || kind === "expense") {
+    if (kind === AccountKind.Income || kind === AccountKind.Cogs || kind === AccountKind.Expense) {
       found.earned += credit;
     }
 

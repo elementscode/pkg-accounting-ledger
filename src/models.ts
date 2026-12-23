@@ -18,7 +18,74 @@ export enum LedgerAction {
   ManageRules,
 }
 
-export type AccountKind = "asset" | "liability" | "equity" | "income" | "cogs" | "expense";
+/**
+ * What kind of account it is. The values are the labels of the Postgres type
+ * ledger.accountKind. Cogs is the cost of delivering the product, kept apart
+ * from operating expenses so gross margin can be read from the ledger.
+ */
+export enum AccountKind {
+  Asset = "asset",
+  Liability = "liability",
+  Equity = "equity",
+  Income = "income",
+  Cogs = "cogs",
+  Expense = "expense",
+}
+
+/** Every kind of account, in the order of the chart of accounts. */
+export const ACCOUNT_KINDS: AccountKind[] = [
+  AccountKind.Asset,
+  AccountKind.Liability,
+  AccountKind.Equity,
+  AccountKind.Income,
+  AccountKind.Cogs,
+  AccountKind.Expense,
+];
+
+/**
+ * Where a transaction stands. The values are the labels of the Postgres type
+ * ledger.transactionStatus. A draft is a transaction a person is still
+ * writing in the journal, one line at a time: its entries may be out of
+ * balance, and no balance or statement counts them. A posted transaction has
+ * entries that balance, and the database refuses a commit that would leave
+ * it out of balance.
+ */
+export enum TransactionStatus {
+  Draft = "draft",
+  Posted = "posted",
+}
+
+/**
+ * How a rule compares its pattern with a description. The values are the
+ * labels of the Postgres type ledger.ruleKind. Contains matches the pattern
+ * anywhere in a description. Exact matches a description that is the
+ * pattern.
+ */
+export enum RuleKind {
+  Contains = "contains",
+  Exact = "exact",
+}
+
+/**
+ * Where an imported transaction stands. The values are the labels of the
+ * Postgres type ledger.importStatus. Pending is stored and not yet
+ * classified. Review waits for a person. Posted has a ledger transaction.
+ */
+export enum ImportStatus {
+  Pending = "pending",
+  Review = "review",
+  Posted = "posted",
+}
+
+/**
+ * What importing one transaction did. Duplicate means its source and
+ * sourceId were imported before.
+ */
+export enum ImportOutcome {
+  Posted = "posted",
+  Review = "review",
+  Duplicate = "duplicate",
+}
 
 export interface Account {
   id: string;
@@ -67,7 +134,7 @@ export interface AccountBalance {
  * equity and income go up with a credit.
  */
 export function risesWithDebit(kind: AccountKind): boolean {
-  return kind === "asset" || kind === "cogs" || kind === "expense";
+  return kind === AccountKind.Asset || kind === AccountKind.Cogs || kind === AccountKind.Expense;
 }
 
 /**
@@ -156,7 +223,7 @@ export function sidesOf(kind: AccountKind, cents: number): Sides {
 export type EquationSide = "assets" | "claims";
 
 export function equationSide(kind: AccountKind): EquationSide {
-  if (kind === "asset") {
+  if (kind === AccountKind.Asset) {
     return "assets";
   }
 
@@ -167,11 +234,11 @@ export function equationSide(kind: AccountKind): EquationSide {
 export type EquationColumn = "assets" | "liabilities" | "equity";
 
 export function equationColumn(kind: AccountKind): EquationColumn {
-  if (kind === "asset") {
+  if (kind === AccountKind.Asset) {
     return "assets";
   }
 
-  if (kind === "liability") {
+  if (kind === AccountKind.Liability) {
     return "liabilities";
   }
 
@@ -210,6 +277,7 @@ export interface Transaction {
   reference: string;
   postedOn: string;
   memo: string;
+  status: TransactionStatus;
 }
 
 /** The calendar day of a postedOn value, as "2026-12-01". */
@@ -234,11 +302,31 @@ export function imbalances(lines: JournalLine[]): Map<string, number> {
   return byTransaction;
 }
 
+/**
+ * The lines of the posted transactions among journal lines: those of each
+ * transaction whose debits and credits are equal and more than zero. This is
+ * the rule the ledger keeps a transaction's status by, so a page that holds
+ * every line of the journal counts the same lines the server's balances and
+ * statements count. The lines must hold every line of each transaction.
+ */
+export function postedLines(lines: JournalLine[]): JournalLine[] {
+  const debits = new Map<string, number>();
+  const off = imbalances(lines);
+
+  for (const line of lines) {
+    debits.set(line.transactionId, (debits.get(line.transactionId) ?? 0) + line.debitCents);
+  }
+
+  return lines.filter((line) => {
+    return off.get(line.transactionId) === 0 && (debits.get(line.transactionId) ?? 0) > 0;
+  });
+}
+
 export function kindOf(accounts: Account[], accountId: string): AccountKind {
   const account = accounts.find((each) => each.id === accountId);
 
   if (!account) {
-    return "asset";
+    return AccountKind.Asset;
   }
 
   return account.kind;
@@ -321,8 +409,10 @@ export interface CompareChoice {
 
 /**
  * A transaction from a bank or from a payment processor. amountCents is
- * signed: negative is money leaving cashAccountCode, positive is money
- * arriving.
+ * signed: negative is money leaving the cash account, positive is money
+ * arriving. The cash account is named by cashAccountId or by
+ * cashAccountCode. With both, cashAccountId is used. With neither, or with
+ * one no account has, the import is refused.
  */
 export interface ImportedTransaction {
   /** The system it came from, such as "bank" or "stripe". */
@@ -336,7 +426,19 @@ export interface ImportedTransaction {
   description: string;
   amountCents: number;
 
+  /** The id of the ledger account of the bank account. */
+  cashAccountId?: string;
+
   /** The code of the ledger account of the bank account, such as "1010". */
+  cashAccountCode?: string;
+}
+
+/**
+ * An imported transaction as the ledger stored it. cashAccountId is the
+ * stored account, and cashAccountCode is the code that account has now.
+ */
+export interface StoredImport extends ImportedTransaction {
+  cashAccountId: string;
   cashAccountCode: string;
 }
 
@@ -354,12 +456,12 @@ export interface Classification {
 }
 
 /**
- * What importing one transaction did. posted has the id of the ledger
- * transaction. review has the id of the import waiting for a person.
- * duplicate means its source and sourceId were imported before.
+ * What importing one transaction did. Posted has the id of the ledger
+ * transaction. Review has the id of the import waiting for a person.
+ * Duplicate means its source and sourceId were imported before.
  */
 export interface ImportResult {
-  status: "posted" | "review" | "duplicate";
+  status: ImportOutcome;
   transactionId?: string;
   importId?: string;
 }
@@ -371,8 +473,7 @@ export interface Rule {
   /** The text looked for in a description, compared without regard to case. */
   pattern: string;
 
-  /** contains matches the pattern anywhere in a description. exact matches all of it. */
-  kind: "contains" | "exact";
+  kind: RuleKind;
   accountId: string;
 }
 
@@ -380,21 +481,21 @@ export interface Rule {
 export interface SavedRule {
   id?: string;
   pattern: string;
-  kind?: "contains" | "exact";
+  kind?: RuleKind;
   accountId: string;
 }
 
 /**
  * An imported transaction that is not posted yet. accountId, confidence and
- * reason are the suggestion of the classify hook, and are null and "" when
+ * reason are the suggestion of the classify hook, and are null when
  * there is none. newAccount is an account the hook proposed.
  */
-export interface PendingImport extends ImportedTransaction {
+export interface PendingImport extends StoredImport {
   id: string;
-  status: "pending" | "review";
+  status: ImportStatus.Pending | ImportStatus.Review;
   accountId: string | null;
   confidence: number | null;
-  reason: string;
+  reason: string | null;
   newAccount: NewAccount | null;
 }
 

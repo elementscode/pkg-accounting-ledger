@@ -281,7 +281,7 @@ function editedLine(accounts: Account[], change: CellChange<GridRow>): JournalLi
   const line = toLine(change.row);
 
   if (change.key === "amount") {
-    const kind = kindOf(accounts, line.accountId) || "asset";
+    const kind = kindOf(accounts, line.accountId) || AccountKind.Asset;
 
     return { ...line, ...sidesOf(kind, toCents(Number(change.value ?? 0))) };
   }

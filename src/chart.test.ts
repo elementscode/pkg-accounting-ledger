@@ -1,10 +1,11 @@
 import { test, equal, throws } from "@elements/app";
 import { configure } from "./configure";
+import { AccountKind } from "./models";
 import { saveChart } from "./services";
 
 const CHART = [
-  { code: "1010", name: "Checking", kind: "asset" as const },
-  { code: "6120", name: "Cloud Hosting", kind: "expense" as const },
+  { code: "1010", name: "Checking", kind: AccountKind.Asset },
+  { code: "6120", name: "Cloud Hosting", kind: AccountKind.Expense },
 ];
 
 test("saveChart", () => {
@@ -34,7 +35,7 @@ test("saveChart", () => {
     configure({}, { authorize: () => {} });
     saveChart(CHART);
 
-    const chart = saveChart([{ code: "1010", name: "Wells Fargo Checking", kind: "asset" }]);
+    const chart = saveChart([{ code: "1010", name: "Wells Fargo Checking", kind: AccountKind.Asset }]);
 
     equal(chart.length, 2);
     equal(chart[0].name, "Wells Fargo Checking");
@@ -43,7 +44,7 @@ test("saveChart", () => {
   test("a code used twice saves nothing", () => {
     configure({}, { authorize: () => {} });
 
-    throws(() => saveChart([...CHART, { code: "1010", name: "Savings", kind: "asset" }]));
+    throws(() => saveChart([...CHART, { code: "1010", name: "Savings", kind: AccountKind.Asset }]));
     equal(saveChart([]).length, 0);
   });
 });

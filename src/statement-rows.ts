@@ -1,5 +1,5 @@
 import { journalUrl } from "./filter";
-import { Account, JournalLine, toDollars } from "./models";
+import { Account, AccountKind, JournalLine, toDollars } from "./models";
 import {
   BalanceSheet,
   CashFlow,
@@ -102,7 +102,7 @@ function entriesUrl(subject: { account?: string; kinds?: string[] }, days: Days)
   return journalUrl({ ...subject, from: days.from, to: days.to, back: days.back }, days.path);
 }
 
-const ALL_INCOME = ["income", "cogs", "expense"];
+const ALL_INCOME = [AccountKind.Income, AccountKind.Cogs, AccountKind.Expense];
 
 function heading(label: string): StatementRow {
   return {
@@ -167,13 +167,13 @@ export function incomeRows(income: IncomeStatement, range?: DateRange, back: str
   return [
     heading("Revenue"),
     ...lines("revenue", income.revenue, days),
-    subtotal("Total revenue", income.totalRevenueCents, ["income"], days),
+    subtotal("Total revenue", income.totalRevenueCents, [AccountKind.Income], days),
     heading("Cost of sales"),
     ...lines("cost of sales", income.costOfSales, days),
-    subtotal("Gross profit", income.grossProfitCents, ["income", "cogs"], days),
+    subtotal("Gross profit", income.grossProfitCents, [AccountKind.Income, AccountKind.Cogs], days),
     heading("Operating costs"),
     ...lines("operating", income.operating, days),
-    subtotal("Total operating costs", income.totalOperatingCents, ["expense"], days),
+    subtotal("Total operating costs", income.totalOperatingCents, [AccountKind.Expense], days),
     total("Net income", income.netIncomeCents, ALL_INCOME, days),
   ];
 }
@@ -193,17 +193,17 @@ export function balanceRows(sheet: BalanceSheet, range?: DateRange, back: string
   return [
     heading("Assets"),
     ...lines("assets", sheet.assets, days),
-    subtotal("Total assets", sheet.totalAssetsCents, ["asset"], days),
+    subtotal("Total assets", sheet.totalAssetsCents, [AccountKind.Asset], days),
     heading("Liabilities"),
     ...lines("liabilities", sheet.liabilities, days),
-    subtotal("Total liabilities", sheet.totalLiabilitiesCents, ["liability"], days),
+    subtotal("Total liabilities", sheet.totalLiabilitiesCents, [AccountKind.Liability], days),
     heading("Equity"),
     ...equity,
-    subtotal("Total equity", sheet.totalEquityCents, ["equity", ...ALL_INCOME], days),
+    subtotal("Total equity", sheet.totalEquityCents, [AccountKind.Equity, ...ALL_INCOME], days),
     total(
       "Total liabilities and equity",
       sheet.totalLiabilitiesCents + sheet.totalEquityCents,
-      ["liability", "equity", ...ALL_INCOME],
+      [AccountKind.Liability, AccountKind.Equity, ...ALL_INCOME],
       days,
     ),
   ];
@@ -305,7 +305,7 @@ export function incomeMonthUrl(month: IncomeMonth, back: string, path: string = 
 
 /** The journal url of what a bar of the equity chart is made of. */
 export function equityMonthUrl(month: EquityMonth, back: string, path: string = "/ledger"): string {
-  return journalUrl({ kinds: ["equity", ...ALL_INCOME], to: month.lastDay, back }, path);
+  return journalUrl({ kinds: [AccountKind.Equity, ...ALL_INCOME], to: month.lastDay, back }, path);
 }
 
 /** The journal url of the cash entries of one day of the cash chart. */

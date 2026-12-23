@@ -5,7 +5,7 @@ import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { approveAtOrAbove, approveImport } from "../../imports";
-import { Account, Approval, PendingImport, toDollars } from "../../models";
+import { Account, Approval, ImportStatus, PendingImport, toDollars } from "../../models";
 import { derivePattern } from "../../patterns";
 
 /* The value of the account select that stands for the proposed account. */
@@ -89,15 +89,15 @@ function confidence(item: PendingImport): string {
 }
 
 function reason(item: PendingImport): string {
-  if (item.status === "pending") {
+  if (item.status === ImportStatus.Pending) {
     return "Not classified yet.";
   }
 
-  if (item.reason === "" && item.accountId === null && item.newAccount === null) {
+  if (item.reason === null && item.accountId === null && item.newAccount === null) {
     return "No suggestion.";
   }
 
-  return item.reason;
+  return item.reason ?? "";
 }
 
 function accountOptions(accounts: Account[], item: PendingImport): { value: string; label: string }[] {
@@ -186,7 +186,7 @@ function sureCount(rows: ReviewRow[], bulk: Bulk): number {
   return rows.filter((row) => {
     const item = row.item;
 
-    return item.status === "review" && item.accountId !== null && item.newAccount === null &&
+    return item.status === ImportStatus.Review && item.accountId !== null && item.newAccount === null &&
       (item.confidence ?? 0) >= least;
   }).length;
 }

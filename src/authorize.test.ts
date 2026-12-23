@@ -1,7 +1,7 @@
 import { ForbiddenError, Request, Response, test, assert, equal, throws } from "@elements/app";
 import { configure } from "./configure";
 import { approveAtOrAbove, approveImport, approveImports, deleteRule, saveRule } from "./imports";
-import { JournalLine, LedgerAction, Transaction } from "./models";
+import { AccountKind, JournalLine, LedgerAction, Transaction, TransactionStatus } from "./models";
 import accountLoad from "./pages/account";
 import accountsLoad from "./pages/accounts";
 import compareLoad from "./pages/compare";
@@ -21,7 +21,13 @@ const REQUEST = { params: {}, query: {} } as unknown as Request;
 
 const RESPONSE = {} as unknown as Response;
 
-const TRANSACTION: Transaction = { id: NO_ID, reference: "TX-0001", postedOn: "2026-12-18", memo: "Stripe sale" };
+const TRANSACTION: Transaction = {
+  id: NO_ID,
+  reference: "TX-0001",
+  postedOn: "2026-12-18",
+  memo: "Stripe sale",
+  status: TransactionStatus.Draft,
+};
 
 const LINE: JournalLine = {
   id: NO_ID,
@@ -67,7 +73,7 @@ const GUARDED: Record<LedgerAction, Record<string, () => unknown>> = {
   },
 
   [LedgerAction.ManageAccounts]: {
-    saveAccount: () => saveAccount({ code: "6120", name: "Cloud Hosting", kind: "expense" }),
+    saveAccount: () => saveAccount({ code: "6120", name: "Cloud Hosting", kind: AccountKind.Expense }),
     saveChart: () => saveChart([]),
   },
 

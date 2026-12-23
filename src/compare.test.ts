@@ -7,16 +7,16 @@ import {
   incomeComparison,
   parseCompareSpan,
 } from "./comparison";
-import { Account, JournalLine } from "./models";
+import { Account, AccountKind, JournalLine } from "./models";
 import { journal, listAccounts } from "./services";
 import { Compare } from "./pages/compare/template";
 import { seedChart } from "./test-chart";
 
 const ACCOUNTS: Account[] = [
-  { id: "bank", code: "1000", name: "Operating Bank", kind: "asset" },
-  { id: "owner", code: "3000", name: "Owner's Equity", kind: "equity" },
-  { id: "sales", code: "4000", name: "License Subscriptions", kind: "income" },
-  { id: "aws", code: "5000", name: "Hosting (AWS)", kind: "cogs" },
+  { id: "bank", code: "1000", name: "Operating Bank", kind: AccountKind.Asset },
+  { id: "owner", code: "3000", name: "Owner's Equity", kind: AccountKind.Equity },
+  { id: "sales", code: "4000", name: "License Subscriptions", kind: AccountKind.Income },
+  { id: "aws", code: "5000", name: "Hosting (AWS)", kind: AccountKind.Cogs },
 ];
 
 function entry(

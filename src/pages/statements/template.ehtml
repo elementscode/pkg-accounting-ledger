@@ -7,7 +7,7 @@ import { AreaChart } from "@elements/ui/chart-area";
 import { BarChart } from "@elements/ui/chart-bar";
 import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
 import { sourcesAndUses } from "../../cash-sources";
-import { Account, JournalLine, StatementsChoice } from "../../models";
+import { Account, JournalLine, StatementsChoice, postedLines } from "../../models";
 import { DateRange } from "../../statements";
 import { CashSources } from "../../templates/cash-sources";
 import { StatementTable } from "../../templates/statement-table";
@@ -71,7 +71,7 @@ interface View extends StatementsChoice {
 }
 
 function lines(journal: LiveView<JournalLine>): JournalLine[] {
-  return journal.map((line) => line);
+  return postedLines(journal.map((line) => line));
 }
 
 function range(journal: LiveView<JournalLine>, view: View): DateRange | undefined {

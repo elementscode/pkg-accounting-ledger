@@ -1,12 +1,13 @@
 import { test, equal, throws } from "@elements/app";
 import { configure } from "./configure";
+import { AccountKind } from "./models";
 import { accountBalances, addAccounts, createTransaction, ledgerBalance, post } from "./services";
 import { AccountList } from "./templates/account-list";
 
 const CHART = [
-  { code: "1010", name: "Checking", kind: "asset" as const },
-  { code: "4000", name: "Subscriptions", kind: "income" as const },
-  { code: "6120", name: "Cloud Hosting", kind: "expense" as const },
+  { code: "1010", name: "Checking", kind: AccountKind.Asset },
+  { code: "4000", name: "Subscriptions", kind: AccountKind.Income },
+  { code: "6120", name: "Cloud Hosting", kind: AccountKind.Expense },
 ];
 
 function balanceOf(code: string): number {
