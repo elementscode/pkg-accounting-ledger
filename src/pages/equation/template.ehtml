@@ -1,0 +1,516 @@
+import "./style.css";
+import "../../list.css";
+import type { EquationData } from "./index";
+import { redirect } from "@elements/app";
+import { Badge } from "@elements/ui/badge";
+import { Button, ButtonLink } from "@elements/ui/button";
+import { Field } from "@elements/ui/field";
+import { Icon } from "@elements/ui/icon";
+import { Input } from "@elements/ui/input";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
+import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
+import { ToolbarForm } from "@elements/ui/toolbar";
+import { transactionUrl } from "../../accounts";
+import {
+  EquationAmounts,
+  EquationPart,
+  EquationRow,
+  EquationView,
+  dayBefore,
+  equationDifferenceCents,
+  equationUrl,
+  equityCents,
+  kindsOfPart,
+} from "../../equation";
+import { journalUrl } from "../../filter";
+import { Account, kindGroupName } from "../../models";
+import { accountingDollars } from "../../money";
+
+/* The id of the worksheet, which the address of a page of it names, so the
+   rows are in view when that page opens. */
+const LIST = "accounting-ledger-equation-list";
+
+/* Dates are calendar days held at midnight UTC, so they are shown in UTC. */
+const MEDIUM_DAY: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
+
+/**
+ * One column of the equation: a part of it, or equity as a whole. sign is
+ * the sign written before it: none for assets, "=" for the first column on
+ * the right of the equation, then "+" or "−".
+ */
+interface Column {
+  id: EquationPart | "equity";
+  label: string;
+  sign: string;
+  parts: EquationPart[];
+}
+
+const BASIC: Column[] = [
+  { id: "assets", label: "Assets", sign: "", parts: ["assets"] },
+  { id: "liabilities", label: "Liabilities", sign: "=", parts: ["liabilities"] },
+  { id: "equity", label: "Equity", sign: "+", parts: ["capital", "revenue", "expenses"] },
+];
+
+const EXPANDED: Column[] = [
+  BASIC[0],
+  BASIC[1],
+  { id: "capital", label: "Capital", sign: "+", parts: ["capital"] },
+  { id: "revenue", label: "Revenue", sign: "+", parts: ["revenue"] },
+  { id: "expenses", label: "Expenses", sign: "−", parts: ["expenses"] },
+];
+
+function columnsOf(view: EquationView): Column[] {
+  return view === "expanded" ? EXPANDED : BASIC;
+}
+
+function money(cents: number): string {
+  return accountingDollars(cents);
+}
+
+function day(value: string): string {
+  return new Date(value).toLocaleDateString("en-US", MEDIUM_DAY);
+}
+
+/* The amount of a column: a part as it is, and equity as capital and
+   revenue less expenses. */
+function amountOf(column: Column, amounts: EquationAmounts): number {
+  if (column.id === "equity") {
+    return equityCents(amounts);
+  }
+
+  return amounts[`${column.id}Cents`];
+}
+
+/* What an account's change does to its column. In the equity column an
+   expense that went up takes away from equity. */
+function effectOf(column: Column, part: EquationPart, cents: number): number {
+  if (column.id === "equity" && part === "expenses") {
+    return -cents;
+  }
+
+  return cents;
+}
+
+/* The entries behind the balance of a column at the end of a day: the
+   journal of its kinds of account up to that day. */
+function entriesUrl(data: EquationData, column: Column, through: string): string {
+  const kinds = column.parts.flatMap((part) => kindsOfPart(part));
+
+  return journalUrl({ kinds, to: through, back: data.here }, data.path);
+}
+
+/** One account under a change: its name, and its amount when the column has several. */
+interface AccountLine {
+  name: string;
+  amount: string;
+}
+
+/**
+ * One cell of a row of the worksheet: a sign between two columns, or an
+ * amount of a column. line counts the columns from 0, which places the cell
+ * when the row is drawn as a card.
+ */
+interface Cell {
+  id: string;
+  kind: "sign" | "amount";
+  label: string;
+  text: string;
+  href: string;
+  line: number;
+  accounts: AccountLine[];
+}
+
+function signCell(column: Column, text: string, line: number): Cell {
+  return { id: `sign ${column.id}`, kind: "sign", label: "", text, href: "", line, accounts: [] };
+}
+
+/* What a transaction changed each column by. A column it did not touch is
+   blank. A column it moved value inside, such as from one asset to another,
+   shows a change of zero with both accounts under it. */
+function changeCells(data: EquationData, row: EquationRow): Cell[] {
+  const cells: Cell[] = [];
+
+  columnsOf(data.filter.view).forEach((column, line) => {
+    const touched = row.entries.filter((entry) => column.parts.includes(entry.part));
+
+    if (column.sign !== "") {
+      cells.push(signCell(column, "", line));
+    }
+
+    cells.push({
+      id: column.id,
+      kind: "amount",
+      label: column.label,
+      text: touched.length > 0 ? money(amountOf(column, row.change)) : "",
+      href: "",
+      line,
+      accounts: touched.map((entry) => ({
+        name: entry.name,
+        amount: touched.length > 1 ? money(effectOf(column, entry.part, entry.cents)) : "",
+      })),
+    });
+  });
+
+  return cells;
+}
+
+/* The balance of each column, with the signs of the equation between them.
+   through is the day the balances are of, which each links to the entries
+   up to, or "" for balances with no link. */
+function balanceCells(data: EquationData, amounts: EquationAmounts, through: string): Cell[] {
+  const cells: Cell[] = [];
+
+  columnsOf(data.filter.view).forEach((column, line) => {
+    if (column.sign !== "") {
+      cells.push(signCell(column, column.sign, line));
+    }
+
+    cells.push({
+      id: column.id,
+      kind: "amount",
+      label: column.label,
+      text: money(amountOf(column, amounts)),
+      href: through === "" ? "" : entriesUrl(data, column, through),
+      line,
+      accounts: [],
+    });
+  });
+
+  return cells;
+}
+
+/* The balances the page opens with: on the first page those at the end of
+   the day before the period, and on a later page those the page before
+   ended with. */
+function openingLabel(data: EquationData): string {
+  if (data.sheet.page > 1) {
+    return `Brought forward from page ${data.sheet.page - 1}`;
+  }
+
+  if (data.filter.from === "") {
+    return "Opening balance";
+  }
+
+  return `Opening balance, ${day(dayBefore(data.filter.from))}`;
+}
+
+function openingDay(data: EquationData): string {
+  if (data.sheet.page > 1 || data.filter.from === "") {
+    return "";
+  }
+
+  return dayBefore(data.filter.from);
+}
+
+function isLastPage(data: EquationData): boolean {
+  return data.sheet.page === data.sheet.pages;
+}
+
+function isFiltered(data: EquationData): boolean {
+  return data.filter.account !== "" || data.filter.search !== "";
+}
+
+/* With an account or a search the rows are fewer, and each balance is still
+   the balance of the books, so the page says what it left out. */
+function narrowedNote(data: EquationData): string {
+  if (!isFiltered(data)) {
+    return "";
+  }
+
+  const account = data.accounts.find((each) => each.code === data.filter.account);
+  const which = account ? `the transactions that changed ${account.name}` : "the transactions that match the search";
+
+  return `Showing only ${which}. Each balance is the balance of the books after that transaction.`;
+}
+
+function counted(total: number): string {
+  if (total === 1) {
+    return "1 transaction";
+  }
+
+  return `${total.toLocaleString("en-US")} transactions`;
+}
+
+interface AccountOption {
+  value: string;
+  label: string;
+  group?: string;
+}
+
+function accountOptions(accounts: Account[]): AccountOption[] {
+  const options: AccountOption[] = [{ value: "", label: "Every account" }];
+
+  for (const account of accounts) {
+    options.push({ value: account.code, label: account.name, group: kindGroupName(account.kind) });
+  }
+
+  return options;
+}
+
+/* A transaction opened from the worksheet comes back to this page of it. */
+function openUrl(data: EquationData, row: EquationRow): string {
+  return transactionUrl(row.reference, data.path, data.here);
+}
+
+function pageUrl(data: EquationData, page: number): string {
+  return `${equationUrl({ ...data.filter, page }, data.path)}#${LIST}`;
+}
+
+/* The worksheet is worked out on the server for one form of the equation,
+   so choosing the other opens the page of it, on the same rows. This page
+   still shows its own form, so the press changes nothing here: the page
+   that opens shows the chosen form pressed, and Back to this one shows its
+   own. Pressing the form that is already chosen would leave none chosen,
+   and that press is cancelled too. */
+function chooseView(data: EquationData, view: string, press: { cancel(): void }): void {
+  press.cancel();
+
+  if (view !== "basic" && view !== "expanded") {
+    return;
+  }
+
+  redirect(equationUrl({ ...data.filter, view }, data.path));
+}
+
+/**
+ * The accounting equation worksheet: a band that states the equation with
+ * the balances at the end of the period, and one page of the period's
+ * posted transactions, oldest first. Each transaction is a row of what it
+ * changed assets, liabilities and equity by, with the accounts it changed,
+ * and a row of the balances after it, checked against the equation. The
+ * expanded form shows equity as capital, revenue and expenses. data is what
+ * load() returns.
+ */
+<Equation (
+  data: EquationData,
+)>
+  <div class="accounting-ledger-equation stack is-xl" data-view={data.filter.view}>
+    <PageHeader
+      label="General ledger"
+      title={data.title}
+      description="What each posted transaction changed assets, liabilities and equity by, and the balances after it."
+    >
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        spacing={0}
+        value={data.filter.view}
+        label="Form of the equation"
+        onValueChange={(view: string, press: { cancel(): void }) => chooseView(data, view, press)}
+      >
+        <ToggleGroupItem value="basic">Basic</ToggleGroupItem>
+        <ToggleGroupItem value="expanded">Expanded</ToggleGroupItem>
+      </ToggleGroup>
+    </PageHeader>
+
+    <section class="card accounting-ledger-equation-band" aria-labelledby="accounting-ledger-equation-band-title">
+      <div class="accounting-ledger-equation-band-head">
+        <h2 class="eyebrow" id="accounting-ledger-equation-band-title">{`Balances on ${day(data.filter.to)}`}</h2>
+
+        <Badge e:if={equationDifferenceCents(data.sheet.closing) === 0} variant="success" dot>In balance</Badge>
+        <Badge e:else variant="danger" dot>{`Out of balance by ${money(equationDifferenceCents(data.sheet.closing))}`}</Badge>
+      </div>
+
+      <div class="accounting-ledger-equation-terms">
+        <div class="accounting-ledger-equation-term" e:for={column of columnsOf(data.filter.view)}>
+          <span class="accounting-ledger-equation-sign" e:if={column.sign !== ""}>{column.sign}</span>
+
+          <a class="accounting-ledger-equation-figure" href={entriesUrl(data, column, data.filter.to)}>
+            <span class="eyebrow">{column.label}</span>
+            <span class="accounting-ledger-equation-amount">{money(amountOf(column, data.sheet.closing))}</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <TableFrame
+      id={LIST}
+      class="accounting-ledger-list"
+      description={narrowedNote(data)}
+      page={data.sheet.page}
+      pageSize={data.pageSize}
+      total={data.sheet.total}
+      href={(page: number) => pageUrl(data, page)}
+      filtered={isFiltered(data)}
+      paginationLabel="Pages of transactions"
+      emptyTitle="No posted transactions in this period"
+      emptyDescription="Change the dates to see another period."
+      filteredTitle="No transactions match"
+      filteredDescription="Change the account, the search or the dates."
+    >
+      <ToolbarForm
+        slot="toolbar"
+        action={`${data.path}/equation`}
+        label="What the worksheet shows"
+        summary={counted(data.sheet.total)}
+      >
+        <Input
+          slot="search"
+          type="search"
+          name="q"
+          value={data.filter.search}
+          placeholder="Search reference or memo"
+          aria-label="Search reference or memo"
+        />
+
+        <NativeSelect
+          name="account"
+          value={data.filter.account}
+          options={accountOptions(data.accounts)}
+          aria-label="Account"
+        />
+
+        <Field label="From" reserveError={false} class="accounting-ledger-equation-day">
+          <Input type="date" name="from" value={data.filter.from} />
+        </Field>
+
+        <Field label="To" reserveError={false} class="accounting-ledger-equation-day">
+          <Input type="date" name="to" value={data.filter.to} />
+        </Field>
+
+        <input e:if={data.filter.view === "expanded"} type="hidden" name="view" value="expanded" />
+
+        <Button slot="actions" type="submit" variant="outline">Filter</Button>
+      </ToolbarForm>
+
+      <Table label="Accounting equation worksheet" class="accounting-ledger-equation-sheet">
+        <table>
+          <thead>
+            <tr>
+              <TableHead rowspan={2} class="is-day">Date</TableHead>
+              <TableHead rowspan={2} class="is-ref">Ref</TableHead>
+              <TableHead rowspan={2} class="is-memo">Memo</TableHead>
+              <TableHead rowspan={2} align="end" class="is-amount">Assets</TableHead>
+              <TableHead rowspan={2} align="center" class="is-sign">=</TableHead>
+              <TableHead rowspan={2} align="end" class="is-amount">Liabilities</TableHead>
+              <TableHead rowspan={2} align="center" class="is-sign">+</TableHead>
+              <TableHead
+                align={data.filter.view === "expanded" ? "center" : "end"}
+                scope={data.filter.view === "expanded" ? "colgroup" : "col"}
+                colspan={data.filter.view === "expanded" ? 5 : 1}
+                class="is-amount is-group"
+              >
+                Equity
+              </TableHead>
+              <TableHead rowspan={2} align="center" class="is-check">Check</TableHead>
+            </tr>
+            <tr e:if={data.filter.view === "expanded"}>
+              <TableHead align="end" class="is-amount is-part">Capital</TableHead>
+              <TableHead align="center" class="is-sign is-part">+</TableHead>
+              <TableHead align="end" class="is-amount is-part">Revenue</TableHead>
+              <TableHead align="center" class="is-sign is-part">−</TableHead>
+              <TableHead align="end" class="is-amount is-part">Expenses</TableHead>
+            </tr>
+            <tr e:else>
+              <TableHead align="end" class="is-amount is-part is-formula">Capital + Revenue − Expenses</TableHead>
+            </tr>
+          </thead>
+
+          <tbody class="is-carried">
+            <tr class="is-balance">
+              <TableCell colspan={3} class="is-caption">
+                <span class="accounting-ledger-equation-caption">{openingLabel(data)}</span>
+              </TableCell>
+              <TableCell
+                e:for={cell of balanceCells(data, data.sheet.opening, openingDay(data))}
+                align={cell.kind === "sign" ? "center" : "end"}
+                class={`is-${cell.kind}`}
+                data-label={cell.label}
+              >
+                <a e:if={cell.href} class="accounting-ledger-equation-balance" href={cell.href}>{cell.text}</a>
+                <span e:else>{cell.text}</span>
+              </TableCell>
+              <TableCell align="center" class="is-check">
+                <Icon e:if={equationDifferenceCents(data.sheet.opening) === 0} name="check" label="Assets equal liabilities plus equity" />
+                <span e:else class="accounting-ledger-equation-off">{money(equationDifferenceCents(data.sheet.opening))}</span>
+              </TableCell>
+            </tr>
+          </tbody>
+
+          <tbody
+            e:for={row of data.sheet.rows}
+            class="is-transaction"
+            style={`--lines: ${columnsOf(data.filter.view).length}`}
+            data-change="Change"
+          >
+            <tr class="is-change">
+              <TableCell class="is-day">{day(row.postedOn)}</TableCell>
+              <TableCell class="is-ref">
+                <a class="link-action font-mono" href={openUrl(data, row)}>{row.reference}</a>
+              </TableCell>
+              <TableCell wrap class="is-memo">{row.memo}</TableCell>
+              <TableCell
+                e:for={cell of changeCells(data, row)}
+                align={cell.kind === "sign" ? "center" : "end"}
+                class={`is-${cell.kind}`}
+                style={`--line: ${cell.line}`}
+                data-label={cell.label}
+              >
+                <span class="accounting-ledger-equation-change">
+                  <span>{cell.text}</span>
+                  <span class="accounting-ledger-equation-account" e:for={account of cell.accounts}>
+                    {account.name} <span class="accounting-ledger-equation-part" e:if={account.amount}>{account.amount}</span>
+                  </span>
+                </span>
+              </TableCell>
+              <TableCell class="is-check"></TableCell>
+            </tr>
+            <tr class="is-balance">
+              <TableCell colspan={3} class="is-caption">
+                <span class="accounting-ledger-equation-caption">Balance</span>
+              </TableCell>
+              <TableCell
+                e:for={cell of balanceCells(data, row.balance, row.postedOn)}
+                align={cell.kind === "sign" ? "center" : "end"}
+                class={`is-${cell.kind}`}
+                style={`--line: ${cell.line}`}
+                data-label={cell.label}
+              >
+                <a e:if={cell.href} class="accounting-ledger-equation-balance" href={cell.href}>{cell.text}</a>
+                <span e:else>{cell.text}</span>
+              </TableCell>
+              <TableCell align="center" class="is-check">
+                <Icon e:if={equationDifferenceCents(row.balance) === 0} name="check" label="Assets equal liabilities plus equity" />
+                <span e:else class="accounting-ledger-equation-off">{money(equationDifferenceCents(row.balance))}</span>
+              </TableCell>
+            </tr>
+          </tbody>
+
+          <tfoot e:if={isLastPage(data)} class="is-carried">
+            <tr class="is-balance">
+              <TableCell colspan={3} class="is-caption">
+                <span class="accounting-ledger-equation-caption">{`Closing balance, ${day(data.filter.to)}`}</span>
+              </TableCell>
+              <TableCell
+                e:for={cell of balanceCells(data, data.sheet.closing, data.filter.to)}
+                align={cell.kind === "sign" ? "center" : "end"}
+                class={`is-${cell.kind}`}
+                data-label={cell.label}
+              >
+                <a e:if={cell.href} class="accounting-ledger-equation-balance" href={cell.href}>{cell.text}</a>
+                <span e:else>{cell.text}</span>
+              </TableCell>
+              <TableCell align="center" class="is-check">
+                <Icon e:if={equationDifferenceCents(data.sheet.closing) === 0} name="check" label="Assets equal liabilities plus equity" />
+                <span e:else class="accounting-ledger-equation-off">{money(equationDifferenceCents(data.sheet.closing))}</span>
+              </TableCell>
+            </tr>
+          </tfoot>
+        </table>
+      </Table>
+
+      <ButtonLink
+        e:if={isFiltered(data)}
+        slot="footer"
+        variant="ghost"
+        size="sm"
+        href={equationUrl({ ...data.filter, account: "", search: "", page: 1 }, data.path)}
+      >
+        Show every transaction
+      </ButtonLink>
+    </TableFrame>
+  </div>
+</Equation>

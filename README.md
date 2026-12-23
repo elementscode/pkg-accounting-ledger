@@ -53,7 +53,7 @@ The books start with no accounts. An app adds its chart of accounts with
 
 ### Routes
 
-The package has ten pages. Each is a page of the app, which holds `<html>`
+The package has eleven pages. Each is a page of the app, which holds `<html>`
 and the app's layout. This is the journal page of `apps/services`.
 `shellFor`, `Shell`, `SiteLayout` and the favicon are files of that app. The
 other pages are written the same way, with the folder, template and data type
@@ -99,11 +99,12 @@ import { SiteLayout } from "#app/shared/templates/site-layout";
 ```
 
 The routes go in `index.ts`, each under the `path` key. `apps/services`
-routes nine of the ten pages. It has a page of its own at `/b` and does not
+routes ten of the eleven pages. It has a page of its own at `/b` and does not
 route the package's overview page, whose path is the `path` key itself.
 
 ```ts index.ts
 import journal from "#app/pages/books/journal";
+import equation from "#app/pages/books/equation";
 import transaction from "#app/pages/books/transaction";
 import accounts from "#app/pages/books/accounts";
 import account from "#app/pages/books/account";
@@ -114,6 +115,7 @@ import rules from "#app/pages/books/rules";
 import booksCheck from "#app/pages/books/books-check";
 
 app.route("/b/books/journal", journal);
+app.route("/b/books/equation", equation);
 app.route("/b/books/transactions/:reference", transaction);
 app.route("/b/books/accounts", accounts);
 app.route("/b/books/accounts/:code", account);
@@ -136,6 +138,7 @@ review page with its banking pages.
 { page: "statements", label: "Statements", href: "/b/books/statements", icon: "trending-up", audience: "finance" },
 { page: "compare", label: "Compare", href: "/b/books/statements/compare", icon: "move-horizontal", audience: "finance" },
 { page: "journal", label: "Journal", href: "/b/books/journal", icon: "list-ordered", audience: "finance" },
+{ page: "equation", label: "Equation", href: "/b/books/equation", icon: "variable", audience: "finance" },
 { page: "accounts", label: "Accounts", href: "/b/books/accounts", icon: "list", audience: "finance" },
 { page: "rules", label: "Rules", href: "/b/books/rules", icon: "list-checks", audience: "finance" },
 { page: "books-check", label: "Books Check", href: "/b/books/books-check", icon: "check-circle", audience: "finance" },
@@ -664,6 +667,29 @@ Earnings.
   `accountBalanceOnDays(account, range?)` are what the overview and account
   pages read.
 
+- `equationRows(query?: EquationQuery): EquationWindow` returns one page of
+  the accounting equation worksheet: the posted transactions of a period,
+  oldest first by day, reference and id, 50 (`EQUATION_PAGE`) a page. Each
+  row has what the transaction changed assets, liabilities, capital, revenue
+  and expenses by, the balance of each after it, and the accounts it
+  changed. `opening` is the balance before the first row of the page,
+  `closing` the balance at the end of the period. The query is
+  `{ from?, to?, account?, search?, page? }`: `account` is a code and keeps
+  the transactions that changed that account, and `search` looks in the
+  reference and the memo. Postgres adds up the changes and runs the
+  balances.
+- `equationTotals(asOf?: string): EquationAmounts` returns the balance of
+  each part of the equation at the end of a day, in cents. Assets equal
+  liabilities plus `equityCents(amounts)`, which is capital plus revenue
+  less expenses. `equationDifferenceCents(amounts)` is 0 when they do.
+
+`EQUATION_PARTS` gives the part of the equation each `AccountKind` is in:
+`asset` is assets, `liability` is liabilities, `equity` is capital, `income`
+is revenue, and `cogs` and `expense` are both expenses. Revenue and expenses
+are temporary equity accounts: revenue adds to equity and an expense takes
+away from it. `equationUrl(filter, path)` builds the address of the equation
+page and `parseEquationFilter(query, lastDay)` reads it.
+
 `incomeRows`, `balanceRows` and `cashRows` turn a statement into the rows
 `StatementTable` prints. Every function that builds a link takes the `path`
 the app routes the ledger under as a required argument, and `back` where
@@ -794,6 +820,7 @@ template.
 |---|---|---|---|---|
 | `overview` | `<Overview>` | `OverviewData` | `/` | `Read`. |
 | `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries on the server: `account`, `kinds`, `from`, `to`, `q` for a search, and `back`. |
+| `equation` | `<Equation>` | `EquationData` | `/equation` | `Read`. The query picks the rows: `from` and `to` for the period, `account`, `q` for a search of the reference and the memo, `view=expanded` for equity in its parts, and `page`. With no period it shows the year of the last posted transaction. |
 | `transaction` | `<Transaction>` | `TransactionData` | `/transactions/:reference` | `Read`. Throws a not-found error when no transaction has `req.params.reference`. |
 | `accounts` | `<Accounts>` | `AccountsData` | `/accounts` | `Read`. |
 | `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. The `page` query picks a page of the register. Throws a not-found error when no account has `req.params.code`. |
@@ -813,7 +840,11 @@ posted lines, newest first, with a button that loads the 200 before them.
 The account page shows 100 entries of the register a page. The review page
 shows 50 waiting imports a page, oldest first, and the rules page 50 rules a
 page. Each of the three reads its page from Postgres, with the page number
-in the URL.
+in the URL. The equation page shows 50 transactions a page, oldest first,
+the same way. Each transaction is a row of what it changed assets,
+liabilities and equity by and a row of the balances after it, with a check
+that assets equal liabilities plus equity. At 40rem and narrower each
+transaction is a card with a line for each part of the equation.
 
 Every page is built from the page templates of `@elements/ui`: `PageHeader`
 for the title, `TableFrame` around each table, `Toolbar` for the controls

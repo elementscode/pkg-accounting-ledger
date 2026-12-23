@@ -5,6 +5,7 @@ export * from "./filter";
 export * from "./statements";
 export * from "./statement-rows";
 export * from "./comparison";
+export * from "./equation";
 export * from "./cash-sources";
 export * from "./overview";
 export * from "./money";

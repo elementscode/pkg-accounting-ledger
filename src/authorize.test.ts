@@ -6,6 +6,7 @@ import accountLoad from "./pages/account";
 import accountsLoad from "./pages/accounts";
 import booksCheckLoad from "./pages/books-check";
 import compareLoad from "./pages/compare";
+import equationLoad from "./pages/equation";
 import journalLoad from "./pages/journal";
 import overviewLoad from "./pages/overview";
 import reviewLoad from "./pages/review";
@@ -79,6 +80,7 @@ const GUARDED: Record<AccountingLedgerAction, Record<string, () => unknown>> = {
   [AccountingLedgerAction.Read]: {
     "overview load": () => overviewLoad(REQUEST, RESPONSE),
     "journal load": () => journalLoad(REQUEST, RESPONSE),
+    "equation load": () => equationLoad(REQUEST, RESPONSE),
     "transaction load": () => transactionLoad(REQUEST, RESPONSE),
     "accounts load": () => accountsLoad(REQUEST, RESPONSE),
     "account load": () => accountLoad(REQUEST, RESPONSE),
