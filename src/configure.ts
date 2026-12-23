@@ -73,7 +73,7 @@ export function ledgerOptions(): Required<LedgerOptions> {
  * @redirect to=authorizeAsync
  */
 export function authorize(action: LedgerAction): void {
-  throw new Error("@elements/ledger: authorize() is called through authorizeAsync().");
+  throw new Error("@elements/accounting-ledger: authorize() is called through authorizeAsync().");
 }
 
 /**
@@ -84,7 +84,7 @@ export function authorize(action: LedgerAction): void {
 export async function authorizeAsync(action: LedgerAction): Promise<void> {
   // The one message kept says what an app with no hook has to do.
   if (!hooks.authorize) {
-    throw new ForbiddenError("@elements/ledger: pass an authorize function to ledger.configure() to allow access.");
+    throw new ForbiddenError("@elements/accounting-ledger: pass an authorize function to ledger.configure() to allow access.");
   }
 
   if ((await hooks.authorize(action)) !== true) {

@@ -1,4 +1,4 @@
-# Invariants of @elements/ledger
+# Invariants of @elements/accounting-ledger
 
 Each statement below is true of every state the ledger's database can reach.
 For each one this file says what holds it (a constraint or trigger of

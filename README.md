@@ -1,4 +1,4 @@
-# @elements/ledger
+# @elements/accounting-ledger
 
 A double-entry general ledger for an Elements app. The package adds a chart of
 accounts, journal entries, the income statement, balance sheet and cash flow
@@ -29,7 +29,7 @@ foreign key.
 
 Each column with a fixed set of values is a Postgres enum type, and the
 package exports a TypeScript `enum` with the same values from
-`@elements/ledger` and `@elements/ledger/models`. A function takes and
+`@elements/accounting-ledger` and `@elements/accounting-ledger/models`. A function takes and
 returns the `enum` member, such as `AccountKind.Asset`.
 
 | Postgres type | TypeScript `enum` | Values |
@@ -159,7 +159,7 @@ An app runs it from a daily job and tells a person when a check fails:
 ```ts
 // app/jobs/check-books.ts
 import { Job } from "@elements/app";
-import * as ledger from "@elements/ledger";
+import * as ledger from "@elements/accounting-ledger";
 import { tellBookkeeper } from "#app/shared/books/alerts";
 
 export class CheckBooksJob extends Job {
@@ -198,7 +198,7 @@ The `configure` call goes in the app's `setup/packages.ts`, which every process 
 worker and tests. The routes go in `index.ts`, one for each page the app adds (see Pages).
 
 ```ts
-import * as ledger from "@elements/ledger";
+import * as ledger from "@elements/accounting-ledger";
 
 ledger.configure(config.ledger, {
   authorize: (action) => {
@@ -265,8 +265,8 @@ interface LedgerHooks {
   ledger calls `classify` only for a transaction that no saved rule matches.
   `classify` may return a promise.
 
-`LedgerAction` is an enum exported from `@elements/ledger` and
-`@elements/ledger/models`.
+`LedgerAction` is an enum exported from `@elements/accounting-ledger` and
+`@elements/accounting-ledger/models`.
 
 | `LedgerAction` | Allows | Functions that pass it to `authorize` |
 |---|---|---|
@@ -329,7 +329,7 @@ own `<html>`, title and layout:
 ```ts
 // app/pages/books/journal/index.ts
 import { Request, Response } from "@elements/app";
-import load from "@elements/ledger/pages/journal";
+import load from "@elements/accounting-ledger/pages/journal";
 import html from "./template";
 
 export default function route(req: Request, res: Response) {
@@ -341,8 +341,8 @@ export default function route(req: Request, res: Response) {
 
 ```ehtml
 // app/pages/books/journal/template.ehtml
-import type { JournalData } from "@elements/ledger/pages/journal";
-import { Journal } from "@elements/ledger/pages/journal/template";
+import type { JournalData } from "@elements/accounting-ledger/pages/journal";
+import { Journal } from "@elements/accounting-ledger/pages/journal/template";
 import { SiteLayout } from "#app/shared/templates/site-layout";
 
 <html lang="en" (
@@ -366,8 +366,8 @@ import journal from "#app/pages/books/journal";
 app.route("/books/journal", journal);
 ```
 
-The import of a page is `@elements/ledger/pages/<folder>` for `load` and the
-data type, and `@elements/ledger/pages/<folder>/template` for the template.
+The import of a page is `@elements/accounting-ledger/pages/<folder>` for `load` and the
+data type, and `@elements/accounting-ledger/pages/<folder>/template` for the template.
 `load` has the signature of a route, so it can call `redirect()`, throw a
 not-found error, or set a status, cookie or header. Every `load` returns
 `title`, the title of the page, and `path`.
@@ -399,9 +399,9 @@ Smaller templates an app can use in its own page:
 
 | Template | Import | Attributes |
 |---|---|---|
-| `StatementTable` | `@elements/ledger/templates/statement-table` | `rows` from `incomeRows`, `balanceRows` or `cashRows`, `label` |
-| `ComparisonTable` | `@elements/ledger/templates/comparison-table` | `comparison` from `incomeComparisonOf`, `balanceComparisonOf` or `cashComparisonOf`, `label` |
-| `CashSources` | `@elements/ledger/templates/cash-sources` | `cash` from `cashSources` |
+| `StatementTable` | `@elements/accounting-ledger/templates/statement-table` | `rows` from `incomeRows`, `balanceRows` or `cashRows`, `label` |
+| `ComparisonTable` | `@elements/accounting-ledger/templates/comparison-table` | `comparison` from `incomeComparisonOf`, `balanceComparisonOf` or `cashComparisonOf`, `label` |
+| `CashSources` | `@elements/accounting-ledger/templates/cash-sources` | `cash` from `cashSources` |
 
 ## Posting
 
