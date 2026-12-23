@@ -6,6 +6,7 @@ import { Card, CardContent } from "@elements/ui/card";
 import type { ChartConfig } from "@elements/ui/chart";
 import { AreaChart } from "@elements/ui/chart-area";
 import { Icon } from "@elements/ui/icon";
+import { StatCard } from "@elements/ui/stat-card";
 import { transactionUrl } from "../../accounts";
 import { sourcesAndUses } from "../../cash-sources";
 import { journalUrl } from "../../filter";
@@ -67,23 +68,6 @@ function journalSummary(journal: LiveView<JournalLine>): string {
   return `${count} transactions`;
 }
 
-<Stat (
-  label: string,
-  value: string,
-  href: string,
-)>
-  <Card>
-    <CardContent>
-      <div class="stack is-xs">
-        <p class="eyebrow">{label}</p>
-        <p class="ledger-overview-stat-value">
-          <a class="ledger-overview-stat-link" {href}>{value}</a>
-        </p>
-      </div>
-    </CardContent>
-  </Card>
-</Stat>
-
 /**
  * The overview: cash, revenue, net income and liabilities, the cash chart,
  * the latest transactions, and the sources and uses of cash. data is what
@@ -99,25 +83,25 @@ function journalSummary(journal: LiveView<JournalLine>): string {
     </header>
 
     <div class="ledger-overview-stats">
-      <Stat
+      <StatCard
         label="Cash"
         value={headline(all(data.journal, data.accounts).flow.closingCashCents)}
         href={journalUrl({ kinds: ["cash"], back: `${data.path}/` }, data.path)}
       />
 
-      <Stat
+      <StatCard
         label="Revenue"
         value={headline(all(data.journal, data.accounts).income.totalRevenueCents)}
         href={journalUrl({ kinds: [AccountKind.Income], back: `${data.path}/` }, data.path)}
       />
 
-      <Stat
+      <StatCard
         label="Net income"
         value={headline(all(data.journal, data.accounts).income.netIncomeCents)}
         href={journalUrl({ kinds: [AccountKind.Income, AccountKind.Cogs, AccountKind.Expense], back: `${data.path}/` }, data.path)}
       />
 
-      <Stat
+      <StatCard
         label="Liabilities"
         value={headline(all(data.journal, data.accounts).sheet.totalLiabilitiesCents)}
         href={journalUrl({ kinds: [AccountKind.Liability], back: `${data.path}/` }, data.path)}
