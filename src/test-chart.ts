@@ -2,8 +2,6 @@ import { Request, Response, db } from "@elements/app";
 import { configure } from "./configure";
 import { AccountKind, NewAccount } from "./models";
 import { addAccounts, createTransaction, findAccount, findTransaction, post } from "./services";
-import { joinTests } from "./test-books";
-
 /** A chart of accounts for the tests: a company that sells labour and parts. */
 export const TEST_CHART: NewAccount[] = [
   { code: "1000", name: "Operating Bank", kind: AccountKind.Asset },
@@ -36,7 +34,6 @@ export const TEST_CHART: NewAccount[] = [
  * @server
  */
 export function seedChart(path?: string): void {
-  joinTests();
   configure(path ? { path } : {}, { authorize: () => true });
   addAccounts(TEST_CHART);
 }

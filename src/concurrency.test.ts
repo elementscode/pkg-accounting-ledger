@@ -1,6 +1,6 @@
 /** @test tx=false timeout=5m */
 
-import { Database, checkoutDb, test, assert, equal, db } from "@elements/app";
+import { test, assert, equal, db } from "@elements/app";
 import { configure } from "./configure";
 import { approveImport, importTransaction, importTransactions, saveRule } from "./imports";
 import { AccountKind, ImportOutcome, JournalLine, TransactionStatus } from "./models";
@@ -16,7 +16,7 @@ import {
   reverse,
   saveTransaction,
 } from "./services";
-import { TESTS_LOCK, idOf, storedSums } from "./test-books";
+import { idOf, storedSums } from "./test-books";
 import { verify } from "./verify";
 
 /*
@@ -25,19 +25,14 @@ import { verify } from "./verify";
  * own connection and commits, so two of them running at once are two
  * sessions racing, as two requests are.
  *
- * A committed row is visible to every other test, so this file runs alone.
- * Its first test takes the lock every other test shares (see joinTests in
- * test-books.ts) and its last test gives it back: the tests under way
- * finish first, and none starts until this file has deleted what it
- * committed. The rows are deleted at the end of each test, with the
- * triggers that protect posted rows switched off for that one database
+ * A committed row is visible to every other test, so this file runs alone:
+ * the test runner runs a file with the `tx=false` option while no other
+ * test file is running. The rows are deleted at the end of each test, with
+ * the triggers that protect posted rows switched off for that one database
  * transaction. As a second guard, every transaction here moves money
  * between two assets that are neither cash nor long-term, dated in January
  * 2020, so it changes no total another test could read.
  */
-
-/* The connection that holds the lock while this file runs. */
-let alone: Database | undefined;
 
 const FIRST = "1391";
 
@@ -189,13 +184,6 @@ async function stillWaiting(pending: Promise<unknown>): Promise<boolean> {
 }
 
 test("concurrency", () => {
-  test("this file waits for the tests under way, and then runs alone", () => {
-    alone = checkoutDb();
-    alone.query`select pg_advisory_lock(${TESTS_LOCK}::bigint)`;
-
-    equal(alone !== undefined, true);
-  });
-
   test("5, 11: eight requests posting one source at once write one transaction, and each gets its id", async () => {
     setUp();
 
@@ -677,15 +665,9 @@ test("concurrency", () => {
     purge();
   });
 
-  test("this file leaves nothing behind, and lets the other tests go on", () => {
+  test("this file leaves nothing behind", () => {
     purge();
 
     equal(storedSums("139").length, 0);
-
-    if (alone) {
-      alone.query`select pg_advisory_unlock(${TESTS_LOCK}::bigint)`;
-      alone[Symbol.dispose]();
-      alone = undefined;
-    }
   });
 });

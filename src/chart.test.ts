@@ -8,11 +8,7 @@ const CHART = [
   { code: "6120", name: "Cloud Hosting", kind: AccountKind.Expense },
 ];
 
-import { joinTests } from "./test-books";
-
 test("saveChart", () => {
-  joinTests();
-
   test("it refuses when the app passed no authorize function", () => {
     configure();
 

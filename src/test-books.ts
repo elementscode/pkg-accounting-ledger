@@ -10,37 +10,21 @@ import { addAccounts } from "./services";
  * the functions here.
  */
 
-/* The key of the advisory lock the test files share. */
-export const TESTS_LOCK = 20261223;
+/* The key of the advisory lock the tests that close the books take. */
+const CLOSERS_LOCK = 20261223;
 
 /**
- * Joins the tests that run beside each other: takes a shared lock for the
- * rest of the test. Every test that reads or writes the ledger calls it
- * first, most of them through seedChart or openLedger. The tests of
- * concurrency.test.ts commit for real, so that file takes the same lock
- * alone: it waits for the tests under way, runs with no other test beside
- * it, and deletes what it committed before the others go on. No test ever
- * sees a row another test file committed.
- *
- * @server
- */
-export function joinTests(): void {
-  db.query`select pg_advisory_xact_lock_shared(${TESTS_LOCK}::bigint)`;
-}
-
-/**
- * Runs the rest of the test alone: takes the lock of the tests for itself.
- * A test that closes or reopens the books calls it as its first statement.
- * Closing writes the one row of accountingLedger.books that every posting reads under
- * a share lock, so two tests that post and close beside each other could
- * each wait on the other. Alone, a test waits on nobody. It must come
- * before joinTests in the test, since a test that holds the shared lock
- * cannot wait for the others to let go of it.
+ * Lets one test at a time close or reopen the books: takes a lock that is
+ * given back when the test's transaction rolls back. A test that closes or
+ * reopens the books calls it as its first statement. Closing writes the one
+ * row of accountingLedger.books that every posting reads under a share
+ * lock, so two tests that each post and then close beside each other would
+ * each wait on the other. One after the other, neither waits.
  *
  * @server
  */
 export function lockBooks(): void {
-  db.query`select pg_advisory_xact_lock(${TESTS_LOCK}::bigint)`;
+  db.query`select pg_advisory_xact_lock(${CLOSERS_LOCK}::bigint)`;
 }
 
 /**
@@ -136,7 +120,6 @@ export function storedSums(prefix: string, from: string = "0001-01-01", to: stri
  * @server
  */
 export function openLedger(accounts: NewAccount[]): void {
-  joinTests();
   configure({}, { authorize: () => true });
   addAccounts(accounts);
 }
