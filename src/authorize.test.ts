@@ -11,7 +11,15 @@ import reviewLoad from "./pages/review";
 import rulesLoad from "./pages/rules";
 import statementsLoad from "./pages/statements";
 import transactionLoad from "./pages/transaction";
-import { createTransaction, journal, saveAccount, saveChart, saveTransaction } from "./services";
+import {
+  createTransaction,
+  journal,
+  journalEntries,
+  listAccounts,
+  saveAccount,
+  saveChart,
+  saveTransaction,
+} from "./services";
 
 const NO_ID = "00000000-0000-4000-8000-000000000000";
 
@@ -176,5 +184,38 @@ test("authorize", () => {
     }
 
     equal(asked, ACTIONS.length);
+  });
+
+  test("an async hook that refuses after a wait refuses every function of every action, and nothing is written", async () => {
+    configure({}, { authorize: () => {} });
+
+    const accountsBefore = listAccounts().length;
+    const entriesBefore = journalEntries().length;
+
+    // A hook that reads the user's roles from the database answers late.
+    configure({}, {
+      authorize: async (action) => {
+        await Promise.resolve();
+
+        throw new ForbiddenError(`refused ${LedgerAction[action]} after a wait`);
+      },
+    });
+
+    for (const action of ACTIONS) {
+      for (const [name, call] of Object.entries(GUARDED[action])) {
+        let message = "";
+
+        try {
+          await call();
+        } catch (error) {
+          message = (error as Error).message;
+        }
+
+        assert(message === `refused ${LedgerAction[action]} after a wait`, `${name} was not refused: "${message}"`);
+      }
+    }
+
+    equal(listAccounts().length, accountsBefore);
+    equal(journalEntries().length, entriesBefore);
   });
 });
