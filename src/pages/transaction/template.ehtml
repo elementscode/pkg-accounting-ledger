@@ -1,7 +1,13 @@
 import "./style.css";
+import "../../errors.css";
 import type { TransactionData } from "./index";
 import { LiveView, redirect } from "@elements/app";
-import { Alert } from "@elements/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
@@ -46,6 +52,12 @@ import {
 interface View {
   mode: ViewMode;
   error: string;
+
+  /** True while a change is with the server. */
+  busy: boolean;
+
+  /** True once the draft was posted on this page. */
+  posted: boolean;
 }
 
 /* A draft can be changed. A posted transaction cannot. */
@@ -59,47 +71,101 @@ function reasonOf(e: unknown): string {
   return (e as Error).message;
 }
 
-/* Posts the draft. From then on the page shows it as posted. */
-function postDraft(view: View, transaction: Transaction): void {
+/* Takes the page for one change. False while another change is with the
+   server, so a second press does nothing. */
+function begin(view: View): boolean {
+  if (view.busy) {
+    return false;
+  }
+
+  view.busy = true;
   view.error = "";
+
+  return true;
+}
+
+/* Posts the draft. From then on the page shows it as posted. The Post
+   button stays where it was, with nothing left to do, and the buttons that
+   reverse the transaction are drawn before it: a second press where Post
+   was pressed reaches no other button. */
+function postDraft(view: View, transaction: Transaction): void {
+  if (!begin(view)) {
+    return;
+  }
 
   try {
     transaction.status = postTransaction(transaction.id).status;
+    view.posted = true;
   } catch (e) {
     view.error = reasonOf(e);
   }
+
+  view.busy = false;
 }
 
+/* A transaction posted on this page can be reversed, as one that was posted
+   when the page loaded can: it is posted, reverses nothing and has not been
+   reversed. */
+function canReverse(data: TransactionData, view: View): boolean {
+  if (isDraft(data.transaction)) {
+    return false;
+  }
+
+  if (view.posted) {
+    return data.transaction.reverses === null && data.transaction.reversedBy === null;
+  }
+
+  return data.canReverse;
+}
+
+/* The page is free again before it is left, so its buttons work when Back
+   returns to it. */
 function discardDraft(view: View, transaction: Transaction, back: string): void {
-  view.error = "";
+  if (!begin(view)) {
+    return;
+  }
 
   try {
     discardTransaction(transaction.id);
+    view.busy = false;
     redirect(back);
   } catch (e) {
     view.error = reasonOf(e);
+    view.busy = false;
   }
 }
 
 /* A reversal is a transaction of its own, and opens on its page. */
 function reverseIt(view: View, transaction: Transaction, path: string): void {
-  view.error = "";
+  if (!begin(view)) {
+    return;
+  }
 
   try {
-    redirect(transactionUrl(reverseTransaction(transaction.id), path));
+    const reference = reverseTransaction(transaction.id);
+
+    view.busy = false;
+    redirect(transactionUrl(reference, path));
   } catch (e) {
     view.error = reasonOf(e);
+    view.busy = false;
   }
 }
 
 /* Reverses the transaction and opens a draft with the same lines to correct. */
 function reenterIt(view: View, transaction: Transaction, path: string): void {
-  view.error = "";
+  if (!begin(view)) {
+    return;
+  }
 
   try {
-    redirect(transactionUrl(reenterTransaction(transaction.id), path));
+    const reference = reenterTransaction(transaction.id);
+
+    view.busy = false;
+    redirect(transactionUrl(reference, path));
   } catch (e) {
     view.error = reasonOf(e);
+    view.busy = false;
   }
 }
 
@@ -273,7 +339,7 @@ function backLabel(accounts: Account[], back: string): string {
  */
 <Transaction (
   data: TransactionData,
-  private view: View = { mode: "equation", error: "" },
+  private view: View = { mode: "equation", error: "", busy: false, posted: false },
 )>
   <div class="accounting-ledger-transaction stack is-xl">
     <PageHeader
@@ -288,7 +354,7 @@ function backLabel(accounts: Account[], back: string): string {
         A draft counts in no balance or statement until it is posted.
       </p>
 
-      <p e:if={!isDraft(data.transaction) && data.canReverse} slot="description">
+      <p e:if={canReverse(data, view)} slot="description">
         A posted transaction cannot be changed. To correct it, reverse it.
       </p>
 
@@ -303,26 +369,7 @@ function backLabel(accounts: Account[], back: string): string {
       </p>
 
       <Button
-        e:if={isDraft(data.transaction)}
-        slot="actions"
-        variant="outline"
-        onclick={() => discardDraft(view, data.transaction, data.back)}
-      >
-        Delete draft
-      </Button>
-
-      <Button
-        e:if={isDraft(data.transaction)}
-        slot="actions"
-        variant="primary"
-        disabled={!balanced(data.lines, data.accounts)}
-        onclick={() => postDraft(view, data.transaction)}
-      >
-        Post
-      </Button>
-
-      <Button
-        e:if={data.canReverse && !isDraft(data.transaction)}
+        e:if={canReverse(data, view)}
         slot="actions"
         variant="outline"
         onclick={() => reverseIt(view, data.transaction, data.path)}
@@ -331,16 +378,27 @@ function backLabel(accounts: Account[], back: string): string {
       </Button>
 
       <Button
-        e:if={data.canReverse && !isDraft(data.transaction)}
+        e:if={canReverse(data, view)}
         slot="actions"
         variant="outline"
         onclick={() => reenterIt(view, data.transaction, data.path)}
       >
         Reverse and re-enter
       </Button>
+
+      <Button
+        e:if={isDraft(data.transaction) || view.posted}
+        slot="actions"
+        variant="primary"
+        disabled={view.posted || !balanced(data.lines, data.accounts)}
+        focusableWhenDisabled={view.posted}
+        onclick={() => postDraft(view, data.transaction)}
+      >
+        Post
+      </Button>
     </PageHeader>
 
-    <Alert e:if={view.error !== ""} variant="danger" description={view.error} />
+    <p class="accounting-ledger-page-error" role="alert">{view.error}</p>
 
     <Card>
       <CardContent>
@@ -402,6 +460,21 @@ function backLabel(accounts: Account[], back: string): string {
         hideable={false}
         groupable={false}
       />
+
+      <AlertDialog
+        e:if={isDraft(data.transaction)}
+        slot="footer"
+        title={`Delete draft ${data.transaction.reference}?`}
+        description="The draft and its entries are deleted. A posted transaction is never deleted."
+      >
+        <Button slot="trigger" variant="outline" size="sm">Delete draft</Button>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep the draft</AlertDialogCancel>
+          <AlertDialogAction variant="danger" onclick={() => discardDraft(view, data.transaction, data.back)}>
+            Delete draft
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialog>
     </TableFrame>
   </div>
 </Transaction>

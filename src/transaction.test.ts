@@ -201,6 +201,9 @@ test("transaction", () => {
     }).toHtml();
 
     assert(page.includes("Off by $104.50"), "the totals row does not say how far off it is");
+    assert(page.includes("Delete draft"), "a draft has no button that deletes it");
+    assert(!page.includes("role='alertdialog'") && !page.includes('role="alertdialog"'), "the question that deletes a draft is open before it is asked");
+    assert(!page.includes(">Reverse<"), "a draft has a button that reverses it");
     assert(!page.includes("Balanced"), "shown as balanced");
     assert(page.includes("Stripe Balance"), "the line is not in the grid");
   });
