@@ -7,6 +7,7 @@ import {
   filteredTotalCents,
   journalUrl,
   parseFilter,
+  searchAsked,
   setSubject,
   subjectOf,
   subjectOptions,
@@ -179,6 +180,17 @@ test("journal", () => {
     equal(sale.amount, 100);
     equal(sale.equity, 100);
     equal(sale.net, -100);
+  });
+
+  test("text typed into the search box asks the server unless the server was asked for it last", () => {
+    equal(searchAsked(null, "TX-1200"), "TX-1200");
+    equal(searchAsked(null, ""), "");
+    equal(searchAsked("TX-1200", "TX-1200"), null);
+    equal(searchAsked("TX-1200", "  TX-1200 "), null);
+    equal(searchAsked("TX-1200", "TX-12"), "TX-12");
+    equal(searchAsked("TX-1200", ""), "");
+    equal(searchAsked("", " rent "), "rent");
+    equal(searchAsked(null, "x".repeat(120))?.length, 100);
   });
 
   test("a journal url carries a filter and reads back as the same filter", () => {

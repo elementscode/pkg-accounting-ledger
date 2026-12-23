@@ -7,11 +7,14 @@ import { CompareSpan } from "../../comparison";
 import { ComparisonTable } from "../../templates/comparison-table";
 
 /* The columns are worked out on the server for one span, so choosing a span
-   opens the page of that span. Pressing the span that is already chosen
-   would leave none chosen, so that press is cancelled. */
+   opens the page of that span. This page still shows the columns of its own
+   span, so the press changes nothing here, and Back to it shows its own
+   span pressed. Pressing the span that is already chosen would leave none
+   chosen, and that press is cancelled too. */
 function chooseSpan(data: CompareData, span: string, press: { cancel(): void }): void {
+  press.cancel();
+
   if (span === "") {
-    press.cancel();
     return;
   }
 

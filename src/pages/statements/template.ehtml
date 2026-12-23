@@ -56,11 +56,14 @@ function openCashDay(data: StatementsData, index: number): void {
 
 /* The statements are worked out on the server for one period, so choosing a
    span opens the page of that span at its latest period: this quarter, or
-   this month. Pressing the span that is already chosen would leave none
-   chosen, so that press is cancelled. */
+   this month. This page still shows the statements of its own span, so the
+   press changes nothing here: the page that opens shows the chosen span
+   pressed, and Back to this one shows its own. Pressing the span that is
+   already chosen would leave none chosen, and that press is cancelled too. */
 function chooseSpan(data: StatementsData, span: string, press: { cancel(): void }): void {
+  press.cancel();
+
   if (span === "") {
-    press.cancel();
     return;
   }
 
@@ -70,8 +73,9 @@ function chooseSpan(data: StatementsData, span: string, press: { cancel(): void 
 function choosePeriod(data: StatementsData, period: string, press: { cancel(): void }): void {
   const chosen = data.periods.find((each) => each.id === period);
 
+  press.cancel();
+
   if (!chosen) {
-    press.cancel();
     return;
   }
 

@@ -100,6 +100,24 @@ export function journalUrl(filter: Partial<JournalFilter>, path: string): string
   return `${path}/journal?${parts.join("&")}`;
 }
 
+/**
+ * The search a text typed into the journal's search box asks the server
+ * for: the text as a journal url carries it, trimmed and at most 100
+ * characters. last is the search the server was asked last, or null when
+ * it has not been asked since the page loaded. Null when the text asks for
+ * the search the server was asked last, so the entries shown are already
+ * its answer.
+ */
+export function searchAsked(last: string | null, text: string): string | null {
+  const asked = text.trim().slice(0, 100);
+
+  if (asked === last) {
+    return null;
+  }
+
+  return asked;
+}
+
 function wantsAccount(filter: JournalFilter, account: Account): boolean {
   if (filter.account !== "") {
     return account.code === filter.account;

@@ -1,12 +1,22 @@
 import "./style.css";
+import "../../errors.css";
+import "../../list.css";
 import type { JournalData } from "./index";
 import { redirect } from "@elements/app";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
 import {
   filteredAccounts,
   filteredLines,
   isFiltered,
   journalUrl,
   noFilter,
+  parseFilter,
+  searchAsked,
   setSubject,
   subjectOf,
   subjectOptions,
@@ -58,7 +68,10 @@ import {
 } from "../../models";
 import { accountingDollars, plainDollars } from "../../money";
 import { withTypedSide } from "../../transaction-sheet";
-import { Alert } from "@elements/ui/alert";
+
+/* The id of the journal's filters and entries, which the address of a
+   changed filter names, so they are in view when that page opens. */
+const LIST = "accounting-ledger-journal-list";
 
 const KIND_TONES: Record<AccountKind, BadgeVariant> = {
   asset: "info",
@@ -235,6 +248,19 @@ interface Held {
   /** Counts the searches sent, so an answer to an older one is dropped. */
   asked: number;
   error: string;
+
+  /** The search the server was asked last, or null when it has not been asked since the page loaded. */
+  searched: string | null;
+
+  /** True while a change to a transaction is with the server, so a second press does nothing. */
+  busy: boolean;
+
+  /** True while a new transaction is being made, so a second press makes no second one. */
+  starting: boolean;
+
+  /** The draft a person asked to delete, while the page asks whether they mean it. */
+  deleting: GridRow | null;
+  asking: boolean;
 }
 
 /* The lines of the drafts the filter shows, each with the status it has
@@ -269,10 +295,25 @@ function addLine(data: JournalData, row: GridRow): void {
   });
 }
 
+/* Takes the page for one change to a transaction. False while another is
+   with the server, so a second press does nothing. */
+function begin(held: Held): boolean {
+  if (held.busy) {
+    return false;
+  }
+
+  held.busy = true;
+  held.error = "";
+
+  return true;
+}
+
 /* Each change below is one the server may refuse. Its reason is shown
    when it does. */
 function postDraft(held: Held, row: GridRow): void {
-  held.error = "";
+  if (!begin(held)) {
+    return;
+  }
 
   try {
     postTransaction(row.transactionId);
@@ -280,10 +321,27 @@ function postDraft(held: Held, row: GridRow): void {
   } catch (e) {
     held.error = (e as Error).message;
   }
+
+  held.busy = false;
 }
 
-function discardDraft(held: Held, row: GridRow): void {
-  held.error = "";
+/* Asks whether to delete a draft. */
+function askDiscard(held: Held, row: GridRow): void {
+  held.deleting = row;
+  held.asking = true;
+}
+
+function askTitle(held: Held): string {
+  return `Delete draft ${held.deleting?.reference ?? ""}?`;
+}
+
+/* Deletes the draft the page asked about. */
+function discardDraft(held: Held): void {
+  const row = held.deleting;
+
+  if (row === null || held.discarded.includes(row.transactionId) || !begin(held)) {
+    return;
+  }
 
   try {
     discardTransaction(row.transactionId);
@@ -291,16 +349,24 @@ function discardDraft(held: Held, row: GridRow): void {
   } catch (e) {
     held.error = (e as Error).message;
   }
+
+  held.busy = false;
 }
 
 /* A reversal is a transaction of its own, and opens on its page. */
 function reverseRow(held: Held, row: GridRow, path: string): void {
-  held.error = "";
+  if (!begin(held)) {
+    return;
+  }
 
   try {
-    redirect(transactionUrl(reverseTransaction(row.transactionId), path));
+    const reference = reverseTransaction(row.transactionId);
+
+    held.busy = false;
+    redirect(transactionUrl(reference, path));
   } catch (e) {
     held.error = (e as Error).message;
+    held.busy = false;
   }
 }
 
@@ -349,7 +415,7 @@ function journalActions(data: JournalData, held: Held): RowAction<GridRow>[] {
       icon: "trash",
       variant: "danger",
       hidden: (row: GridRow) => !isDraft(row),
-      onSelect: (row: GridRow) => discardDraft(held, row),
+      onSelect: (row: GridRow) => askDiscard(held, row),
     },
   ];
 }
@@ -386,32 +452,62 @@ interface Chosen {
   subject: string;
 }
 
-/* A changed filter is a new address: the server sends the first page of
-   the entries it shows. */
-function apply(filter: JournalFilter, path: string): void {
-  redirect(journalUrl(filter, path));
+/* The address of the journal with a filter, at its filters and entries. */
+function listUrl(filter: Partial<JournalFilter>, path: string): string {
+  return `${journalUrl(filter, path)}#${LIST}`;
 }
 
-function chooseSubject(filter: JournalFilter, chosen: Chosen, path: string): void {
-  setSubject(filter, chosen.subject);
-  apply(filter, path);
+/* A changed filter is a new address: the server sends the first page of
+   the entries it shows, and the page opens with the filters in view. This
+   page still shows the entries it loaded, so before it is left its filter
+   controls are put back to what those entries were loaded for: Back then
+   shows controls that match the entries under them. */
+function apply(data: JournalData, chosen: Chosen): void {
+  const url = listUrl(data.filter, data.path);
+  const loaded = parseFilter(Object.fromEntries(new URLSearchParams(location.search)));
+
+  data.filter.account = loaded.account;
+  data.filter.kinds = loaded.kinds;
+  data.filter.from = loaded.from;
+  data.filter.to = loaded.to;
+  chosen.subject = subjectOf(loaded);
+
+  redirect(url);
+}
+
+function chooseSubject(data: JournalData, chosen: Chosen): void {
+  setSubject(data.filter, chosen.subject);
+  apply(data, chosen);
+}
+
+/* The filter the server is asked with: the page's filter, with the search
+   the server was asked last in place of the text in the search box. */
+function askedFilter(data: JournalData, held: Held): JournalFilter {
+  return { ...data.filter, search: held.searched ?? data.filter.search };
 }
 
 /* The search box of the grid asks the server, so a search finds entries on
    pages that are not loaded. The address keeps the search, so a reload or a
    shared link shows the same entries. An answer that arrives after a later
-   search was typed is dropped. */
+   search was typed is dropped. The grid writes the typed text into the
+   filter before it calls this, so the text is compared with the search the
+   server was asked last, which only this function sets. */
 function search(data: JournalData, held: Held, text: string): void {
-  if (text.trim() === data.filter.search) {
+  const wanted = searchAsked(held.searched, text);
+
+  if (wanted === null) {
     return;
   }
 
-  data.filter.search = text.trim();
-  history.replaceState(null, "", journalUrl(data.filter, data.path));
+  held.searched = wanted;
   held.asked += 1;
 
+  const filter = askedFilter(data, held);
   const asked = held.asked;
-  const page = searchJournal(data.filter);
+
+  history.replaceState(null, "", journalUrl(filter, data.path));
+
+  const page = searchJournal(filter);
 
   if (asked !== held.asked) {
     return;
@@ -423,19 +519,36 @@ function search(data: JournalData, held: Held, text: string): void {
 }
 
 function loadOlder(data: JournalData, held: Held): void {
-  const older = moreJournal(data.filter, held.next);
+  const older = moreJournal(askedFilter(data, held), held.next);
 
   held.lines = [...held.lines, ...older.lines];
   held.next = older.next;
 }
 
 /* A new transaction is built on its own page. It is dated the day it is
-   where the person is. */
-function startTransaction(path: string): void {
+   where the person is. A second press while the first is being made does
+   nothing, so a double press makes one draft. The button is free again
+   before the page is left, so it works when Back returns here. */
+function startTransaction(held: Held, path: string): void {
+  if (held.starting) {
+    return;
+  }
+
+  held.starting = true;
+  held.error = "";
+
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
-  redirect(transactionUrl(createTransaction(today), path));
+  try {
+    const reference = createTransaction(today);
+
+    held.starting = false;
+    redirect(transactionUrl(reference, path));
+  } catch (e) {
+    held.starting = false;
+    held.error = (e as Error).message;
+  }
 }
 
 /* The page the reader came from, named for the link back to it. */
@@ -560,6 +673,11 @@ function emptyText(filter: JournalFilter): string {
     discarded: [],
     asked: 0,
     error: "",
+    searched: null,
+    busy: false,
+    starting: false,
+    deleting: null,
+    asking: false,
   },
 )>
   <div class="accounting-ledger-journal stack is-xl">
@@ -572,15 +690,26 @@ function emptyText(filter: JournalFilter): string {
     >
       <Badge slot="badge" variant={draftVariant(data, held)} dot>{draftSummary(data, held)}</Badge>
 
-      <Button slot="actions" variant="primary" onclick={() => startTransaction(data.path)}>
+      <Button slot="actions" variant="primary" onclick={() => startTransaction(held, data.path)}>
         <Icon name="plus" />
         New transaction
       </Button>
     </PageHeader>
 
-    <Alert e:if={held.error !== ""} variant="danger" description={held.error} />
+    <p class="accounting-ledger-page-error" role="alert">{held.error}</p>
 
-    <TableFrame>
+    <AlertDialog
+      open={held.asking}
+      title={askTitle(held)}
+      description="The draft and its entries are deleted. A posted transaction is never deleted."
+    >
+      <AlertDialogFooter>
+        <AlertDialogCancel>Keep the draft</AlertDialogCancel>
+        <AlertDialogAction variant="danger" onclick={() => discardDraft(held)}>Delete draft</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialog>
+
+    <TableFrame id={LIST} class="accounting-ledger-list">
       <Toolbar
         slot="toolbar"
         role="group"
@@ -591,7 +720,7 @@ function emptyText(filter: JournalFilter): string {
           value={chosen.subject}
           options={subjectOptions(data.accounts, data.filter)}
           aria-label="Accounts"
-          onchange={() => chooseSubject(data.filter, chosen, data.path)}
+          onchange={() => chooseSubject(data, chosen)}
         />
 
         <Field label="From" reserveError={false} class="accounting-ledger-journal-day">
@@ -599,7 +728,7 @@ function emptyText(filter: JournalFilter): string {
             type="date"
             name="from"
             value={data.filter.from}
-            onchange={() => apply(data.filter, data.path)}
+            onchange={() => apply(data, chosen)}
           />
         </Field>
 
@@ -608,7 +737,7 @@ function emptyText(filter: JournalFilter): string {
             type="date"
             name="to"
             value={data.filter.to}
-            onchange={() => apply(data.filter, data.path)}
+            onchange={() => apply(data, chosen)}
           />
         </Field>
 
@@ -616,7 +745,7 @@ function emptyText(filter: JournalFilter): string {
           e:if={isFiltered(data.filter)}
           slot="actions"
           variant="ghost"
-          href={journalUrl({}, data.path)}
+          href={listUrl({}, data.path)}
         >
           Show every entry
         </ButtonLink>
