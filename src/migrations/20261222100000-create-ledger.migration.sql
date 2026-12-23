@@ -51,14 +51,18 @@ end;
 $$;
 
 -- pending is stored and not yet classified. review waits for a person.
--- posted has a ledger transaction.
+-- posted has a ledger transaction. withdrawn is an import its source took
+-- back: the row stays, and nothing of it is in the books.
 do $$
 begin
-  create type ledger.importStatus as enum ('pending', 'review', 'posted');
+  create type ledger.importStatus as enum ('pending', 'review', 'posted', 'withdrawn');
 exception
   when duplicate_object then null;
 end;
 $$;
+
+-- A type made by an earlier form of this file takes the new label too.
+alter type ledger.importStatus add value if not exists 'withdrawn';
 
 create or replace function ledger.touchUpdatedAt()
 returns trigger
@@ -637,17 +641,32 @@ create or replace trigger importsTouchUpdatedAt
   before update on ledger.imports
   for each row execute function ledger.touchUpdatedAt();
 
--- Holds the life of an import. What came from the bank never changes: its
--- source, sourceId, day, amount and cash account. An import is marked posted
--- only with a posted transaction that has its source and sourceId and moves
--- its amount on its cash account. A posted import is never changed and never
+-- Holds the life of an import. Its source, sourceId and cash account never
+-- change. An import is marked posted only with a posted transaction that
+-- moves its amount on its cash account, and that is the transaction of its
+-- source or, for a correction, one with no source. A posted import is
+-- changed only after its transaction was reversed: then it takes the
+-- corrected day and amount with a new transaction, or is withdrawn. A
+-- posted import is never deleted, and a withdrawn one is never changed or
 -- deleted.
 create or replace function ledger.guardImport()
 returns trigger
 language plpgsql
 as $$
+declare
+  -- A posted import that takes a new transaction after its first was reversed.
+  correction boolean := false;
 begin
-  if tg_op <> 'INSERT' and old.status = 'posted' then
+  if tg_op = 'UPDATE' then
+    correction := old.status = 'posted';
+  end if;
+
+  if tg_op <> 'INSERT' and old.status = 'withdrawn' then
+    raise exception 'The import % % is withdrawn and cannot be changed or deleted.', old.source, old.sourceId
+      using errcode = 'check_violation';
+  end if;
+
+  if tg_op = 'DELETE' and old.status = 'posted' then
     raise exception 'The import % % is posted and cannot be changed or deleted.', old.source, old.sourceId
       using errcode = 'check_violation';
   end if;
@@ -656,15 +675,26 @@ begin
     return old;
   end if;
 
+  if tg_op = 'UPDATE' and old.status = 'posted' and (
+    new.transactionId is not distinct from old.transactionId
+    or not exists (
+      select 1
+      from ledger.transactions reversal
+      where reversal.reversesId = old.transactionId
+        and reversal.status = 'posted'
+    )
+  ) then
+    raise exception 'The import % % is posted and cannot be changed or deleted.', old.source, old.sourceId
+      using errcode = 'check_violation';
+  end if;
+
   if tg_op = 'UPDATE' and (
     new.id <> old.id
     or new.source <> old.source
     or new.sourceId <> old.sourceId
-    or new.postedOn <> old.postedOn
-    or new.amountCents <> old.amountCents
     or new.cashAccountId <> old.cashAccountId
   ) then
-    raise exception 'The source, sourceId, day, amount and cash account of an import never change.'
+    raise exception 'The source, sourceId and cash account of an import never change.'
       using errcode = 'check_violation';
   end if;
 
@@ -674,8 +704,15 @@ begin
     join ledger.entries e on e.transactionId = t.id
     where t.id = new.transactionId
       and t.status = 'posted'
-      and t.source = new.source
-      and t.sourceId = new.sourceId
+      and (
+        (correction and t.source is null)
+        or (not correction and t.source = new.source and t.sourceId = new.sourceId)
+      )
+      and not exists (
+        select 1
+        from ledger.transactions reversal
+        where reversal.reversesId = t.id
+      )
       and e.accountId = new.cashAccountId
       and e.debitCents = greatest(new.amountCents, 0)
       and e.creditCents = greatest(-new.amountCents, 0)

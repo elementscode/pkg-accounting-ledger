@@ -239,7 +239,7 @@ function checks(): VerifyCheck[] {
       having count(*) > 1
     `),
 
-    check("imports", "An import is posted exactly when it has a posted transaction, and that transaction has its source and moves its amount on its cash account.", sql`
+    check("imports", "An import is posted exactly when it has a posted transaction, and that transaction is of its source or a correction and moves its amount on its cash account.", sql`
       select i.source || ' ' || i.sourceId as id
       from ledger.imports i
       left join ledger.transactions t on t.id = i.transactionId
@@ -250,8 +250,7 @@ function checks(): VerifyCheck[] {
           and (
             t.id is null
             or t.status <> ${POSTED}
-            or t.source is distinct from i.source
-            or t.sourceId is distinct from i.sourceId
+            or (t.source is not null and (t.source <> i.source or t.sourceId <> i.sourceId))
             or not exists (
               select 1
               from ledger.entries e

@@ -529,3 +529,119 @@ export function accountBalanceOnDays(account: Account, range: Partial<DateRange>
     cents: signed(account.kind, point.cents),
   }));
 }
+
+/**
+ * The day of the first posted transaction, "2026-01-02", or null for books
+ * with none. One row is read, not the journal.
+ *
+ * @server
+ */
+export function firstEntryOn(): string | null {
+  return db.query<{ day: string | null }>`
+    select min(postedOn)::text as day
+    from ledger.transactions
+    where status = ${TransactionStatus.Posted}::ledger.transactionStatus
+  `.firstOrThrow().day;
+}
+
+/*
+ * The ledger's one definition of cash. Cash is what the asset accounts with
+ * a code below 1100 hold in posted entries: bank accounts, and a payment
+ * processor's balance on its way to one. Nothing else is cash. A credit
+ * card is a liability, and what it owes is not taken off. An import that
+ * waits for review is not posted, so it is not counted:
+ * unpostedImportCents() gives that amount as a figure of its own. isCash in
+ * statements.ts is the same rule for an account already read.
+ */
+
+/**
+ * The accounts that hold cash, in the order of the chart.
+ *
+ * @server
+ */
+export function cashAccounts(): Account[] {
+  return listAccounts().filter(isCash);
+}
+
+/**
+ * The cash held at the end of a day, in cents: what the balance sheet's
+ * cash accounts hold and the cash flow statement ends with on that day.
+ *
+ * @server
+ */
+export function cashOn(day: string): number {
+  return db.query<{ cents: number }>`
+    select coalesce(sum(e.debitCents - e.creditCents), 0)::float8 as cents
+    from ledger.entries e
+    join ledger.transactions t on t.id = e.transactionId
+    join ledger.accounts a on a.id = e.accountId
+    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      and t.postedOn <= ${checkedDay(day)}::date
+      and a.kind = ${AccountKind.Asset}::ledger.accountKind
+      and a.code < '1100'
+  `.firstOrThrow().cents;
+}
+
+/** The cash of one calendar month, "2026-03": what came in, what went out, and what was held at its end. */
+export interface MonthOfCash {
+  month: string;
+  inCents: number;
+  outCents: number;
+  closingCents: number;
+}
+
+/**
+ * Cash in, cash out and the cash held at the end of each month of a period
+ * that has a posted transaction which moves cash, oldest first. A
+ * transaction counts by what it changes cash by: one that adds to cash is
+ * cash in, one that takes from it is cash out, and a transfer between two
+ * cash accounts is neither. closingCents of the last month is cashOn(to).
+ *
+ * @server
+ */
+export function cashByMonth(range: Partial<DateRange> = {}): MonthOfCash[] {
+  const days = wholeRange(range);
+
+  const opening = db.query<{ cents: number }>`
+    select coalesce(sum(e.debitCents - e.creditCents), 0)::float8 as cents
+    from ledger.entries e
+    join ledger.transactions t on t.id = e.transactionId
+    join ledger.accounts a on a.id = e.accountId
+    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      and t.postedOn < ${days.from}::date
+      and a.kind = ${AccountKind.Asset}::ledger.accountKind
+      and a.code < '1100'
+  `.firstOrThrow().cents;
+
+  const months = db.query<{ month: string; inCents: number; outCents: number }>`
+    select
+      to_char(moved.postedOn, 'YYYY-MM') as month,
+      coalesce(sum(moved.netCents) filter (where moved.netCents > 0), 0)::float8 as inCents,
+      coalesce(-sum(moved.netCents) filter (where moved.netCents < 0), 0)::float8 as outCents
+    from (
+      select
+        t.id,
+        t.postedOn,
+        sum(e.debitCents - e.creditCents) as netCents
+      from ledger.entries e
+      join ledger.transactions t on t.id = e.transactionId
+      join ledger.accounts a on a.id = e.accountId
+      where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+        and t.postedOn >= ${days.from}::date
+        and t.postedOn <= ${days.to}::date
+        and a.kind = ${AccountKind.Asset}::ledger.accountKind
+        and a.code < '1100'
+      group by t.id
+    ) moved
+    group by to_char(moved.postedOn, 'YYYY-MM')
+    order by to_char(moved.postedOn, 'YYYY-MM')
+  `.all();
+
+  let closingCents = opening;
+
+  return months.map((month) => {
+    closingCents += month.inCents - month.outCents;
+
+    return { ...month, closingCents };
+  });
+}

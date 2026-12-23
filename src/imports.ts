@@ -6,8 +6,10 @@ import {
   Approval,
   Approved,
   Classification,
+  ImportChange,
   ImportOutcome,
   ImportResult,
+  ImportState,
   ImportStatus,
   ImportedTransaction,
   LedgerAction,
@@ -19,7 +21,7 @@ import {
   StoredImport,
 } from "./models";
 import { derivePattern } from "./patterns";
-import { addAccounts, findAccount, findAccountById, listAccounts, openDay, post } from "./services";
+import { addAccounts, findAccount, findAccountById, listAccounts, openDay, post, reverse } from "./services";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -306,16 +308,19 @@ function readImport(id: string): ImportRow {
    and a credit on cash. Money that arrived is the other way round. The
    entry is dated the import's day, or the first open day when that day is
    in a closed period. */
-function postImport(row: ImportRow, account: Account): string {
+function postImport(row: ImportRow, account: Account, correctionOf: string = ""): string {
   const cents = Math.abs(row.amountCents);
   const left = row.amountCents < 0;
   const cashCode = findAccountById(row.cashAccountId).code;
 
+  // The first posting of an import carries its source, which is posted
+  // once. A correction is a second posting of the same source, so it
+  // carries none, and its memo names the transaction it replaces.
   const transactionId = post({
     postedOn: openDay(row.postedOn),
-    memo: row.description,
-    source: row.source,
-    sourceId: row.sourceId,
+    memo: correctionOf === "" ? row.description : `Correction of ${correctionOf}: ${row.description}`,
+    source: correctionOf === "" ? row.source : undefined,
+    sourceId: correctionOf === "" ? row.sourceId : undefined,
     lines: [
       {
         code: left ? account.code : cashCode,
@@ -334,12 +339,174 @@ function postImport(row: ImportRow, account: Account): string {
     update ledger.imports
     set
       status = ${ImportStatus.Posted}::ledger.importStatus,
+      postedOn = ${row.postedOn}::date,
+      description = ${row.description},
+      amountCents = ${row.amountCents},
       accountId = ${account.id},
       transactionId = ${transactionId}
     where id = ${row.id}
   `;
 
   return transactionId;
+}
+
+/* An import as it stands, by its source and sourceId, locked until the
+   database transaction ends. */
+function lockImport(source: string, sourceId: string): ImportRow {
+  const row = importRows(sql`
+    where i.source = ${source}
+      and i.sourceId = ${sourceId}
+    for update of i
+  `);
+
+  return db.query<ImportRow>(row).firstOrThrow(`No import has the source ${source} ${sourceId}.`);
+}
+
+function stateOf(row: ImportRow): ImportState {
+  return {
+    id: row.id,
+    source: row.source,
+    sourceId: row.sourceId,
+    status: row.status,
+    postedOn: row.postedOn,
+    description: row.description,
+    amountCents: row.amountCents,
+    accountId: row.accountId,
+    transactionId: row.transactionId,
+  };
+}
+
+/**
+ * The import of a source record as it stands, or undefined when the record
+ * was never imported. An app reads it to learn whether a bank transaction
+ * is in the books, and under which ledger transaction.
+ *
+ * @server
+ */
+export function findImport(source: string, sourceId: string): ImportState | undefined {
+  const row = importRows(sql`
+    where i.source = ${source}
+      and i.sourceId = ${sourceId}
+  `);
+
+  const found = db.query<ImportRow>(row).first();
+
+  return found ? stateOf(found) : undefined;
+}
+
+/* The reference of a transaction, for a memo that names it. */
+function referenceOf(transactionId: string): string {
+  return db.query<{ reference: string }>`
+    select reference
+    from ledger.transactions
+    where id = ${transactionId}
+  `.firstOrThrow().reference;
+}
+
+/**
+ * Applies a change a source made to a transaction it reported before: a
+ * new day, description or amount. A field left out of the change stays.
+ *
+ * An import that is not posted yet takes the new values. For a posted
+ * import the books are corrected and never edited: its transaction is
+ * reversed, and a second transaction posts the new amount to the same
+ * account, with a memo that names the first. Both happen in one database
+ * transaction. The reversal is dated the day of the first transaction and
+ * the new posting the import's new day, and each moves to the first open
+ * day when its day is in a closed period, so a closed period keeps its
+ * numbers. A change that changes nothing writes nothing, so the same change
+ * can arrive twice. A withdrawn import is refused. Returns the import as it
+ * stands.
+ *
+ * @server
+ */
+export function correctImport(source: string, sourceId: string, change: ImportChange): ImportState {
+  return db.tx(() => {
+    const row = lockImport(source, sourceId);
+
+    const corrected: ImportRow = {
+      ...row,
+      postedOn: change.postedOn ?? row.postedOn,
+      description: change.description ?? row.description,
+      amountCents: change.amountCents ?? row.amountCents,
+    };
+
+    checkImported(corrected);
+
+    const same = corrected.postedOn === row.postedOn
+      && corrected.description === row.description
+      && corrected.amountCents === row.amountCents;
+
+    if (same) {
+      return stateOf(row);
+    }
+
+    if (row.status === ImportStatus.Withdrawn) {
+      throw new ValidationError("The import was withdrawn and cannot be changed.");
+    }
+
+    if (row.status !== ImportStatus.Posted || row.transactionId === null) {
+      db.query`
+        update ledger.imports
+        set
+          postedOn = ${corrected.postedOn}::date,
+          description = ${corrected.description},
+          amountCents = ${corrected.amountCents}
+        where id = ${row.id}
+      `;
+
+      return stateOf(corrected);
+    }
+
+    // The day and the amount are what the books hold. A new description
+    // alone is not worth a reversal, and a posted import keeps the
+    // description it was posted with.
+    if (corrected.postedOn === row.postedOn && corrected.amountCents === row.amountCents) {
+      return stateOf(row);
+    }
+
+    const first = referenceOf(row.transactionId);
+
+    reverse(row.transactionId, { memo: `Reversal of ${first}: ${row.description}` });
+
+    const transactionId = postImport(corrected, findAccountById(row.accountId as string), first);
+
+    return stateOf({ ...corrected, transactionId });
+  });
+}
+
+/**
+ * Withdraws an import its source took back. The row stays, with the status
+ * withdrawn, so the same source record is not imported again. An import
+ * that was posted has its transaction reversed in the same database
+ * transaction, dated the day of that transaction or the first open day when
+ * that day is in a closed period. Withdrawing a withdrawn import changes
+ * nothing. Returns the import as it stands.
+ *
+ * @server
+ */
+export function withdrawImport(source: string, sourceId: string): ImportState {
+  return db.tx(() => {
+    const row = lockImport(source, sourceId);
+
+    if (row.status === ImportStatus.Withdrawn) {
+      return stateOf(row);
+    }
+
+    if (row.status === ImportStatus.Posted && row.transactionId !== null) {
+      reverse(row.transactionId, { memo: `Reversal of ${referenceOf(row.transactionId)}: ${row.description}` });
+    }
+
+    db.query`
+      update ledger.imports
+      set
+        status = ${ImportStatus.Withdrawn}::ledger.importStatus,
+        transactionId = null
+      where id = ${row.id}
+    `;
+
+    return stateOf({ ...row, status: ImportStatus.Withdrawn, transactionId: null });
+  });
 }
 
 function accountWithId(accounts: Account[], id: string | null | undefined): Account | undefined {
@@ -467,7 +634,7 @@ function classifyStored(row: StoredImport & { id: string }, accounts: Account[])
       newAccountName = ${newAccount?.name ?? null},
       newAccountKind = ${newAccount?.kind ?? null}::ledger.accountKind
     where id = ${row.id}
-      and status <> ${ImportStatus.Posted}::ledger.importStatus
+      and status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
   `;
 }
 
@@ -560,13 +727,14 @@ export function classifyPending(limit: number = 50): number {
     const account = rule ? accountWithId(accounts, rule.accountId) : undefined;
 
     // A rule saved since the row was stored posts it with no classify call.
-    // The row is read again under its lock: a person may have approved it
-    // since the list above was read, and a posted import is left as it is.
+    // The row is read again under its lock: a person may have approved it,
+    // or its source withdrawn it, since the list above was read, and such
+    // an import is left as it is.
     if (account) {
       db.tx(() => {
         const locked = readImport(row.id);
 
-        if (locked.status !== ImportStatus.Posted) {
+        if (locked.status === ImportStatus.Pending || locked.status === ImportStatus.Review) {
           postImport(locked, account);
         }
       });
@@ -588,7 +756,7 @@ export function classifyPending(limit: number = 50): number {
 export function listPendingImports(limit?: number): PendingImport[] {
   // With no limit given, every row is returned: "limit null" is no limit.
   const waiting = importRows(sql`
-    where i.status <> ${ImportStatus.Posted}::ledger.importStatus
+    where i.status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
     order by
       i.postedOn,
       i.createdAt,
@@ -609,8 +777,25 @@ export function countPendingImports(): number {
   return db.query<{ count: number }>`
     select count(*)::int as count
     from ledger.imports
-    where status <> ${ImportStatus.Posted}::ledger.importStatus
+    where status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
   `.firstOrThrow().count;
+}
+
+/**
+ * What the imports that are not posted yet will add to cash when they are
+ * posted, in cents: the sum of their signed amounts. The bank already
+ * counts these transactions and the books do not, so this is the
+ * difference between the bank's cash and the ledger's cash that review will
+ * close. It is not cash of the ledger, and no statement counts it.
+ *
+ * @server
+ */
+export function unpostedImportCents(): number {
+  return db.query<{ cents: number }>`
+    select coalesce(sum(amountCents), 0)::float8 as cents
+    from ledger.imports
+    where status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
+  `.firstOrThrow().cents;
 }
 
 /* The account an approval posts to. The proposed account is created here,
@@ -658,6 +843,10 @@ function approve(importId: string, approval: Approval): Approved {
 
     if (row.status === ImportStatus.Posted && row.transactionId) {
       return { importId, transactionId: row.transactionId };
+    }
+
+    if (row.status === ImportStatus.Withdrawn) {
+      throw new ValidationError("The import was withdrawn by its source and cannot be approved.");
     }
 
     const account = approvedAccount(row, approval);

@@ -1,7 +1,7 @@
 /** @test timeout=120m */
 
 import { test, equal, db } from "@elements/app";
-import { approveImport, importTransaction, saveRule } from "./imports";
+import { approveImport, correctImport, importTransaction, saveRule, withdrawImport } from "./imports";
 import { AccountKind, ImportOutcome, JournalLine, PostedLine, TransactionStatus } from "./models";
 import { balanceSheet, cashFlow, incomeStatement } from "./reports";
 import {
@@ -90,9 +90,20 @@ interface Draft {
 /* An import that waits for a person. */
 interface Waiting {
   importId: string;
+  sourceId: string;
   postedOn: string;
   amountCents: number;
   cashCode: string;
+}
+
+/* An import that is posted: its transaction, and the account it went to. */
+interface PostedImport {
+  sourceId: string;
+  transactionId: string;
+  postedOn: string;
+  amountCents: number;
+  cashCode: string;
+  code: string;
 }
 
 /* One set of books: the model, and what the test must remember to drive
@@ -108,6 +119,7 @@ class Episode {
   sources: Map<string, string> = new Map();
   drafts: Draft[] = [];
   waiting: Waiting[] = [];
+  postedImports: PostedImport[] = [];
   imported: number = 0;
 
   /** The account code each rule word maps to. */
@@ -473,13 +485,127 @@ async function importSomething(episode: Episode): Promise<void> {
 
   if (code === undefined) {
     episode.same(result.status, ImportOutcome.Review, "an import no rule matches did not wait");
-    episode.waiting.push({ importId: result.importId ?? "", postedOn, amountCents, cashCode });
+    episode.waiting.push({ importId: result.importId ?? "", sourceId: `b${number}`, postedOn, amountCents, cashCode });
 
     return;
   }
 
   episode.same(result.status, ImportOutcome.Posted, "an import a rule matches was not posted");
   model.post(result.transactionId ?? "", model.openDay(postedOn), importEntries(amountCents, cashCode, code));
+
+  episode.postedImports.push({
+    sourceId: `b${number}`,
+    transactionId: result.transactionId ?? "",
+    postedOn,
+    amountCents,
+    cashCode,
+    code,
+  });
+}
+
+/* Records in the model the reversal a correction or a withdrawal made of a
+   posted import's transaction, unless an earlier step reversed it already. */
+function recordReversal(episode: Episode, transactionId: string): void {
+  const { model } = episode;
+  const original = model.find(transactionId);
+
+  if (!original || model.isReversed(transactionId)) {
+    return;
+  }
+
+  const reversalId = db.query<{ id: string }>`
+    select id
+    from ledger.transactions
+    where reversesId = ${transactionId}
+  `.firstOrThrow("a corrected import's transaction was not reversed").id;
+
+  const swapped = original.entries.map((entry) => ({
+    code: entry.code,
+    debitCents: entry.creditCents,
+    creditCents: entry.debitCents,
+  }));
+
+  model.post(reversalId, model.openDay(original.postedOn), swapped, transactionId);
+}
+
+/* The bank changes or takes back a transaction it reported: one that
+   waits, or one that is posted, sometimes with the same change twice. */
+async function correctOrWithdraw(episode: Episode): Promise<void> {
+  const { model, random } = episode;
+  const withdraw = random.chance(0.3);
+
+  if (episode.waiting.length > 0 && random.chance(0.4)) {
+    const waiting = random.pick(episode.waiting);
+
+    if (withdraw) {
+      episode.what = `withdraw waiting import ${waiting.sourceId}`;
+
+      await atomic(() => withdrawImport("fuzzbank", waiting.sourceId));
+      episode.waiting.splice(episode.waiting.indexOf(waiting), 1);
+
+      return;
+    }
+
+    const amountCents = -random.between(1, 300000);
+    const postedOn = episode.day();
+
+    episode.what = `correct waiting import ${waiting.sourceId} to ${amountCents} on ${postedOn}`;
+
+    await atomic(() => correctImport("fuzzbank", waiting.sourceId, { amountCents, postedOn }));
+    waiting.amountCents = amountCents;
+    waiting.postedOn = postedOn;
+
+    return;
+  }
+
+  if (episode.postedImports.length === 0) {
+    return;
+  }
+
+  const posted = random.pick(episode.postedImports);
+
+  if (withdraw) {
+    episode.what = `withdraw posted import ${posted.sourceId}`;
+
+    await atomic(() => withdrawImport("fuzzbank", posted.sourceId));
+    recordReversal(episode, posted.transactionId);
+    episode.postedImports.splice(episode.postedImports.indexOf(posted), 1);
+
+    // A second withdrawal changes nothing.
+    await atomic(() => withdrawImport("fuzzbank", posted.sourceId));
+
+    return;
+  }
+
+  const amountCents = random.chance(0.2) ? posted.amountCents : -random.between(1, 300000);
+  const postedOn = random.chance(0.5) ? posted.postedOn : episode.day();
+
+  episode.what = `correct posted import ${posted.sourceId} to ${amountCents} on ${postedOn}`;
+
+  const corrected = await atomic(() => correctImport("fuzzbank", posted.sourceId, { amountCents, postedOn }));
+
+  if (amountCents === posted.amountCents && postedOn === posted.postedOn) {
+    episode.same(corrected.transactionId, posted.transactionId, "a correction that changes nothing posted something");
+
+    return;
+  }
+
+  recordReversal(episode, posted.transactionId);
+
+  model.post(
+    corrected.transactionId ?? "",
+    model.openDay(postedOn),
+    importEntries(amountCents, posted.cashCode, posted.code),
+  );
+
+  posted.transactionId = corrected.transactionId ?? "";
+  posted.amountCents = amountCents;
+  posted.postedOn = postedOn;
+
+  // The same correction a second time changes nothing.
+  const again = await atomic(() => correctImport("fuzzbank", posted.sourceId, { amountCents, postedOn }));
+
+  episode.same(again.transactionId, posted.transactionId, "the same correction twice posted twice");
 }
 
 /* Approves a waiting import to an account, sometimes twice. */
@@ -504,6 +630,15 @@ async function approveSomething(episode: Episode): Promise<void> {
   );
 
   episode.waiting.splice(episode.waiting.indexOf(waiting), 1);
+
+  episode.postedImports.push({
+    sourceId: waiting.sourceId,
+    transactionId: approved.transactionId,
+    postedOn: waiting.postedOn,
+    amountCents: waiting.amountCents,
+    cashCode: waiting.cashCode,
+    code,
+  });
 
   // A second approval, to another account, posts nothing.
   const again = await atomic(() => approveImport(waiting.importId, { accountId: idOf(random.pick(episode.codes())), pattern: "" }));
@@ -833,11 +968,12 @@ function compareStatements(episode: Episode, withVerify: boolean): void {
 
 /* The operations and how often each is picked, out of 100. */
 const OPERATIONS_BY_WEIGHT: [number, (episode: Episode) => Promise<void>][] = [
-  [34, postSomething],
-  [18, writeDraft],
+  [30, postSomething],
+  [16, writeDraft],
   [8, reverseSomething],
   [12, importSomething],
   [6, approveSomething],
+  [6, correctOrWithdraw],
   [4, saveSomeRule],
   [4, closeOrReopen],
   [2, addSomeAccount],

@@ -202,6 +202,17 @@ export function balanceSheetOf(accounts: Account[], lines: JournalLine[]): Balan
   return balanceSheetFrom(accounts, balances(accounts, lines));
 }
 
+/**
+ * The label of the equity line a balance sheet works out: every posted
+ * entry of income less every posted entry of cost, up to the day of the
+ * sheet. The ledger keeps income and costs in their own accounts and never
+ * moves them into an equity account, so this line is what the company has
+ * earned since its books began. It is not an account, and has its own name
+ * so that a chart with an equity account named Retained Earnings shows two
+ * different lines.
+ */
+export const NET_INCOME_TO_DATE = "Net income to date";
+
 /** The balance sheet at the end of a day, from the balance of each account on it. */
 export function balanceSheetFrom(accounts: Account[], byAccount: AccountSums): BalanceSheet {
   const assets = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Asset);
@@ -210,7 +221,7 @@ export function balanceSheetFrom(accounts: Account[], byAccount: AccountSums): B
   const netIncomeCents = incomeStatementFrom(accounts, byAccount).netIncomeCents;
 
   if (netIncomeCents !== 0) {
-    equity.push({ label: "Retained earnings", cents: netIncomeCents });
+    equity.push({ label: NET_INCOME_TO_DATE, cents: netIncomeCents });
   }
 
   return {

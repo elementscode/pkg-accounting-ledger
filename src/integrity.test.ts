@@ -721,7 +721,7 @@ test("integrity", () => {
     `);
   });
 
-  test("6: what an import brought from the bank never changes, and a posted import never changes at all", () => {
+  test("6: the source and cash account of an import never change, and a posted import changes only after a reversal", () => {
     openLedger(BOOKS);
 
     const waiting = importTransaction({
@@ -737,13 +737,13 @@ test("integrity", () => {
 
     refusedWith("never change", () => db.query`
       update ledger.imports
-      set amountCents = -1
+      set source = 'other'
       where id = ${importId}
     `);
 
     refusedWith("never change", () => db.query`
       update ledger.imports
-      set postedOn = '2026-01-01'
+      set cashAccountId = ${idOf("1020")}
       where id = ${importId}
     `);
 

@@ -91,11 +91,40 @@ export enum RuleKind {
  * Where an imported transaction stands. The values are the labels of the
  * Postgres type ledger.importStatus. Pending is stored and not yet
  * classified. Review waits for a person. Posted has a ledger transaction.
+ * Withdrawn is an import its source took back: the row stays, and nothing
+ * of it is in the books.
  */
 export enum ImportStatus {
   Pending = "pending",
   Review = "review",
   Posted = "posted",
+  Withdrawn = "withdrawn",
+}
+
+/** An import as it stands: what findImport, correctImport and withdrawImport return. */
+export interface ImportState {
+  id: string;
+  source: string;
+  sourceId: string;
+  status: ImportStatus;
+
+  /** The calendar day, description and signed amount the import has now. */
+  postedOn: string;
+  description: string;
+  amountCents: number;
+
+  /** The account it is suggested for or posted to, or null. */
+  accountId: string | null;
+
+  /** Its posted transaction, or null while it has none. */
+  transactionId: string | null;
+}
+
+/** What a source changed about a transaction it reported before. A field left out stays as it is. */
+export interface ImportChange {
+  postedOn?: string;
+  description?: string;
+  amountCents?: number;
 }
 
 /**

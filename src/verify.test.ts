@@ -295,6 +295,12 @@ test("verify", async () => {
       where memo like 'generated %'
     `;
 
+    // Postgres plans a query from what it knows of each table's size, and
+    // learns that in the background after a commit. These rows are not
+    // committed, so the test tells it, as a bulk load into real books would.
+    db.query`analyze ledger.transactions`;
+    db.query`analyze ledger.entries`;
+
     const started = Date.now();
     const report = verify();
     const took = Date.now() - started;

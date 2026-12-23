@@ -87,7 +87,7 @@ test("statements", () => {
     equal(sheet.totalLiabilitiesCents, 8000);
     equal(sheet.totalEquityCents, 1087000);
     equal(sheet.totalAssetsCents, sheet.totalLiabilitiesCents + sheet.totalEquityCents);
-    equal(sheet.equity.at(-1)?.label, "Retained earnings");
+    equal(sheet.equity.at(-1)?.label, "Net income to date");
     equal(sheet.equity.at(-1)?.cents, 87000);
   });
 
@@ -213,7 +213,7 @@ test("statements", () => {
     const sheet = balanceRows(all.sheet, quarter, "", "/ledger");
 
     equal(href(sheet, "Operating Bank"), "/ledger/journal?account=1000&to=2026-12-31");
-    equal(href(sheet, "Retained earnings"), "/ledger/journal?kinds=income,cogs,expense&to=2026-12-31");
+    equal(href(sheet, "Net income to date"), "/ledger/journal?kinds=income,cogs,expense&to=2026-12-31");
 
     const cash = cashRows(all.flow, quarter, "", "/ledger");
 

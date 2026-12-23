@@ -192,7 +192,7 @@ export function balanceRows(sheet: BalanceSheet, range: DateRange | undefined, b
       return lines("equity", [amount], days)[0];
     }
 
-    // Retained earnings is every month's income less its costs, up to this day.
+    // Net income to date is every month's income less its costs, up to this day.
     return madeOf("equity", amount.label, amount.cents, ALL_INCOME, days);
   });
 
