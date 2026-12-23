@@ -1,8 +1,10 @@
 import "./style.css";
+import "../../errors.css";
 import type { AccountsData } from "./index";
-import { Alert } from "@elements/ui/alert";
+import { flush } from "@elements/app";
 import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
+import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
 import { Field } from "@elements/ui/field";
 import { FormFooter, FormRow, FormSection } from "@elements/ui/form-section";
 import { Input } from "@elements/ui/input";
@@ -19,17 +21,36 @@ const KINDS: AccountKind[] = ACCOUNT_KINDS;
 
 const KIND_OPTIONS = KINDS.map((kind) => ({ value: kind, label: kindName(kind) }));
 
-/** The account being added, or with an id, the account being changed. */
+/**
+ * The account being added, or with an id, the account being changed. open
+ * says whether the dialog that changes an account is shown.
+ */
 interface AccountForm {
   id: string;
   code: string;
   name: string;
   kind: string;
   error: string;
+  open: boolean;
+
+  /** True while the server is asked to save it, so a second submit does nothing. */
+  busy: boolean;
+
+  /** True from when an account is added until the form is typed in again. */
+  added: boolean;
 }
 
 function blankForm(): AccountForm {
-  return { id: "", code: "", name: "", kind: AccountKind.Expense, error: "" };
+  return {
+    id: "",
+    code: "",
+    name: "",
+    kind: AccountKind.Expense,
+    error: "",
+    open: false,
+    busy: false,
+    added: false,
+  };
 }
 
 function money(cents: number): string {
@@ -46,38 +67,27 @@ function accountCount(groups: AccountGroup[]): string {
   return `${count} accounts`;
 }
 
-function formTitle(form: AccountForm): string {
-  if (form.id !== "") {
-    return "Change an account";
-  }
-
-  return "Add an account";
+/* Opens the dialog that changes an account, holding what the account has now. */
+function edit(change: AccountForm, account: Account): void {
+  change.id = account.id;
+  change.code = account.code;
+  change.name = account.name;
+  change.kind = account.kind;
+  change.error = "";
+  change.open = true;
 }
 
-function saveLabel(form: AccountForm): string {
-  if (form.id !== "") {
-    return "Save";
+/* Saves a form, then puts the account in the chart: in place of the one it
+   changed, or in the order of its code when it is new. The account keeps
+   its entries and its balance. False when the server refused it. */
+function save(data: AccountsData, form: AccountForm): boolean {
+  if (form.busy) {
+    return false;
   }
 
-  return "Add account";
-}
-
-function edit(form: AccountForm, account: Account): void {
-  form.id = account.id;
-  form.code = account.code;
-  form.name = account.name;
-  form.kind = account.kind;
+  form.busy = true;
   form.error = "";
-}
 
-function clear(form: AccountForm): void {
-  Object.assign(form, blankForm());
-}
-
-/* Saves the form, then puts the account in the chart: in place of the one
-   it changed, or in the order of its code when it is new. The account keeps
-   its entries and its balance. */
-function save(data: AccountsData, form: AccountForm): void {
   try {
     const saved = saveAccount({
       id: form.id === "" ? undefined : form.id,
@@ -87,20 +97,58 @@ function save(data: AccountsData, form: AccountForm): void {
     });
 
     data.groups = placeAccount(data.groups, saved);
-    clear(form);
+    form.busy = false;
+
+    return true;
   } catch (e) {
     form.error = (e as Error).message;
+    form.busy = false;
+
+    return false;
   }
+}
+
+/* Adds the account of the form. The form is then empty and its first field
+   has the focus, ready for the next account. A second Enter on the form an
+   add just emptied adds nothing and is not an error. */
+function add(data: AccountsData, form: AccountForm): void {
+  if (form.added && form.code === "" && form.name === "") {
+    return;
+  }
+
+  if (!save(data, form)) {
+    return;
+  }
+
+  Object.assign(form, blankForm());
+  form.added = true;
+  flush();
+  document.querySelector<HTMLElement>(".accounting-ledger-accounts-add input[name=code]")?.focus({ preventScroll: true });
+}
+
+/* Saves the changed account and closes the dialog. A refusal keeps it open. */
+function saveChange(data: AccountsData, change: AccountForm): void {
+  if (save(data, change)) {
+    change.open = false;
+  }
+}
+
+/* The Change button of the account the dialog was opened for. The dialog
+   gives it the focus back when it closes, wherever a changed code moved the
+   account's row. */
+function changeButton(change: AccountForm): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-account-change="${change.id}"]`);
 }
 
 /**
  * The chart of accounts: every account under its kind with its balance, and
- * a form that adds an account or changes the code, name and kind of one.
- * data is what load() returns.
+ * a form that adds an account. Change on a row opens a dialog that changes
+ * the code, name and kind of that account. data is what load() returns.
  */
 <Accounts (
   data: AccountsData,
   private form: AccountForm = blankForm(),
+  private change: AccountForm = blankForm(),
 )>
   <div class="accounting-ledger-accounts stack is-xl">
     <PageHeader
@@ -111,8 +159,12 @@ function save(data: AccountsData, form: AccountForm): void {
 
     <Card>
       <CardContent>
-        <form onsubmit={() => save(data, form)}>
-          <FormSection title={formTitle(form)}>
+        <form
+          class="accounting-ledger-accounts-add"
+          oninput={() => form.added = false}
+          onsubmit={() => add(data, form)}
+        >
+          <FormSection title="Add an account">
             <FormRow>
               <Field label="Code">
                 <Input name="code" value={form.code} placeholder="6120" />
@@ -127,18 +179,48 @@ function save(data: AccountsData, form: AccountForm): void {
               <Input name="name" value={form.name} placeholder="Cloud Hosting" />
             </Field>
 
-            <Alert e:if={form.error !== ""} variant="danger" description={form.error} />
+            <p class="accounting-ledger-form-error" role="alert">{form.error}</p>
           </FormSection>
 
           <FormFooter>
-            <Button type="submit" variant="primary">{saveLabel(form)}</Button>
-            <Button e:if={form.id !== ""} type="button" variant="outline" onclick={() => clear(form)}>
-              Cancel
-            </Button>
+            <Button type="submit" variant="primary">Add account</Button>
           </FormFooter>
         </form>
       </CardContent>
     </Card>
+
+    <Dialog
+      open={change.open}
+      title="Change an account"
+      finalFocus={() => changeButton(change)}
+    >
+      <form class="stack is-md" onsubmit={() => saveChange(data, change)}>
+        <FormSection>
+          <FormRow>
+            <Field label="Code">
+              <Input name="code" value={change.code} placeholder="6120" />
+            </Field>
+
+            <Field label="Kind">
+              <NativeSelect name="kind" value={change.kind} options={KIND_OPTIONS} />
+            </Field>
+          </FormRow>
+
+          <Field label="Name">
+            <Input name="name" value={change.name} placeholder="Cloud Hosting" />
+          </Field>
+        </FormSection>
+
+        <p class="accounting-ledger-form-error" role="alert">{change.error}</p>
+
+        <DialogFooter>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button type="submit" variant="primary">Save</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
 
     <TableFrame>
       <Table label="Chart of accounts">
@@ -170,7 +252,14 @@ function save(data: AccountsData, form: AccountForm): void {
               <TableCell align="end">{balance.entries}</TableCell>
               <TableCell align="end">{money(balance.cents)}</TableCell>
               <TableCell align="end">
-                <Button variant="ghost" size="sm" onclick={() => edit(form, balance.account)}>Change</Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-account-change={balance.account.id}
+                  onclick={() => edit(change, balance.account)}
+                >
+                  Change
+                </Button>
               </TableCell>
             </tr>
           </tbody>

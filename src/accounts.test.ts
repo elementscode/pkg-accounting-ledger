@@ -75,6 +75,9 @@ test("accounts", () => {
     equal(insurance?.cents, 123456);
     equal(insurance?.entries, 1);
     assert(page.includes("$1,234.56"), "the balance is not printed");
+    assert(page.includes(`data-account-change='${insurance?.account.id}'`), "the Change button does not name its account");
+    assert(page.includes("Add an account"), "the form that adds an account is not on the page");
+    assert(!page.includes("Change an account"), "the dialog that changes an account is open before Change is pressed");
     assert(!page.includes("999,999"), "a draft is counted in a balance");
   });
 
