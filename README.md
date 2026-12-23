@@ -5,6 +5,315 @@ accounts, journal entries, the income statement, balance sheet and cash flow
 statement, and an import step that turns bank and payment processor
 transactions into journal entries. Money is stored as an integer number of cents.
 
+## Integration
+
+The examples are copied from the reference app `apps/services`, except where
+a line says otherwise. `apps/services` also installs `@elements/auth`,
+`@elements/bank-feeds` and `@elements/accounting-invoices`, which the hooks
+below connect to the books.
+
+### Install
+
+```bash Terminal
+elements install @elements/accounting-ledger
+```
+
+### Config
+
+The package reads one section of the app's `config.jsoc`, with one key. The
+key has a default, `"/ledger"`, and works in development and in production as
+written here. No key holds a secret.
+
+```jsoc config.jsoc
+accountingLedger: {
+  path: "/b/books",
+},
+```
+
+`path` is the path the pages are routed under. Every link between the pages
+starts with it.
+
+### Setup
+
+The call goes in `setup/packages.ts`, which the web server, the job worker
+and tests all run.
+
+```ts setup/packages.ts
+import config from "#config";
+import * as ledger from "@elements/accounting-ledger";
+import { authorizeAccountingLedger } from "#app/shared/guard";
+
+ledger.configure(config.accountingLedger, {
+  authorize: authorizeAccountingLedger,
+});
+```
+
+The books start with no accounts. An app adds its chart of accounts with
+`addAccounts`, and a person adds and renames accounts on the accounts page.
+
+### Routes
+
+The package has ten pages. Each is a page of the app, which holds `<html>`
+and the app's layout. This is the journal page of `apps/services`.
+`shellFor`, `Shell`, `SiteLayout` and the favicon are files of that app. The
+other pages are written the same way, with the folder, template and data type
+from the table under "Pages".
+
+```ts app/pages/books/journal/index.ts
+import { Request, Response } from "@elements/app";
+import load from "@elements/accounting-ledger/pages/journal";
+import { shellFor } from "#app/shared/shell";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  return new html({
+    shell: shellFor(req),
+    data: load(req, res),
+  });
+}
+```
+
+```ehtml app/pages/books/journal/template.ehtml
+import "./style.css";
+import favicon from "#app/shared/assets/favicons/favicon.svg";
+import type { JournalData } from "@elements/accounting-ledger/pages/journal";
+import { Journal } from "@elements/accounting-ledger/pages/journal/template";
+import { Shell } from "#app/shared/site";
+import { SiteLayout } from "#app/shared/templates/site-layout";
+
+<html lang="en" class="page-books-journal" (
+  shell: Shell = { sidebarOpen: true, userName: "" },
+  data: JournalData,
+)>
+  <head>
+    <title>{data.title}</title>
+    <meta name="description" content="The general journal: every transaction and the entries it posts.">
+    <link rel="icon" type="image/svg+xml" href={favicon} />
+  </head>
+  <body>
+    <SiteLayout {shell} active="journal">
+      <Journal {data} />
+    </SiteLayout>
+  </body>
+</html>
+```
+
+The routes go in `index.ts`, each under the `path` key. `apps/services`
+routes nine of the ten pages. It has a page of its own at `/b` and does not
+route the package's overview page, whose path is the `path` key itself.
+
+```ts index.ts
+import journal from "#app/pages/books/journal";
+import transaction from "#app/pages/books/transaction";
+import accounts from "#app/pages/books/accounts";
+import account from "#app/pages/books/account";
+import statements from "#app/pages/books/statements";
+import compare from "#app/pages/books/compare";
+import review from "#app/pages/books/review";
+import rules from "#app/pages/books/rules";
+import booksCheck from "#app/pages/books/books-check";
+
+app.route("/b/books/journal", journal);
+app.route("/b/books/transactions/:reference", transaction);
+app.route("/b/books/accounts", accounts);
+app.route("/b/books/accounts/:code", account);
+app.route("/b/books/statements", statements);
+app.route("/b/books/statements/compare", compare);
+app.route("/b/books/review", review);
+app.route("/b/books/rules", rules);
+app.route("/b/books/books-check", booksCheck);
+```
+
+### Menu
+
+The menu entries, in the form of the menu list in
+`app/shared/templates/site-layout/index.ehtml`. The page of one transaction
+and the page of one account have no menu entry. `apps/services` lists the
+review page with its banking pages.
+
+```ts app/shared/templates/site-layout/index.ehtml
+{ page: "review", label: "Review", href: "/b/books/review", icon: "inbox", audience: "finance" },
+{ page: "statements", label: "Statements", href: "/b/books/statements", icon: "trending-up", audience: "finance" },
+{ page: "compare", label: "Compare", href: "/b/books/statements/compare", icon: "move-horizontal", audience: "finance" },
+{ page: "journal", label: "Journal", href: "/b/books/journal", icon: "list-ordered", audience: "finance" },
+{ page: "accounts", label: "Accounts", href: "/b/books/accounts", icon: "list", audience: "finance" },
+{ page: "rules", label: "Rules", href: "/b/books/rules", icon: "list-checks", audience: "finance" },
+{ page: "books-check", label: "Books Check", href: "/b/books/books-check", icon: "check-circle", audience: "finance" },
+```
+
+### Hooks
+
+`authorize` decides who may take each action. The package allows an action
+only when the hook returns `true`. The app keeps one list of roles for each
+action and checks it with `requireRoles` of `@elements/auth`, which throws
+when nobody is signed in or a role is missing. `FINANCE` is
+`["staff", "finance"]`.
+
+```ts app/shared/guard.ts
+import { AccountingLedgerAction } from "@elements/accounting-ledger/models";
+import * as auth from "@elements/auth";
+import { FINANCE } from "./access";
+
+const LEDGER: Record<AccountingLedgerAction, string[]> = {
+  [AccountingLedgerAction.Read]: FINANCE,
+  [AccountingLedgerAction.Post]: FINANCE,
+  [AccountingLedgerAction.ManageAccounts]: FINANCE,
+  [AccountingLedgerAction.Approve]: FINANCE,
+  [AccountingLedgerAction.ManageRules]: FINANCE,
+  [AccountingLedgerAction.Verify]: FINANCE,
+  [AccountingLedgerAction.Close]: FINANCE,
+};
+
+/** @server */
+export function authorizeAccountingLedger(action: AccountingLedgerAction): boolean {
+  auth.requireRoles(LEDGER[action]);
+
+  return true;
+}
+```
+
+`classify` returns the account an imported transaction belongs to, for a
+transaction no saved rule matches. `apps/services` passes no `classify`, and
+such a transaction waits on the review page for a person to pick its account.
+`apps/saas` passes a function that asks a model, in
+`app/shared/books/classify.ts`. This smaller example is compiled and run by
+the package's test `src/readme.test.ts`, which passes a hook that allows
+every action where the app passes `authorizeAccountingLedger`:
+
+```ts setup/packages.ts
+import { AccountKind } from "@elements/accounting-ledger/models";
+import type { Account, Classification, ImportedTransaction } from "@elements/accounting-ledger/models";
+
+/* Suggests the first expense account for money that left, and the first
+   income account for money that arrived, with a low confidence. */
+function classify(transaction: ImportedTransaction, accounts: Account[]): Classification {
+  const kind = transaction.amountCents < 0 ? AccountKind.Expense : AccountKind.Income;
+  const account = accounts.find((each) => each.kind === kind);
+
+  if (!account) {
+    throw new Error(`The chart of accounts has no ${kind} account.`);
+  }
+
+  return {
+    accountId: account.id,
+    confidence: 0.3,
+    reason: `The first ${kind} account. Pick the right one.`,
+  };
+}
+
+ledger.configure(config.accountingLedger, {
+  authorize: authorizeAccountingLedger,
+  classify,
+});
+```
+
+Another package writes to the books through `post`, inside its own database
+transaction. `apps/services` posts one journal entry when an invoice of
+`@elements/accounting-invoices` is issued, from that package's `onIssued`
+hook. `CODES` is the app's list of account codes.
+
+```ts app/shared/books/postings.ts
+import type { Posting } from "@elements/accounting-ledger/models";
+import { CODES } from "./chart";
+
+export interface IssuedInvoice {
+  id: string;
+  number: string;
+  clientName: string;
+  issuedOn: string;
+  totalCents: number;
+}
+
+export function issuedPosting(invoice: IssuedInvoice): Posting {
+  return {
+    postedOn: invoice.issuedOn,
+    memo: `${invoice.number}, ${invoice.clientName}`,
+    source: "invoice",
+    sourceId: invoice.id,
+    lines: [
+      { code: CODES.receivables, debitCents: invoice.totalCents, creditCents: 0 },
+      { code: CODES.fees, debitCents: 0, creditCents: invoice.totalCents },
+    ],
+  };
+}
+```
+
+```ts setup/packages.ts
+onIssued: (invoice) => {
+  ledger.post(issuedPostingOf(invoice));
+},
+```
+
+A bank transaction of `@elements/bank-feeds` goes to the books as an import.
+The app passes these three functions as the `onTransaction`,
+`onTransactionChanged` and `onTransactionRemoved` hooks of
+`@elements/bank-feeds`. `ledgerAccountIdFor` is a function of the same file
+that returns the id of the account a bank account posts to.
+
+```ts app/shared/books/bank.ts
+import * as ledger from "@elements/accounting-ledger";
+import type { BankAccount, BankTransaction } from "@elements/bank-feeds";
+
+/** @server */
+export function importBankTransaction(transaction: BankTransaction, account: BankAccount): void {
+  const cashAccountId = ledgerAccountIdFor(account);
+
+  ledger.importTransactions(
+    [
+      {
+        source: "bank",
+        sourceId: transaction.id,
+        postedOn: transaction.postedOn,
+        description: transaction.description,
+        amountCents: transaction.amountCents,
+        cashAccountId,
+      },
+    ],
+    { classify: false },
+  );
+}
+
+/** @server */
+export function correctBankTransaction(transaction: BankTransaction): void {
+  ledger.correctImport("bank", transaction.id, {
+    postedOn: transaction.postedOn,
+    description: transaction.description,
+    amountCents: transaction.amountCents,
+  });
+}
+
+/** @server */
+export function withdrawBankTransaction(transaction: BankTransaction): void {
+  ledger.withdrawImport("bank", transaction.id);
+}
+```
+
+The app checks the books once a day from a job. `verify` tests every rule of
+the books against the stored rows and writes nothing.
+
+```ts app/jobs/check-books.ts
+import { Job } from "@elements/app";
+import * as ledger from "@elements/accounting-ledger";
+
+export class CheckBooksJob extends Job {
+  run() {
+    const report = ledger.verify();
+
+    for (const check of report.checks) {
+      if (!check.ok) {
+        console.error(`books check failed: ${check.id} (${check.title}), ${check.failures} rows: ${check.ids.join(", ")}`);
+      }
+    }
+  }
+}
+```
+
+```ts index.ts
+import { CheckBooksJob } from "#app/jobs/check-books";
+
+app.cron("every day at 6am", "check the books", () => new CheckBooksJob().schedule());
+```
+
 ## Tables
 
 The tables are in the `accountingLedger` Postgres schema. The build applies the
@@ -84,7 +393,7 @@ How the ledger keeps them:
   source, approvals of one import, a posting
   against a close of the books, and an edit of a draft against its posting.
 
-## Drafts, posted transactions and reversals
+## Transactions
 
 A transaction is a draft or posted (`TransactionStatus`).
 
@@ -107,7 +416,7 @@ A transaction is a draft or posted (`TransactionStatus`).
 `accountBalances`, `ledgerBalance`, `journalEntries`, the statement functions
 and every page count the entries of posted transactions only.
 
-## Closed periods
+## Periods
 
 `closeBooks("2026-11-30")` closes the books through a day. After that, no
 transaction dated on or before the day is posted. `closedThrough()` returns
@@ -143,7 +452,7 @@ not posted, so it is not in cash.
 An asset whose code is `1500` or above is a long-term asset, and buying one
 is investing in the cash flow statement. An account code is four digits.
 
-## Checking the books every day
+## Verification
 
 `verify()` runs every rule against the stored books and returns a
 `VerifyReport`: `ok`, and for each check its `id`, `title`, `ok`, `failures`,
@@ -154,31 +463,8 @@ take 30 to 80 milliseconds on a development machine. After a bulk load, run
 `analyze` on `accountingLedger.transactions` and `accountingLedger.entries` first, so Postgres
 plans the queries for the size the tables now have.
 
-An app runs it from a daily job and tells a person when a check fails:
-
-```ts
-// app/jobs/check-books.ts
-import { Job } from "@elements/app";
-import * as ledger from "@elements/accounting-ledger";
-import { tellBookkeeper } from "#app/shared/books/alerts";
-
-export class CheckBooksJob extends Job {
-  run() {
-    const report = ledger.verify();
-
-    if (!report.ok) {
-      // The app's own function: an email, a message, a row on a page.
-      tellBookkeeper(report.checks.filter((check) => !check.ok));
-    }
-  }
-}
-```
-
-```ts
-// index.ts
-app.cron("every day at 6am", "check the books", () => new CheckBooksJob().schedule());
-```
-
+An app runs it from a daily job and tells a person when a check fails.
+"Integration" at the top of this page has the job and its cron line.
 `elements man jobs` has the rules for jobs and cron. When a check fails:
 
 1. Stop posting to the books until the cause is known.
@@ -192,47 +478,7 @@ app.cron("every day at 6am", "check the books", () => new CheckBooksJob().schedu
    restore the ledger's tables from the last backup that passes the check.
    Do not edit a posted row to make a check pass.
 
-## The `index.ts` edits
-
-The `configure` call goes in the app's `setup/packages.ts`, which every process runs: the web server, the job
-worker and tests. The routes go in `index.ts`, one for each page the app adds (see Pages).
-
-```ts
-import * as ledger from "@elements/accounting-ledger";
-
-ledger.configure(config.accountingLedger, {
-  authorize: (action) => {
-    switch (action) {
-      case ledger.AccountingLedgerAction.Read:
-        requireStaff();
-        break;
-
-      case ledger.AccountingLedgerAction.Post:
-      case ledger.AccountingLedgerAction.Approve:
-        requireBookkeeper();
-        break;
-
-      default:
-        requireFinance();
-    }
-
-    // Only true allows. Each check above throws when the person may not.
-    return true;
-  },
-
-  classify: (transaction, accounts) => {
-    return suggestAccount(transaction, accounts);
-  },
-});
-```
-
-```jsoc config.jsoc
-accountingLedger: {
-  path: "/ledger",
-},
-```
-
-## configure
+## Configuration
 
 ```ts
 function configure(opts?: AccountingLedgerOptions, hooks?: AccountingLedgerHooks): void;
@@ -259,11 +505,14 @@ interface AccountingLedgerHooks {
   sign in. `authorize` may return a promise, and the ledger waits for it.
   Every page function, every `@rpc` function and every write to the
   `journal` LiveTable calls `authorize` first, with the `AccountingLedgerAction` it
-  performs. The `switch` in the example above gives each action its own
-  check. A hook written with no parameter applies one check to every action.
+  performs. The table of roles under "Integration" gives each action its
+  own list of roles. A hook written with no parameter applies one check to
+  every action.
 - `classify` returns the account an imported transaction belongs to. The
   ledger calls `classify` only for a transaction that no saved rule matches.
   `classify` may return a promise.
+
+## Permissions
 
 `AccountingLedgerAction` is an enum exported from `@elements/accounting-ledger` and
 `@elements/accounting-ledger/models`.
@@ -316,105 +565,11 @@ or with one that no account has, the import throws. The ledger stores the
 account's id, so a later change of the account's code does not affect an
 import that is waiting.
 
-## Pages
+## API
 
-The package has no router and no `<html>` page. Each page is a folder under
-`src/pages` with two files. `index.ts` exports the page's data type and a
-default `load(req, res)` function, which calls `authorize(AccountingLedgerAction.Read)`,
-reads the request and returns the data. `template.ehtml` exports one template
-that takes the data as its `data` attribute and renders the content of the
-page. The app adds a page of its own for each ledger page it uses, with its
-own `<html>`, title and layout:
+An app imports these functions from `@elements/accounting-ledger`.
 
-```ts
-// app/pages/books/journal/index.ts
-import { Request, Response } from "@elements/app";
-import load from "@elements/accounting-ledger/pages/journal";
-import html from "./template";
-
-export default function route(req: Request, res: Response) {
-  return new html({
-    data: load(req, res),
-  });
-}
-```
-
-```ehtml
-// app/pages/books/journal/template.ehtml
-import type { JournalData } from "@elements/accounting-ledger/pages/journal";
-import { Journal } from "@elements/accounting-ledger/pages/journal/template";
-import { SiteLayout } from "#app/shared/templates/site-layout";
-
-<html lang="en" (
-  data: JournalData,
-)>
-  <head>
-    <title>{data.title}</title>
-  </head>
-  <body>
-    <SiteLayout>
-      <Journal {data} />
-    </SiteLayout>
-  </body>
-</html>
-```
-
-```ts
-// index.ts
-import journal from "#app/pages/books/journal";
-
-app.route("/books/journal", journal);
-```
-
-The import of a page is `@elements/accounting-ledger/pages/<folder>` for `load` and the
-data type, and `@elements/accounting-ledger/pages/<folder>/template` for the template.
-`load` has the signature of a route, so it can call `redirect()`, throw a
-not-found error, or set a status, cookie or header. Every `load` returns
-`title` and `path`. The template writes `title` as the page's `<h1>`, and the
-app writes it in its `<title>`. An app that names a page otherwise in its
-menu sets `data.title` to the menu's label before it passes `data` to the
-template.
-
-| Page folder | Template | Data type | Route under `path` | What `load` checks and reads |
-|---|---|---|---|---|
-| `overview` | `<Overview>` | `OverviewData` | `/` | `Read`. |
-| `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries on the server: `account`, `kinds`, `from`, `to`, `q` for a search, and `back`. |
-| `transaction` | `<Transaction>` | `TransactionData` | `/transactions/:reference` | `Read`. Throws a not-found error when no transaction has `req.params.reference`. |
-| `accounts` | `<Accounts>` | `AccountsData` | `/accounts` | `Read`. |
-| `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. The `page` query picks a page of the register. Throws a not-found error when no account has `req.params.code`. |
-| `statements` | `<Statements>` | `StatementsData` | `/statements` | `Read`. The query picks the period: `span` and `period`. |
-| `compare` | `<Compare>` | `CompareData` | `/statements/compare` | `Read`. The `span` query is `month` or `quarter`. |
-| `review` | `<Review>` | `ReviewData` | `/review` | `Read`. The `page` query picks a page of the waiting imports. |
-| `rules` | `<Rules>` | `RulesData` | `/rules` | `Read`. The `page` query picks a page of the rules. |
-| `books-check` | `<BooksCheck>` | `BooksCheckData` | `/books-check` | `Verify`. Runs `verify()`. |
-
-Each template links to the other pages at these paths under `path`, so the
-app routes its pages at the same paths.
-
-No page sends the journal to the browser. `load` adds up balances and
-statements in Postgres and returns the finished rows. The journal page holds
-the lines of the drafts, which a person edits in place, and one page of 200
-posted lines, newest first, with a button that loads the 200 before them.
-The account page shows 100 entries of the register a page. The review page
-shows 50 waiting imports a page, oldest first, and the rules page 50 rules a
-page. Each of the three reads its page from Postgres, with the page number
-in the URL.
-
-Every page is built from the page templates of `@elements/ui`: `PageHeader`
-for the title, `TableFrame` around each table, `Toolbar` for the controls
-over a table, `FormSection` for a form and `DetailList` for the facts of one
-record. The journal and the entries of a transaction are a `DataGrid` inside
-a `TableFrame`.
-
-Smaller templates an app can use in its own page:
-
-| Template | Import | Attributes |
-|---|---|---|
-| `StatementTable` | `@elements/accounting-ledger/templates/statement-table` | `rows` from `incomeRows`, `balanceRows` or `cashRows`, `label` |
-| `ComparisonTable` | `@elements/accounting-ledger/templates/comparison-table` | `comparison` from `incomeComparisonOf`, `balanceComparisonOf` or `cashComparisonOf`, `label` |
-| `CashSources` | `@elements/accounting-ledger/templates/cash-sources` | `cash` from `cashSources` |
-
-## Posting
+### Posting
 
 - `post(posting: Posting): string` posts a transaction with its lines and
   returns the transaction id. `post` refuses lines whose debits and credits
@@ -427,9 +582,8 @@ Smaller templates an app can use in its own page:
   throw. `postedOn` is a calendar day, `"2026-12-14"`.
 - `reverse(transactionId: string, options?: { postedOn?: string; memo?: string }): string`
   posts the reversal of a posted transaction and returns its id.
-- `closeBooks(through: string): string`, `reopenBooks(through?: string): string | null`,
-  `closedThrough(): string | null` and `openDay(day: string): string` are in
-  Closed periods above.
+- `closeBooks(through: string): string`, `reopenBooks(through?: string): string | null`
+  and `closedThrough(): string | null` are under "Periods" above.
 - `addAccounts(accounts: NewAccount[]): void` adds accounts. An account
   whose code exists takes the new name and kind. A new kind is refused for
   an account that has entries.
@@ -478,7 +632,7 @@ Smaller templates an app can use in its own page:
 - `saveAccount(account: SavedAccount): Account` (`@rpc`) adds an account, or
   with an `id` changes that account's code, name and kind.
 
-## Statements
+### Statements
 
 - `incomeStatement(range: DateRange): IncomeStatement` returns revenue, cost
   of sales, operating costs and net income for the entries dated from
@@ -503,7 +657,7 @@ Earnings.
 - `statements(range?)` returns the three statements of a period from one
   query. `accountSums(range?)` and `accountSumsByMonth(range?)` return the
   sums the statements are built from.
-- `cashOn`, `cashByMonth` and `cashAccounts` are in Cash above.
+- `cashOn`, `cashByMonth` and `cashAccounts` are under "Cash" above.
   `cashOnDays(range?)` returns the cash held at the end of each day, and
   `cashSources(range, back, path)` where cash came from and where cash went.
 - `latestTransactions(count)`, `accountRegister(account, page)` and
@@ -523,7 +677,7 @@ has: `incomeStatementOf(accounts, lines)`, `balanceSheetOf(accounts, lines)`,
 `cashFlowOf(accounts, lines, openingCashCents)` and
 `statementsOf(accounts, lines, range?)`.
 
-## Import and rules
+### Imports
 
 - `importTransaction(transaction: ImportedTransaction): ImportResult`
   imports one transaction.
@@ -613,31 +767,64 @@ A bank can change or take back a transaction it reported before:
 `importTransaction`, `importTransactions` and `classifyPending` are written
 as plain calls. The build awaits them, because they query the database and
 call `classify` through a function that redirects to an async function.
+"Integration" at the top of this page has the three functions an app passes
+to `@elements/bank-feeds` to import, correct and withdraw a bank transaction.
 
-```ts
-bankFeeds.configure(config.bankFeeds, {
-  onTransaction: (t) => {
-    ledger.importTransaction({
-      source: "bank",
-      sourceId: t.id,
-      postedOn: t.postedOn,
-      description: t.description,
-      amountCents: t.amountCents,
-      cashAccountCode: "1010",
-    });
-  },
+## Pages
 
-  // The bank changed a transaction it reported before, or took it back.
-  onTransactionChanged: (t) => {
-    ledger.correctImport("bank", t.id, {
-      postedOn: t.postedOn,
-      description: t.description,
-      amountCents: t.amountCents,
-    });
-  },
+The package has no router and no `<html>` page. Each page is a folder under
+`src/pages` with two files. `index.ts` exports the page's data type and a
+default `load(req, res)` function, which calls `authorize(AccountingLedgerAction.Read)`,
+reads the request and returns the data. `template.ehtml` exports one template
+that takes the data as its `data` attribute and renders the content of the
+page. The app adds a page of its own for each ledger page it uses, with its
+own `<html>`, title and layout. "Integration" at the top of this page has the
+journal page of an app and the routes.
 
-  onTransactionRemoved: (t) => {
-    ledger.withdrawImport("bank", t.id);
-  },
-});
-```
+The import of a page is `@elements/accounting-ledger/pages/<folder>` for `load` and the
+data type, and `@elements/accounting-ledger/pages/<folder>/template` for the template.
+`load` has the signature of a route, so it can call `redirect()`, throw a
+not-found error, or set a status, cookie or header. Every `load` returns
+`title` and `path`. The template writes `title` as the page's `<h1>`, and the
+app writes it in its `<title>`. An app that names a page otherwise in its
+menu sets `data.title` to the menu's label before it passes `data` to the
+template.
+
+| Page folder | Template | Data type | Route under `path` | What `load` checks and reads |
+|---|---|---|---|---|
+| `overview` | `<Overview>` | `OverviewData` | `/` | `Read`. |
+| `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries on the server: `account`, `kinds`, `from`, `to`, `q` for a search, and `back`. |
+| `transaction` | `<Transaction>` | `TransactionData` | `/transactions/:reference` | `Read`. Throws a not-found error when no transaction has `req.params.reference`. |
+| `accounts` | `<Accounts>` | `AccountsData` | `/accounts` | `Read`. |
+| `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. The `page` query picks a page of the register. Throws a not-found error when no account has `req.params.code`. |
+| `statements` | `<Statements>` | `StatementsData` | `/statements` | `Read`. The query picks the period: `span` and `period`. |
+| `compare` | `<Compare>` | `CompareData` | `/statements/compare` | `Read`. The `span` query is `month` or `quarter`. |
+| `review` | `<Review>` | `ReviewData` | `/review` | `Read`. The `page` query picks a page of the waiting imports. |
+| `rules` | `<Rules>` | `RulesData` | `/rules` | `Read`. The `page` query picks a page of the rules. |
+| `books-check` | `<BooksCheck>` | `BooksCheckData` | `/books-check` | `Verify`. Runs `verify()`. |
+
+Each template links to the other pages at these paths under `path`, so the
+app routes its pages at the same paths.
+
+No page sends the journal to the browser. `load` adds up balances and
+statements in Postgres and returns the finished rows. The journal page holds
+the lines of the drafts, which a person edits in place, and one page of 200
+posted lines, newest first, with a button that loads the 200 before them.
+The account page shows 100 entries of the register a page. The review page
+shows 50 waiting imports a page, oldest first, and the rules page 50 rules a
+page. Each of the three reads its page from Postgres, with the page number
+in the URL.
+
+Every page is built from the page templates of `@elements/ui`: `PageHeader`
+for the title, `TableFrame` around each table, `Toolbar` for the controls
+over a table, `FormSection` for a form and `DetailList` for the facts of one
+record. The journal and the entries of a transaction are a `DataGrid` inside
+a `TableFrame`.
+
+Smaller templates an app can use in its own page:
+
+| Template | Import | Attributes |
+|---|---|---|
+| `StatementTable` | `@elements/accounting-ledger/templates/statement-table` | `rows` from `incomeRows`, `balanceRows` or `cashRows`, `label` |
+| `ComparisonTable` | `@elements/accounting-ledger/templates/comparison-table` | `comparison` from `incomeComparisonOf`, `balanceComparisonOf` or `cashComparisonOf`, `label` |
+| `CashSources` | `@elements/accounting-ledger/templates/cash-sources` | `cash` from `cashSources` |
