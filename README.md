@@ -61,14 +61,16 @@ What the ledger guarantees about the books, for the person who owns them:
   time it is read. No total is stored that could disagree with the entries.
 - Money is an integer number of cents everywhere it is stored or added.
 - A day is the calendar day that was given. No time zone moves it.
-- The books can be checked at any time: the books check runs every rule
-  against what is stored and names each row that breaks one.
+- The books can be checked at any time: `verify()`, which the books check
+  page calls, tests every rule against the stored rows and names each row
+  that breaks a rule.
 
 How the ledger keeps them:
 
 - The rules are held by the database, with constraints and triggers on the
-  ledger's tables. A statement typed into a database shell and a bug in an
-  app are refused the same way the package's own code is. A person who owns
+  ledger's tables. The database refuses a write that breaks a rule, whether
+  the write comes from a statement typed into a database shell, an app with
+  a bug, or the package's own code. A person who owns
   the database can switch a trigger off, and the books check reports a
   trigger that is missing or off.
 - `INVARIANTS.md` in this package lists each rule, the constraint, trigger
@@ -77,8 +79,9 @@ How the ledger keeps them:
 - The tests try to break each rule with plain SQL. A randomized test runs
   the same random operations against the ledger and against a small
   reference ledger in memory (`src/test-model.ts`), and compares every
-  account after each operation. Another test file races real database
-  connections: posts of one source, approvals of one import, a posting
+  account after each operation. Another test file runs two or more requests
+  at the same moment, each on its own database connection: posts of one
+  source, approvals of one import, a posting
   against a close of the books, and an edit of a draft against its posting.
 
 ## Drafts, posted transactions and reversals
@@ -109,19 +112,20 @@ and every page count the entries of posted transactions only.
 `closeBooks("2026-11-30")` closes the books through a day. After that, no
 transaction dated on or before the day is posted. `closedThrough()` returns
 the day, or null. `reopenBooks(day)` moves the day back, and `reopenBooks()`
-opens every period. The books check page has the same three as buttons.
+opens every period. The books check page has a day field and two buttons,
+Close through this day and Reopen.
 
-A reversal, a correction of an import, and an import that arrives late are
-each dated their own day when that day is open, and the first open day when
-it is closed.
+A reversal is dated the day of the transaction it reverses, and a correction
+or an import the day its record gives. When that day is in a closed period,
+each is dated the first open day.
 
 ## Cash
 
 Cash is the posted balance of the asset accounts whose code is below `1100`.
-Every statement, function and page of the ledger counts cash by that rule. Those
-are the bank accounts and a payment processor's balance that is on its way
-to a bank account. A credit card is a liability, and what the card owes is
-not taken off cash. An imported bank transaction that waits for review is
+Every statement, function and page of the ledger counts cash by that rule.
+The asset accounts below `1100` are the bank accounts and a payment
+processor's balance that is on its way to a bank account. A credit card is a
+liability, and the amount owed on the card is not taken off cash. An imported bank transaction that waits for review is
 not posted, so it is not in cash.
 
 - `cashOn(day)` returns the cash held at the end of a day, in cents. It is

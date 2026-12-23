@@ -8,9 +8,10 @@ from the test file. "The model" is the reference ledger in
 `src/test-model.ts`, and "the randomized test" is `src/fuzz.test.ts`, which
 runs the same random operations against the package and the model.
 
-Ten of the thirteen are held by the database, so a hand-written statement in
-a database shell or a bug in an app is refused the same way the package's
-own code is. Three are held by code only, and each says why.
+Ten of the thirteen are held by the database: it refuses a write that
+breaks one, whether the write comes from a statement typed into a database
+shell, an app with a bug, or the package's own code. Three are held by code
+only, and each says why.
 
 ## 1. A posted transaction balances
 
@@ -51,8 +52,8 @@ cents in `bigint` columns.
   total is past that. The package divides money in one place, cents by 100
   to print dollars. It rounds in one place, `toCents`, which turns a typed
   dollar amount into cents with `Math.round`: to the nearest cent, and a
-  half cent toward positive infinity. No remainder is produced anywhere, so
-  none has to be placed.
+  half cent toward positive infinity. The package never splits an amount
+  into parts, so no leftover cent has to be given to one of the parts.
 - Tests: `integrity.test.ts` "2: an entry is a debit or a credit in integer
   cents, never both and never negative", "2: amounts near the largest exact
   number are stored and added exactly". `verify()`: `sides`, `exact`.
@@ -77,7 +78,7 @@ reversed.
 - Code: `saveTransaction`, `discardTransaction`, `postTransaction` and the
   journal's line handlers refuse a posted transaction with a sentence.
   `reverse` and `reenterTransaction` write corrections.
-- Tests: the nine `integrity.test.ts` tests whose names start with "3:".
+- Tests: the ten `integrity.test.ts` tests whose names start with "3:".
   `concurrency.test.ts` "3, 11: eight requests reversing one transaction at
   once write one reversal", "3: a posting of a draft waits for an edit of it
   that is under way, and sees the edit", "3: truncate is refused on the
@@ -88,9 +89,10 @@ reversed.
 
 An account that has an entry cannot be deleted, cannot change its kind, and
 cannot take a code that moves it into or out of cash (below 1100) or the
-long-term assets (1500 and above). Any of the three would move entries that
-are already posted to another line of the statements. Its name can change,
-and so can its code within its place. A code is four digits, so codes
+long-term assets (1500 and above). A change of kind or of that part of the
+code would move entries that are already posted to another line of the
+statements. Its name can change, and so can its code while it stays on the
+same side of 1100 and of 1500. A code is four digits, so codes
 compare as text the way they compare as numbers.
 
 - Database: the foreign key of `entries.accountId` (`on delete restrict`),
@@ -131,8 +133,8 @@ import never change.
   `importsPostedAccount`, and `importsGuard`.
 - Code: `approveImport` and `classifyPending` lock the import's row before
   they post, and `correctImport` and `withdrawImport` correct by reversal.
-- Tests: the six `integrity.test.ts` tests whose names start with "6:",
-  `corrections.test.ts`, and `concurrency.test.ts` "6, 11: eight approvals
+- Tests: the five `integrity.test.ts` tests whose names start with "6:",
+  every test of `corrections.test.ts`, and `concurrency.test.ts` "6, 11: eight approvals
   of one import at once post one transaction" and "6, 11: eight imports of
   one bank row at once store it once and post it once". `verify()`:
   `imports`.
@@ -140,8 +142,8 @@ import never change.
 ## 7. Balances and statements are computed from posted entries, and nothing else
 
 The ledger stores no balance and no total. Every balance, the trial
-balance, the three statements and every page number is a query over the
-entries of posted transactions. So: debits equal credits over everything
+balance, the three statements and every figure a page shows is a query over
+the entries of posted transactions. So: debits equal credits over everything
 posted. Assets equal liabilities plus equity plus net income to date. The
 income statement of a period equals the change in equity over it less what
 owners put in. The cash flow statement starts from the cash held the day
@@ -149,8 +151,8 @@ before the period and ends with the cash held on its last day, which is
 what the next period starts with. A draft counts in none of them.
 
 - Held by code only: these are statements about what queries return, and a
-  constraint holds stored rows, not query results. What the database does
-  hold is that there is no stored copy that could differ.
+  constraint checks stored rows, not query results. No table has a column
+  for a balance or a total, so no stored figure can differ from the entries.
 - Code: `src/reports.ts` and `accountBalances`, `ledgerBalance` and
   `journalEntries` in `src/services.ts`, each of which reads
   `status = 'posted'`.
@@ -170,9 +172,9 @@ The ledger never turns an instant into a day for a posting: an app that has
 an instant, such as the moment a payment was made, picks the day in the
 company's time zone and passes that day. Two places choose a day when none
 is given. `createTransaction()` with no argument dates a draft the
-database's current day, and the journal page passes the day where the
-person is. A date the grid's editor returns is a `Date` at midnight UTC,
-and `toDay` takes its UTC day.
+database's current day, and the journal page passes today's date in the
+browser's time zone. A date the journal page's data grid editor returns is
+a `Date` at midnight UTC, and `toDay` takes its UTC day.
 
 - Database: the column type, and Postgres refuses a day that is not on the
   calendar.
@@ -300,12 +302,12 @@ statement sums, the first day of a period counted twice, `<` for `<=` in
 side, the posted transaction trigger made to allow updates, `authorize`
 made not to wait for its hook, the row lock taken out of an approval, out
 of the entry trigger, out of the posting's read of `ledger.books` and out
-of the account trigger, the old filter in `post` that dropped a bad line,
-references cut to four digits, the account trigger and the import trigger
+of the account trigger, the old filter that dropped a bad line put back in
+`post`, references cut to four digits, the account trigger and the import trigger
 made to refuse nothing, the commit check made to raise nothing, a journal
 page that repeats its last line, and a reversal with no `on conflict`.
-Twenty-three failed at least one test. One passed every test: with the row
-lock taken out of `accountsGuard`, a change of an account's kind no longer
+With twenty-three of the faults at least one test failed. With one fault
+every test passed: with the row lock taken out of `accountsGuard`, a change of an account's kind no longer
 waited for an entry being written to the account. The test
 `concurrency.test.ts` "4: a change of an account's kind waits for an entry
 being written to it, and is refused when the entry commits" was written for
