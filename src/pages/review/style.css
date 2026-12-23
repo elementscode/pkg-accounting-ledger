@@ -34,6 +34,21 @@
     min-width: 5.75rem;
   }
 
+  /* The link from an approved import to what its transaction did to the
+     equation, under the button. It keeps its room in every row while the
+     import waits, so approving changes no row's height, and a second press
+     where Approve was pressed does not reach it. */
+  .accounting-ledger-review-effect {
+    display: block;
+    margin-block-start: var(--space-1);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+
+  .accounting-ledger-review-effect.is-held {
+    visibility: hidden;
+  }
+
   /* An approved import stays in its row, set back, until the page shows the
      next imports. */
   .accounting-ledger-review tr[data-done] td {

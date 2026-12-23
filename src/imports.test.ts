@@ -1,5 +1,6 @@
 import { test, assert, equal } from "@elements/app";
 import { configure } from "./configure";
+import { effectOfTransaction } from "./equation";
 import {
   REVIEW_PAGE,
   RULES_PAGE,
@@ -113,6 +114,7 @@ test("imports", () => {
     const approved = approveImport(result.importId ?? "");
 
     assert(approved.transactionId !== "", "no ledger transaction");
+    equal(effectOfTransaction(approved.transactionId).reference, approved.reference);
     equal(approved.rule, undefined);
     equal(ledgerBalance("6120", "2026-12-31"), 89983);
     equal(ledgerBalance("1010", "2026-12-31"), -89983);
@@ -350,6 +352,7 @@ test("imports", () => {
     assert(review.includes("data-review-approve="), "the Approve button does not name its import");
     assert(review.includes("accounting-ledger-review-rule is-held"), "a row holds no room for its rule pattern");
     assert(!review.includes("Approved"), "an import that waits is shown as approved");
+    assert(review.includes("accounting-ledger-review-effect link-action is-held"), "a row holds no room for the link to its effect");
 
     assert(review.includes("AWS Monthly Bill"), "the description is not listed");
     assert(review.includes("($899.83)"), "the amount is not listed");

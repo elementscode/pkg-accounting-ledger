@@ -601,6 +601,9 @@ export interface Approval {
 export interface Approved {
   importId: string;
   transactionId: string;
+
+  /** The reference of the ledger transaction, such as "TX-0042", which its page and its row of the equation are opened by. */
+  reference: string;
   rule?: Rule;
 }
 

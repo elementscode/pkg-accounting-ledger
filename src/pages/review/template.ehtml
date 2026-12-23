@@ -10,8 +10,9 @@ import { PageHeader } from "@elements/ui/page-header";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { TableFrame } from "@elements/ui/table-frame";
 import { Toolbar } from "@elements/ui/toolbar";
+import { equationAtUrl } from "../../equation";
 import { approveAtOrAbove, approveImport } from "../../imports";
-import { Account, Approval, ImportStatus, PendingImport } from "../../models";
+import { Account, Approval, Approved, ImportStatus, PendingImport } from "../../models";
 import { accountingDollars } from "../../money";
 import { derivePattern } from "../../patterns";
 
@@ -39,6 +40,9 @@ interface ReviewRow {
   error: string;
   busy: boolean;
   done: boolean;
+
+  /** The reference of the transaction the approval posted, or "" until it is approved. */
+  reference: string;
 }
 
 /** What the controls over the table hold. busy is true while several are being approved. */
@@ -81,6 +85,7 @@ function toRow(item: PendingImport): ReviewRow {
     error: "",
     busy: false,
     done: false,
+    reference: "",
   };
 }
 
@@ -158,12 +163,13 @@ function reviewUrl(path: string, page: number): string {
 /* An approved import no longer waits: it leaves the count. Its row, when it
    is on this page, stays where it is and is marked done, so the rows under
    it do not move up while a person is pressing in the list. */
-function resolve(data: ReviewData, rows: ReviewRow[], id: string): void {
-  const row = rows.find((each) => each.id === id);
+function resolve(data: ReviewData, rows: ReviewRow[], approved: Approved): void {
+  const row = rows.find((each) => each.id === approved.importId);
 
   data.waiting -= 1;
 
   if (row) {
+    row.reference = approved.reference;
     row.done = true;
     row.selected = false;
     row.error = "";
@@ -195,8 +201,7 @@ function approveRow(data: ReviewData, rows: ReviewRow[], row: ReviewRow): void {
   row.error = "";
 
   try {
-    approveImport(row.id, approvalOf(row));
-    resolve(data, rows, row.id);
+    resolve(data, rows, approveImport(row.id, approvalOf(row)));
   } catch (e) {
     row.error = (e as Error).message;
   }
@@ -248,7 +253,7 @@ function approveSure(data: ReviewData, rows: ReviewRow[], bulk: Bulk): void {
 
   try {
     for (const approved of approveAtOrAbove(Number(bulk.confidence))) {
-      resolve(data, rows, approved.importId);
+      resolve(data, rows, approved);
     }
   } catch (e) {
     bulk.error = (e as Error).message;
@@ -416,6 +421,13 @@ function waitingCount(waiting: number): string {
                 >
                   {approveLabel(row)}
                 </Button>
+
+                <a
+                  class={["accounting-ledger-review-effect", "link-action", !row.done && "is-held"]}
+                  href={equationAtUrl(row.reference, data.path)}
+                >
+                  View effect
+                </a>
               </TableCell>
             </tr>
           </tbody>

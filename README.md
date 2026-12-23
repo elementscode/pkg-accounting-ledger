@@ -851,6 +851,9 @@ A bank can change or take back a transaction it reported before:
   null when the import has no suggestion.
 - `approveImport(importId: string, approval?: Approval): Approved` (`@rpc`)
   posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`.
+  `Approved` is `{ importId, transactionId, reference, rule? }`: `reference`
+  is the reference of the posted transaction, and the review page links an
+  approved row to that transaction's row of the equation page with it.
 - `approveImports(importIds: string[]): Approved[]` (`@rpc`) posts several
   imports to their suggested accounts.
 - `approveAtOrAbove(confidence: number): Approved[]` (`@rpc`) posts every

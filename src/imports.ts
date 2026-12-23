@@ -923,7 +923,25 @@ function isSuggestion(row: ImportRow, approval: Approval, account: Account): boo
   return row.accountId !== null && row.accountId === account.id;
 }
 
-function approve(importId: string, approval: Approval): Approved {
+/* What approving an import did, before the reference of its transaction is read. */
+type Posted = Omit<Approved, "reference">;
+
+/* Approvals with the reference of each one's transaction, read in one query. */
+function withReferences(posted: Posted[]): Approved[] {
+  const rows = db.query<{ id: string; reference: string }>`
+    select
+      id,
+      reference
+    from accountingLedger.transactions
+    where id = any(${posted.map((each) => each.transactionId)}::uuid[])
+  `.all();
+
+  const references = new Map(rows.map((row) => [row.id, row.reference]));
+
+  return posted.map((each) => ({ ...each, reference: references.get(each.transactionId) ?? "" }));
+}
+
+function approve(importId: string, approval: Approval): Posted {
   return db.tx(() => {
     const row = readImport(importId);
 
@@ -967,14 +985,14 @@ function approve(importId: string, approval: Approval): Approved {
 export function approveImport(importId: string, approval: Approval = {}): Approved {
   authorize(AccountingLedgerAction.Approve);
 
-  return approve(importId, approval);
+  return withReferences([approve(importId, approval)])[0];
 }
 
 /* The imports of a list that can be approved as suggested: they wait for
    review and have a suggested account. One that proposes a new account, or
    has no suggestion, is left for a person to look at on its own. */
 function approveSuggested(rows: { id: string }[]): Approved[] {
-  return db.tx(() => rows.map((row) => approve(row.id, {})));
+  return withReferences(db.tx(() => rows.map((row) => approve(row.id, {}))));
 }
 
 /**
