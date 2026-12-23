@@ -75,11 +75,27 @@ export function findAccountById(id: string): Account {
  * its row and takes the new name and kind, so an app can call this at every
  * start with its chart.
  *
+ * The accounts are written in the order of their codes, whatever order they
+ * are given in. Each write locks its code until the database transaction
+ * ends, so two calls at once that share codes take those locks in the same
+ * order and one waits for the other. Written in the order given, a call
+ * holding code 2000 and asking for 1050 and a call holding 1050 and asking
+ * for 2000 would each wait for the other, and Postgres would stop one with
+ * "deadlock detected".
+ *
  * @server
  */
 export function addAccounts(accounts: NewAccount[]): void {
+  const byCode = [...accounts].sort((a, b) => {
+    if (a.code === b.code) {
+      return 0;
+    }
+
+    return a.code < b.code ? -1 : 1;
+  });
+
   db.tx(() => {
-    for (const account of accounts) {
+    for (const account of byCode) {
       db.query`
         insert into accountingLedger.accounts (
           code,

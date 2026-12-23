@@ -43,6 +43,9 @@ const ACCOUNTS = [
   { code: SECOND, name: "Race Clearing B", kind: AccountKind.Asset },
 ];
 
+/* The codes of the chart that racers add in opposite orders. */
+const CHART_CODES = ["1393", "1394", "1395", "1396", "1397", "1398"];
+
 const DAY = "2020-01-15";
 
 const RACERS = 8;
@@ -80,6 +83,7 @@ function purge(): void {
     db.query`
       delete from accountingLedger.accounts
       where code in (${FIRST}, ${SECOND})
+        or code = any(${CHART_CODES}::text[])
     `;
   });
 }
@@ -305,6 +309,31 @@ test("concurrency", () => {
       from accountingLedger.rules
       where lower(pattern) = 'race-pattern'
     `.firstOrThrow().count, 1);
+
+    purge();
+  });
+
+  test("11: charts with the same codes in opposite orders, added at once, all commit", async () => {
+    setUp();
+
+    const forward = CHART_CODES.map((code) => ({ code, name: `Race ${code}`, kind: AccountKind.Asset }));
+    const backward = [...forward].reverse();
+
+    // Each call writes every code in one database transaction. Written in
+    // the order given, a call that holds the first code and a call that
+    // holds the last each wait for the other, and Postgres stops one of
+    // them with "deadlock detected".
+    const outcomes = await race(Array.from({ length: RACERS }, (unused, at) => {
+      return async () => addAccounts(at % 2 === 0 ? forward : backward);
+    }));
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+
+    equal(db.query<{ count: number }>`
+      select count(*)::int as count
+      from accountingLedger.accounts
+      where code = any(${CHART_CODES}::text[])
+    `.firstOrThrow().count, CHART_CODES.length);
 
     purge();
   });
