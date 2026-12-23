@@ -36,6 +36,8 @@ import {
   saveAccount,
 } from "./services";
 
+import { joinTests } from "./test-books";
+
 const CHART = [
   { code: "1010", name: "Checking", kind: AccountKind.Asset },
   { code: "4000", name: "Subscriptions", kind: AccountKind.Income },
@@ -43,6 +45,7 @@ const CHART = [
 ];
 
 function setUp(classify?: (t: ImportedTransaction, accounts: Account[]) => Classification): void {
+  joinTests();
   configure({}, { authorize: () => true, classify });
   addAccounts(CHART);
 }
@@ -105,6 +108,8 @@ function balanceOf(code: string): number {
 }
 
 test("schema", () => {
+  joinTests();
+
   test("every kind of account is stored and read back as its enum member", () => {
     configure({}, { authorize: () => true });
 

@@ -52,6 +52,8 @@ function idOf(accounts: Account[], code: string): string {
 }
 
 /* A classify hook that says every transaction is cloud hosting. */
+import { joinTests } from "./test-books";
+
 function hosting(transaction: ImportedTransaction, accounts: Account[]): Classification {
   asked.push(transaction.sourceId);
 
@@ -65,6 +67,8 @@ function setUp(classify?: (t: ImportedTransaction, accounts: Account[]) => Class
 }
 
 test("imports", () => {
+  joinTests();
+
   test("a pattern is the description without its dates, references and card digits", () => {
     equal(derivePattern("AWS Monthly Bill 12/14 CARD 3785"), "AWS Monthly Bill");
     equal(derivePattern("PURCHASE AUTHORIZED ON 12/14 GITHUB INC S584091823 CARD 3785"), "GITHUB INC");

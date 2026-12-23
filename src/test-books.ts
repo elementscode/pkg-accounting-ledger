@@ -10,6 +10,24 @@ import { addAccounts } from "./services";
  * the functions here.
  */
 
+/* The key of the advisory lock the test files share. */
+export const TESTS_LOCK = 20261223;
+
+/**
+ * Joins the tests that run beside each other: takes a shared lock for the
+ * rest of the test. Every test that reads or writes the ledger calls it
+ * first, most of them through seedChart or openLedger. The tests of
+ * concurrency.test.ts commit for real, so that file takes the same lock
+ * alone: it waits for the tests under way, runs with no other test beside
+ * it, and deletes what it committed before the others go on. No test ever
+ * sees a row another test file committed.
+ *
+ * @server
+ */
+export function joinTests(): void {
+  db.query`select pg_advisory_xact_lock_shared(${TESTS_LOCK}::bigint)`;
+}
+
 /**
  * Takes the lock a close of the books takes, for the rest of the test. A
  * test that closes or reopens the books calls it first: test files run at
@@ -20,6 +38,10 @@ import { addAccounts } from "./services";
  * @server
  */
 export function lockBooks(): void {
+  // The shared lock of the tests comes first, in every test, so that no
+  // two tests take the two locks in opposite orders.
+  joinTests();
+
   db.query`
     select 1
     from ledger.books
@@ -120,6 +142,7 @@ export function storedSums(prefix: string, from: string = "0001-01-01", to: stri
  * @server
  */
 export function openLedger(accounts: NewAccount[]): void {
+  joinTests();
   configure({}, { authorize: () => true });
   addAccounts(accounts);
 }

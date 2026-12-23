@@ -173,7 +173,11 @@ function refusesOnly(refused: LedgerAction): void {
   }
 }
 
+import { joinTests } from "./test-books";
+
 test("authorize", () => {
+  joinTests();
+
   test("a hook that refuses Read refuses every page's load function and nothing else", () => {
     refusesOnly(LedgerAction.Read);
   });

@@ -15,7 +15,11 @@ function balanceOf(code: string): number {
   return balance ? balance.cents : 0;
 }
 
+import { joinTests } from "./test-books";
+
 test("ledger", () => {
+  joinTests();
+
   test("post writes a balanced transaction to both accounts", () => {
     addAccounts(CHART);
 
