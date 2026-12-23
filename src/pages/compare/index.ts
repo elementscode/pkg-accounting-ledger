@@ -20,6 +20,11 @@ import { rangeLabel } from "../../statement-rows";
  * pages.
  */
 export interface CompareData {
+  /**
+   * The page's title, which the template writes as its h1 and the app
+   * writes in its <title>. An app that names the page otherwise in its menu
+   * sets it on the data it passes to the template.
+   */
   title: string;
   path: string;
   view: CompareChoice;
@@ -51,7 +56,7 @@ export default function load(req: Request, res: Response): CompareData {
   const compared = comparedPeriods(listAccounts(), accountSumsByMonth(), whole, span);
 
   return {
-    title: "Compare",
+    title: "Compare periods",
     path,
     view: { span },
     periodLabel: rangeLabel(whole ?? undefined),

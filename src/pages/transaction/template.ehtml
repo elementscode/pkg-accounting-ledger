@@ -4,9 +4,13 @@ import { LiveView, redirect } from "@elements/app";
 import { Alert } from "@elements/ui/alert";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
+import { Card, CardContent } from "@elements/ui/card";
 import { CellChange, DataGrid, RowAction, dataTable } from "@elements/ui/data-grid";
-import { Icon } from "@elements/ui/icon";
+import { Field } from "@elements/ui/field";
+import { FormRow, FormSection } from "@elements/ui/form-section";
 import { Input } from "@elements/ui/input";
+import { PageHeader } from "@elements/ui/page-header";
+import { TableFrame } from "@elements/ui/table-frame";
 import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
 import {
   Account,
@@ -271,120 +275,115 @@ function backLabel(accounts: Account[], back: string): string {
   data: TransactionData,
   private view: View = { mode: "equation", error: "" },
 )>
-  <div class="ledger-transaction stack is-xl">
-    <a class="link-muted row is-sm" href={data.back}>
-      <Icon name="arrow-left" />
-      {backLabel(data.accounts, data.back)}
-    </a>
+  <div class="accounting-ledger-transaction stack is-xl">
+    <PageHeader
+      title={data.title}
+      backHref={data.back}
+      backText={backLabel(data.accounts, data.back)}
+    >
+      <Badge e:if={isDraft(data.transaction)} slot="badge" variant="warning" dot>Draft</Badge>
+      <Badge e:else slot="badge" variant="success" dot>Posted</Badge>
 
-    <header class="stack is-md">
-      <div class="ledger-transaction-title">
-        <h1>Transaction {data.transaction.reference}</h1>
-
-        <Badge e:if={isDraft(data.transaction)} variant="warning" dot>Draft</Badge>
-        <Badge e:else variant="success" dot>Posted</Badge>
-
-        <div class="ledger-transaction-actions">
-          <Button
-            e:if={isDraft(data.transaction)}
-            variant="primary"
-            size="sm"
-            disabled={!balanced(data.lines, data.accounts)}
-            onclick={() => postDraft(view, data.transaction)}
-          >
-            Post
-          </Button>
-
-          <Button
-            e:if={isDraft(data.transaction)}
-            variant="outline"
-            size="sm"
-            onclick={() => discardDraft(view, data.transaction, data.back)}
-          >
-            Delete draft
-          </Button>
-
-          <Button
-            e:if={data.canReverse && !isDraft(data.transaction)}
-            variant="outline"
-            size="sm"
-            onclick={() => reverseIt(view, data.transaction, data.path)}
-          >
-            Reverse
-          </Button>
-
-          <Button
-            e:if={data.canReverse && !isDraft(data.transaction)}
-            variant="outline"
-            size="sm"
-            onclick={() => reenterIt(view, data.transaction, data.path)}
-          >
-            Reverse and re-enter
-          </Button>
-        </div>
-      </div>
-
-      <p e:if={isDraft(data.transaction)} class="ledger-transaction-note">
+      <p e:if={isDraft(data.transaction)} slot="description">
         A draft counts in no balance or statement until it is posted.
       </p>
 
-      <p e:if={!isDraft(data.transaction) && data.canReverse} class="ledger-transaction-note">
+      <p e:if={!isDraft(data.transaction) && data.canReverse} slot="description">
         A posted transaction cannot be changed. To correct it, reverse it.
       </p>
 
-      <p e:if={data.transaction.reverses} class="ledger-transaction-note">
+      <p e:if={data.transaction.reverses} slot="description">
         Reverses
         <a class="link-action" href={transactionUrl(data.transaction.reverses ?? "", data.path)}>{data.transaction.reverses}</a>.
       </p>
 
-      <p e:if={data.transaction.reversedBy} class="ledger-transaction-note">
+      <p e:if={data.transaction.reversedBy} slot="description">
         Reversed by
         <a class="link-action" href={transactionUrl(data.transaction.reversedBy ?? "", data.path)}>{data.transaction.reversedBy}</a>.
       </p>
 
-      <Alert e:if={view.error !== ""} variant="danger" description={view.error} />
+      <Button
+        e:if={isDraft(data.transaction)}
+        slot="actions"
+        variant="outline"
+        onclick={() => discardDraft(view, data.transaction, data.back)}
+      >
+        Delete draft
+      </Button>
 
-      <div class="ledger-transaction-details">
-        <Input
-          class="ledger-transaction-memo"
-          name="memo"
-          value={data.transaction.memo}
-          placeholder="Memo"
-          aria-label="Memo"
-          disabled={!isDraft(data.transaction)}
-          onchange={() => saveDetails(view, data.lines, data.transaction)}
-        />
+      <Button
+        e:if={isDraft(data.transaction)}
+        slot="actions"
+        variant="primary"
+        disabled={!balanced(data.lines, data.accounts)}
+        onclick={() => postDraft(view, data.transaction)}
+      >
+        Post
+      </Button>
 
-        <input
-          type="date"
-          class="ledger-transaction-date"
-          name="postedOn"
-          value={data.transaction.postedOn}
-          aria-label="Date"
-          disabled={!isDraft(data.transaction)}
-          onchange={() => saveDetails(view, data.lines, data.transaction)}
-        >
-      </div>
-    </header>
+      <Button
+        e:if={data.canReverse && !isDraft(data.transaction)}
+        slot="actions"
+        variant="outline"
+        onclick={() => reverseIt(view, data.transaction, data.path)}
+      >
+        Reverse
+      </Button>
 
-    <div class="stack is-md">
-      <div class="ledger-transaction-views">
-        <h2 class="text-xl">Entries</h2>
+      <Button
+        e:if={data.canReverse && !isDraft(data.transaction)}
+        slot="actions"
+        variant="outline"
+        onclick={() => reenterIt(view, data.transaction, data.path)}
+      >
+        Reverse and re-enter
+      </Button>
+    </PageHeader>
 
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          spacing={0}
-          value={view.mode}
-          label="How the entries are written"
-          onValueChange={(mode: string, press: { cancel(): void }) => keepPressed(mode, press)}
-        >
-          <ToggleGroupItem value="equation">Assets = Liabilities + Equity</ToggleGroupItem>
-          <ToggleGroupItem value="debitCredit">Debits and credits</ToggleGroupItem>
-          <ToggleGroupItem value="signed">Plus and minus</ToggleGroupItem>
-        </ToggleGroup>
-      </div>
+    <Alert e:if={view.error !== ""} variant="danger" description={view.error} />
+
+    <Card>
+      <CardContent>
+        <FormSection>
+          <FormRow>
+            <Field label="Memo" reserveError={false}>
+              <Input
+                name="memo"
+                value={data.transaction.memo}
+                disabled={!isDraft(data.transaction)}
+                onchange={() => saveDetails(view, data.lines, data.transaction)}
+              />
+            </Field>
+
+            <Field label="Date" reserveError={false}>
+              <Input
+                type="date"
+                name="postedOn"
+                value={data.transaction.postedOn}
+                disabled={!isDraft(data.transaction)}
+                onchange={() => saveDetails(view, data.lines, data.transaction)}
+              />
+            </Field>
+          </FormRow>
+        </FormSection>
+      </CardContent>
+    </Card>
+
+    <TableFrame title="Entries">
+      <ToggleGroup
+        slot="actions"
+        type="single"
+        variant="outline"
+        size="sm"
+        spacing={0}
+        value={view.mode}
+        label="How the entries are written"
+        onValueChange={(mode: string, press: { cancel(): void }) => keepPressed(mode, press)}
+      >
+        <ToggleGroupItem value="equation">Assets = Liabilities + Equity</ToggleGroupItem>
+        <ToggleGroupItem value="debitCredit">Debits and credits</ToggleGroupItem>
+        <ToggleGroupItem value="signed">Plus and minus</ToggleGroupItem>
+      </ToggleGroup>
 
       <DataGrid
         label="Entries of the transaction"
@@ -403,6 +402,6 @@ function backLabel(accounts: Account[], back: string): string {
         hideable={false}
         groupable={false}
       />
-    </div>
+    </TableFrame>
   </div>
 </Transaction>

@@ -1,12 +1,14 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
 @layer templates {
   /* Where cash came from beside where it went, with the sum under both. */
-  .ledger-cash-sources {
+  .accounting-ledger-cash-sources {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--space-6) var(--space-12);
   }
 
-  .ledger-cash-sources-list {
+  .accounting-ledger-cash-sources-list {
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
@@ -17,7 +19,7 @@
 
   /* A movement is a link to its entries: the name and the amount on one
      line, and the bar under them. */
-  .ledger-cash-sources-item {
+  .accounting-ledger-cash-sources-item {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-1) var(--space-4);
@@ -25,18 +27,18 @@
     text-decoration: none;
   }
 
-  .ledger-cash-sources-item:hover .ledger-cash-sources-name {
+  .accounting-ledger-cash-sources-item:hover .accounting-ledger-cash-sources-name {
     color: var(--accent);
     text-decoration: underline;
   }
 
-  .ledger-cash-sources-amount {
+  .accounting-ledger-cash-sources-amount {
     font-variant-numeric: tabular-nums lining-nums;
   }
 
   /* Every bar of both lists is on one scale, so a long bar on one side can
      be compared with a long bar on the other. */
-  .ledger-cash-sources-track {
+  .accounting-ledger-cash-sources-track {
     display: block;
     grid-column: 1 / -1;
     height: 0.625rem;
@@ -44,32 +46,27 @@
     background: color-mix(in srgb, var(--rule) 55%, transparent);
   }
 
-  .ledger-cash-sources-bar {
+  .accounting-ledger-cash-sources-bar {
     display: block;
     height: 100%;
     border-radius: inherit;
     background: var(--chart-1);
   }
 
-  .ledger-cash-sources-bar.is-use {
+  .accounting-ledger-cash-sources-bar.is-use {
     background: var(--chart-4);
-  }
-
-  .ledger-cash-sources-none {
-    margin: 0;
-    color: var(--ink-soft);
   }
 
   /* The sum is as wide as one list and sits under the uses, where the eye
      ends after reading both lists. */
-  .ledger-cash-sources-sum {
+  .accounting-ledger-cash-sources-sum {
     grid-column: 2;
     width: 100%;
     border-collapse: collapse;
   }
 
-  .ledger-cash-sources-sum th,
-  .ledger-cash-sources-sum td {
+  .accounting-ledger-cash-sources-sum th,
+  .accounting-ledger-cash-sources-sum td {
     padding: var(--space-2) 0;
     border: 0;
     background: none;
@@ -77,23 +74,23 @@
     text-align: start;
   }
 
-  .ledger-cash-sources-sum td {
+  .accounting-ledger-cash-sources-sum td {
     text-align: end;
     font-variant-numeric: tabular-nums lining-nums;
   }
 
-  .ledger-cash-sources-sum .is-total th,
-  .ledger-cash-sources-sum .is-total td {
+  .accounting-ledger-cash-sources-sum .is-total th,
+  .accounting-ledger-cash-sources-sum .is-total td {
     border-top: 3px double var(--rule-strong);
     font-weight: var(--weight-bold);
   }
 
   @media (max-width: 60rem) {
-    .ledger-cash-sources {
+    .accounting-ledger-cash-sources {
       grid-template-columns: minmax(0, 1fr);
     }
 
-    .ledger-cash-sources-sum {
+    .accounting-ledger-cash-sources-sum {
       grid-column: 1;
     }
   }

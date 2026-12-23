@@ -2,7 +2,7 @@ import { Request, Response } from "@elements/app";
 import { BalanceOnDay, RegisterEntry, registerUrl } from "../../accounts";
 import { authorize, ledgerOptions } from "../../configure";
 import { Account, LedgerAction } from "../../models";
-import { accountBalanceOnDays, accountRegister } from "../../reports";
+import { REGISTER_PAGE, accountBalanceOnDays, accountRegister } from "../../reports";
 import { findAccount } from "../../services";
 import { yearEndingOn } from "../../statements";
 
@@ -11,6 +11,11 @@ import { yearEndingOn } from "../../statements";
  * path is where the app routes the ledger's pages.
  */
 export interface AccountData {
+  /**
+   * The page's title, which the template writes as its h1 and the app
+   * writes in its <title>. An app that names the page otherwise in its menu
+   * sets it on the data it passes to the template.
+   */
   title: string;
   path: string;
   account: Account;
@@ -30,11 +35,11 @@ export interface AccountData {
   /** The address of this page of the register, which a transaction comes back to. */
   here: string;
 
-  /** The address of the page of newer entries, or "" on the first page. */
-  newer: string;
+  /** The page of the register the rows are from, counted from 1, the newest entries. */
+  page: number;
 
-  /** The address of the page of older entries, or "" on the last page. */
-  older: string;
+  /** The most entries one page of the register holds. */
+  pageSize: number;
 }
 
 /**
@@ -54,7 +59,7 @@ export default function load(req: Request, res: Response): AccountData {
   const register = accountRegister(account, Number(req.query.page ?? 1));
 
   return {
-    title: "Account",
+    title: account.name,
     path,
     account,
     entries: register.entries,
@@ -62,7 +67,7 @@ export default function load(req: Request, res: Response): AccountData {
     days: register.lastDay ? accountBalanceOnDays(account, yearEndingOn(register.lastDay)) : [],
     rows: register.rows,
     here: registerUrl(account.code, register.page, path),
-    newer: register.page > 1 ? registerUrl(account.code, register.page - 1, path) : "",
-    older: register.page < register.pages ? registerUrl(account.code, register.page + 1, path) : "",
+    page: register.page,
+    pageSize: REGISTER_PAGE,
   };
 }

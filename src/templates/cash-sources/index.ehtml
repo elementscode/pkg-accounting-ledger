@@ -1,4 +1,5 @@
 import "./style.css";
+import { Empty } from "@elements/ui/empty";
 import {
   CashMovement,
   SourcesAndUses,
@@ -8,10 +9,10 @@ import {
 
 function barClass(use: boolean): string {
   if (use) {
-    return "ledger-cash-sources-bar is-use";
+    return "accounting-ledger-cash-sources-bar is-use";
   }
 
-  return "ledger-cash-sources-bar";
+  return "accounting-ledger-cash-sources-bar";
 }
 
 function totalClass(total: boolean): string {
@@ -30,12 +31,12 @@ function totalClass(total: boolean): string {
   <section class="stack is-md" aria-label={title}>
     <p class="eyebrow">{title}</p>
 
-    <ul class="ledger-cash-sources-list">
+    <ul class="accounting-ledger-cash-sources-list">
       <li e:for={movement of movements}>
-        <a class="ledger-cash-sources-item" href={movement.href}>
-          <span class="ledger-cash-sources-name">{movement.label}</span>
-          <span class="ledger-cash-sources-amount">{movement.amount}</span>
-          <span class="ledger-cash-sources-track">
+        <a class="accounting-ledger-cash-sources-item" href={movement.href}>
+          <span class="accounting-ledger-cash-sources-name">{movement.label}</span>
+          <span class="accounting-ledger-cash-sources-amount">{movement.amount}</span>
+          <span class="accounting-ledger-cash-sources-track">
             <span
               class={barClass(use)}
               style={`width: ${barWidth(movement)}`}
@@ -45,7 +46,7 @@ function totalClass(total: boolean): string {
       </li>
     </ul>
 
-    <p e:if={movements.length === 0} class="ledger-cash-sources-none">None in this period.</p>
+    <Empty e:if={movements.length === 0} description="None in this period." />
   </section>
 </MovementList>
 
@@ -56,11 +57,11 @@ function totalClass(total: boolean): string {
 <CashSources (
   cash: SourcesAndUses,
 )>
-  <div class="ledger-cash-sources">
+  <div class="accounting-ledger-cash-sources">
     <MovementList title="Sources" movements={cash.sources} use={false} />
     <MovementList title="Uses" movements={cash.uses} use={true} />
 
-    <table class="ledger-cash-sources-sum" aria-label="Change in cash">
+    <table class="accounting-ledger-cash-sources-sum" aria-label="Change in cash">
       <tbody>
         <tr e:for={row of cashSumRows(cash)} class={totalClass(row.total)}>
           <th scope="row">{row.label}</th>

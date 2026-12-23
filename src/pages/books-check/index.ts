@@ -5,6 +5,11 @@ import { VerifyReport, verify } from "../../verify";
 
 /** What the books check page shows. path is where the app routes the ledger's pages. */
 export interface BooksCheckData {
+  /**
+   * The page's title, which the template writes as its h1 and the app
+   * writes in its <title>. An app that names the page otherwise in its menu
+   * sets it on the data it passes to the template.
+   */
   title: string;
   path: string;
   report: VerifyReport;

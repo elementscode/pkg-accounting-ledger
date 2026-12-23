@@ -1,7 +1,7 @@
-import "./style.css";
 import type { CompareData } from "./index";
 import { redirect } from "@elements/app";
 import { Card, CardContent } from "@elements/ui/card";
+import { PageHeader } from "@elements/ui/page-header";
 import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
 import { CompareSpan } from "../../comparison";
 import { ComparisonTable } from "../../templates/comparison-table";
@@ -25,15 +25,10 @@ function chooseSpan(data: CompareData, span: string, press: { cancel(): void }):
 <Compare (
   data: CompareData,
 )>
-  <div class="ledger-compare stack is-xl">
-    <header class="ledger-compare-header">
-      <div class="stack is-xs">
-        <p class="eyebrow">Financial statements</p>
-        <h1>Compare periods</h1>
-        <p class="lede">{data.periodLabel}</p>
-      </div>
-
+  <div class="accounting-ledger-compare stack is-xl">
+    <PageHeader label="Financial statements" title={data.title} description={data.periodLabel}>
       <ToggleGroup
+        slot="actions"
         type="single"
         variant="outline"
         spacing={0}
@@ -44,7 +39,7 @@ function chooseSpan(data: CompareData, span: string, press: { cancel(): void }):
         <ToggleGroupItem value="month">Monthly</ToggleGroupItem>
         <ToggleGroupItem value="quarter">Quarterly</ToggleGroupItem>
       </ToggleGroup>
-    </header>
+    </PageHeader>
 
     <Card title="Income statement" titleId="income-title">
       <CardContent>

@@ -7,6 +7,7 @@ import type { ChartConfig } from "@elements/ui/chart";
 import { AreaChart } from "@elements/ui/chart-area";
 import { Empty } from "@elements/ui/empty";
 import { Icon } from "@elements/ui/icon";
+import { PageHeader } from "@elements/ui/page-header";
 import { StatCard } from "@elements/ui/stat-card";
 import { transactionUrl } from "../../accounts";
 import { journalUrl } from "../../filter";
@@ -36,13 +37,10 @@ function openCashDay(data: OverviewData, index: number): void {
 <Overview (
   data: OverviewData,
 )>
-  <div class="ledger-overview stack is-xl">
-    <header class="stack is-xs">
-      <h1>Overview</h1>
-      <p class="lede">{data.periodLabel}</p>
-    </header>
+  <div class="accounting-ledger-overview stack is-xl">
+    <PageHeader title={data.title} description={data.periodLabel} />
 
-    <div class="ledger-overview-stats">
+    <div class="accounting-ledger-overview-stats">
       <StatCard
         label="Cash"
         value={data.cash}
@@ -68,7 +66,7 @@ function openCashDay(data: OverviewData, index: number): void {
       />
     </div>
 
-    <div class="ledger-overview-panels">
+    <div class="accounting-ledger-overview-panels">
       <Card title="Cash at the end of each day">
         <ButtonLink slot="action" href={`${data.path}/statements`} variant="link">
           Statements
@@ -96,10 +94,10 @@ function openCashDay(data: OverviewData, index: number): void {
         </ButtonLink>
 
         <CardContent>
-          <table class="ledger-overview-recent" aria-label="Latest transactions">
+          <table class="accounting-ledger-overview-recent" aria-label="Latest transactions">
             <tbody>
               <tr e:for={recent of data.recent}>
-                <td class="ledger-overview-quiet">{recent.day}</td>
+                <td class="accounting-ledger-overview-quiet">{recent.day}</td>
                 <th scope="row">
                   <a class="link-action" href={transactionUrl(recent.reference, data.path)}>{recent.memo}</a>
                 </th>

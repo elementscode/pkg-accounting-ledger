@@ -1,40 +1,52 @@
 import { Request, Response } from "@elements/app";
 import { authorize, ledgerOptions } from "../../configure";
-import { countPendingImports, listPendingImports } from "../../imports";
+import { REVIEW_PAGE, listPendingImportsPage } from "../../imports";
 import { Account, LedgerAction, PendingImport } from "../../models";
 import { listAccounts } from "../../services";
 
-/** How many waiting imports the review page shows at once, oldest first. */
-export const REVIEW_PAGE = 200;
-
 /** What the review page shows. path is where the app routes the ledger's pages. */
 export interface ReviewData {
+  /**
+   * The page's title, which the template writes as its h1 and the app
+   * writes in its <title>. An app that names the page otherwise in its menu
+   * sets it on the data it passes to the template.
+   */
   title: string;
   path: string;
   accounts: Account[];
 
-  /** The oldest waiting imports, REVIEW_PAGE at most. */
+  /** One page of the waiting imports, oldest first. */
   imports: PendingImport[];
 
   /** How many imports wait in all. */
   waiting: number;
+
+  /** The page the imports are from, counted from 1, the oldest imports. */
+  page: number;
+
+  /** The most imports one page holds. */
+  pageSize: number;
 }
 
 /**
- * Loads the imports waiting for a person, the oldest 200 of them. It has a
- * route's signature, so it can call redirect(), throw a not-found error, or
- * set a status, cookie or header.
+ * Loads one page of the imports waiting for a person, oldest first. The
+ * page query counts from 1. It has a route's signature, so it can call
+ * redirect(), throw a not-found error, or set a status, cookie or header.
  *
  * @server
  */
 export default function load(req: Request, res: Response): ReviewData {
   authorize(LedgerAction.Read);
 
+  const waiting = listPendingImportsPage(Number(req.query.page ?? 1));
+
   return {
     title: "Review",
     path: ledgerOptions().path,
     accounts: listAccounts(),
-    imports: listPendingImports(REVIEW_PAGE),
-    waiting: countPendingImports(),
+    imports: waiting.imports,
+    waiting: waiting.waiting,
+    page: waiting.page,
+    pageSize: REVIEW_PAGE,
   };
 }

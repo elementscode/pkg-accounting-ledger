@@ -238,7 +238,7 @@ test("verify", async () => {
     const clean = new BooksCheck({ data: booksCheckLoad(request, {} as Response) }).toHtml();
 
     assert(clean.includes("Every check passed"), "clean books are not shown as passing");
-    assert(clean.includes("No period is closed."), "the closed period is not shown");
+    assert(clean.includes("No period is closed"), "the closed period is not shown");
 
     await byForce(() => db.query`
       update ledger.entries

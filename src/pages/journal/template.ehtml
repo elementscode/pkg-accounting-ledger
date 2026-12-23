@@ -21,9 +21,14 @@ import {
   searchJournal,
 } from "../../services";
 import { Icon } from "@elements/ui/icon";
+import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
-import { Button } from "@elements/ui/button";
+import { PageHeader } from "@elements/ui/page-header";
+import { TableFrame } from "@elements/ui/table-frame";
+import { Toolbar } from "@elements/ui/toolbar";
+import { Button, ButtonLink } from "@elements/ui/button";
 import { Badge, BadgeVariant } from "@elements/ui/badge";
+import { Field } from "@elements/ui/field";
 import {
   CellChange,
   CellContent,
@@ -557,93 +562,84 @@ function emptyText(filter: JournalFilter): string {
     error: "",
   },
 )>
-  <div class="ledger-journal stack is-xl">
-    <a e:if={data.filter.back !== ""} class="link-muted row is-sm" href={data.filter.back}>
-      <Icon name="arrow-left" />
-      {backLabel(data.filter)}
-    </a>
+  <div class="accounting-ledger-journal stack is-xl">
+    <PageHeader
+      label="General ledger"
+      title={data.title}
+      description="Every transaction and the entries it posts."
+      backHref={data.filter.back}
+      backText={backLabel(data.filter)}
+    >
+      <Badge slot="badge" variant={draftVariant(data, held)} dot>{draftSummary(data, held)}</Badge>
 
-    <header class="cluster is-lg justify-between items-end">
-      <div class="stack is-xs">
-        <p class="eyebrow">General ledger</p>
-        <h1>Journal</h1>
-        <p class="lede">
-          Every transaction and the entries it posts.
-        </p>
-      </div>
-
-      <div class="cluster is-md items-center">
-        <Badge variant={draftVariant(data, held)} dot>{draftSummary(data, held)}</Badge>
-
-        <Button variant="primary" size="sm" onclick={() => startTransaction(data.path)}>
-          <Icon name="plus" />
-          New transaction
-        </Button>
-      </div>
-    </header>
-
-    <div class="ledger-journal-filter" role="group" aria-label="What the journal shows">
-      <NativeSelect
-        value={chosen.subject}
-        options={subjectOptions(data.accounts, data.filter)}
-        aria-label="Accounts"
-        onchange={() => chooseSubject(data.filter, chosen, data.path)}
-      />
-
-      <label>
-        From
-        <input
-          type="date"
-          name="from"
-          value={data.filter.from}
-          onchange={() => apply(data.filter, data.path)}
-        >
-      </label>
-
-      <label>
-        To
-        <input
-          type="date"
-          name="to"
-          value={data.filter.to}
-          onchange={() => apply(data.filter, data.path)}
-        >
-      </label>
-
-      <span class="ledger-journal-filter-total">
-        {filterTotal(data, held)}
-      </span>
-
-      <a
-        e:if={isFiltered(data.filter)}
-        class="link-action ledger-journal-filter-clear"
-        href={journalUrl({}, data.path)}
-      >
-        Show every entry
-      </a>
-    </div>
+      <Button slot="actions" variant="primary" onclick={() => startTransaction(data.path)}>
+        <Icon name="plus" />
+        New transaction
+      </Button>
+    </PageHeader>
 
     <Alert e:if={held.error !== ""} variant="danger" description={held.error} />
 
-    <DataGrid
-      label="Journal"
-      table={journalTable(data, held)}
-      density="default"
-      sorting={JOURNAL_ORDER}
-      pageSize={50}
-      cellSelection
-      fillHandle={false}
-      search={data.filter.search}
-      searchPlaceholder="Search the journal..."
-      onSearchChange={(text: string) => search(data, held, text)}
-      exportFilename={exportName()}
-      emptyText={emptyText(data.filter)}
-    />
+    <TableFrame>
+      <Toolbar
+        slot="toolbar"
+        role="group"
+        label="What the journal shows"
+        summary={filterTotal(data, held)}
+      >
+        <NativeSelect
+          value={chosen.subject}
+          options={subjectOptions(data.accounts, data.filter)}
+          aria-label="Accounts"
+          onchange={() => chooseSubject(data.filter, chosen, data.path)}
+        />
 
-    <div e:if={held.next !== ""} class="ledger-journal-older">
-      <Button variant="outline" size="sm" onclick={() => loadOlder(data, held)}>
+        <Field label="From" reserveError={false}>
+          <Input
+            type="date"
+            name="from"
+            value={data.filter.from}
+            onchange={() => apply(data.filter, data.path)}
+          />
+        </Field>
+
+        <Field label="To" reserveError={false}>
+          <Input
+            type="date"
+            name="to"
+            value={data.filter.to}
+            onchange={() => apply(data.filter, data.path)}
+          />
+        </Field>
+
+        <ButtonLink
+          e:if={isFiltered(data.filter)}
+          slot="actions"
+          variant="ghost"
+          href={journalUrl({}, data.path)}
+        >
+          Show every entry
+        </ButtonLink>
+      </Toolbar>
+
+      <DataGrid
+        label="Journal"
+        table={journalTable(data, held)}
+        density="default"
+        sorting={JOURNAL_ORDER}
+        pageSize={50}
+        cellSelection
+        fillHandle={false}
+        search={data.filter.search}
+        searchPlaceholder="Search the journal..."
+        onSearchChange={(text: string) => search(data, held, text)}
+        exportFilename={exportName()}
+        emptyText={emptyText(data.filter)}
+      />
+
+      <Button e:if={held.next !== ""} slot="footer" variant="outline" size="sm" onclick={() => loadOlder(data, held)}>
         Load older entries
       </Button>
-    </div>
+    </TableFrame>
   </div>
 </Journal>

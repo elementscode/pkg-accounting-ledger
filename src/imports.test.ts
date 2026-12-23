@@ -1,6 +1,8 @@
 import { test, assert, equal } from "@elements/app";
 import { configure } from "./configure";
 import {
+  REVIEW_PAGE,
+  RULES_PAGE,
   addRules,
   approveAtOrAbove,
   approveImport,
@@ -9,7 +11,9 @@ import {
   importTransaction,
   importTransactions,
   listPendingImports,
+  listPendingImportsPage,
   listRules,
+  listRulesPage,
   matchRule,
   saveRule,
 } from "./imports";
@@ -332,10 +336,20 @@ test("imports", () => {
     saveRule({ pattern: "ACME PAYROLL", accountId: findAccount("6200").id });
 
     const review = new Review({
-      data: { title: "Review", path: "/books", accounts: listAccounts(), imports: listPendingImports(1), waiting: 3 },
+      data: {
+        title: "Review",
+        path: "/books",
+        accounts: listAccounts(),
+        imports: listPendingImports(1),
+        waiting: 3,
+        page: 1,
+        pageSize: 1,
+      },
     }).toHtml();
 
-    assert(review.includes("3 transactions waiting, the oldest 1 shown"), "the page does not say more are waiting");
+    assert(review.includes("3 transactions waiting"), "the page does not say how many are waiting");
+    assert(review.includes("Showing 1 to 1 of 3"), "the page does not say which imports it shows");
+    assert(review.includes("href='/books/review?page=2'"), "no link to the second page");
 
     assert(review.includes("AWS Monthly Bill"), "the description is not listed");
     assert(review.includes("($899.83)"), "the amount is not listed");
@@ -343,12 +357,54 @@ test("imports", () => {
     assert(review.includes("AWS is cloud hosting"), "the reason is not listed");
     assert(review.includes("href='/books/rules'"), "no link to the rules");
 
+    const saved = listRulesPage();
+
     const rules = new Rules({
-      data: { title: "Rules", path: "/books", accounts: listAccounts(), rules: listRules() },
+      data: {
+        title: "Rules",
+        path: "/books",
+        accounts: listAccounts(),
+        rules: saved.rules,
+        total: saved.total,
+        page: saved.page,
+        pageSize: RULES_PAGE,
+      },
     }).toHtml();
 
     assert(rules.includes("ACME PAYROLL"), "the rule is not listed");
     assert(rules.includes("1 rule"), "the rules are not counted");
+  });
+
+  test("the rules and the waiting imports are read a page at a time, in an order that does not change", () => {
+    setUp(hosting);
+
+    const office = findAccount("6200").id;
+
+    for (let n = 0; n < RULES_PAGE + 2; n += 1) {
+      saveRule({ pattern: `VENDOR ${String(n).padStart(3, "0")}`, accountId: office });
+      importTransaction(bank(`PAGE${n}`, `Unknown vendor ${n}`, -100 - n));
+    }
+
+    const first = listRulesPage(1);
+    const second = listRulesPage(2);
+
+    equal(first.total, RULES_PAGE + 2);
+    equal(first.rules.length, RULES_PAGE);
+    equal(second.rules.map((rule) => rule.pattern), ["VENDOR 050", "VENDOR 051"]);
+    equal(listRulesPage(9).page, 2);
+    equal([...first.rules, ...second.rules].map((rule) => rule.id), listRules().map((rule) => rule.id));
+
+    const waiting = listPendingImportsPage(1);
+    const rest = listPendingImportsPage(2);
+
+    equal(waiting.waiting, REVIEW_PAGE + 2);
+    equal(waiting.imports.length, REVIEW_PAGE);
+    equal(rest.imports.length, 2);
+    equal(listPendingImportsPage(9).page, 2);
+    equal(
+      [...waiting.imports, ...rest.imports].map((each) => each.id),
+      listPendingImports().map((each) => each.id),
+    );
   });
 
   test("addRules adds each rule once, by account code, and skips a code not in the chart", () => {

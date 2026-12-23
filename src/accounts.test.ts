@@ -48,7 +48,7 @@ test("accounts", () => {
 
     const page = new Accounts({ data: load(request(), RESPONSE) }).toHtml();
 
-    assert(page.includes("<h1>Accounts</h1>"), "the page has its heading");
+    assert(page.includes(">Accounts</h1>"), "the page has its heading");
     assert(page.includes("href='/books/accounts/1000'"), "the bank links to its register");
     assert(page.includes("Operating costs"), "the groups are named");
   });

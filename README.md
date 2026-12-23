@@ -370,7 +370,10 @@ The import of a page is `@elements/accounting-ledger/pages/<folder>` for `load` 
 data type, and `@elements/accounting-ledger/pages/<folder>/template` for the template.
 `load` has the signature of a route, so it can call `redirect()`, throw a
 not-found error, or set a status, cookie or header. Every `load` returns
-`title`, the title of the page, and `path`.
+`title` and `path`. The template writes `title` as the page's `<h1>`, and the
+app writes it in its `<title>`. An app that names a page otherwise in its
+menu sets `data.title` to the menu's label before it passes `data` to the
+template.
 
 | Page folder | Template | Data type | Route under `path` | What `load` checks and reads |
 |---|---|---|---|---|
@@ -381,8 +384,8 @@ not-found error, or set a status, cookie or header. Every `load` returns
 | `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. The `page` query picks a page of the register. Throws a not-found error when no account has `req.params.code`. |
 | `statements` | `<Statements>` | `StatementsData` | `/statements` | `Read`. The query picks the period: `span` and `period`. |
 | `compare` | `<Compare>` | `CompareData` | `/statements/compare` | `Read`. The `span` query is `month` or `quarter`. |
-| `review` | `<Review>` | `ReviewData` | `/review` | `Read`. |
-| `rules` | `<Rules>` | `RulesData` | `/rules` | `Read`. |
+| `review` | `<Review>` | `ReviewData` | `/review` | `Read`. The `page` query picks a page of the waiting imports. |
+| `rules` | `<Rules>` | `RulesData` | `/rules` | `Read`. The `page` query picks a page of the rules. |
 | `books-check` | `<BooksCheck>` | `BooksCheckData` | `/books-check` | `Verify`. Runs `verify()`. |
 
 Each template links to the other pages at these paths under `path`, so the
@@ -393,7 +396,15 @@ statements in Postgres and returns the finished rows. The journal page holds
 the lines of the drafts, which a person edits in place, and one page of 200
 posted lines, newest first, with a button that loads the 200 before them.
 The account page shows 100 entries of the register a page. The review page
-shows the oldest 200 imports that wait and says how many wait in all.
+shows 50 waiting imports a page, oldest first, and the rules page 50 rules a
+page. Each of the three reads its page from Postgres, with the page number
+in the URL.
+
+Every page is built from the page templates of `@elements/ui`: `PageHeader`
+for the title, `TableFrame` around each table, `Toolbar` for the controls
+over a table, `FormSection` for a form and `DetailList` for the facts of one
+record. The journal and the entries of a transaction are a `DataGrid` inside
+a `TableFrame`.
 
 Smaller templates an app can use in its own page:
 
@@ -569,9 +580,11 @@ A bank can change or take back a transaction it reported before:
   time changes nothing, and a withdrawn import cannot be corrected or
   approved.
 
-- `listPendingImports(limit?: number): PendingImport[]` returns the imports
-  with the status `pending` or `review`, oldest first.
-  `countPendingImports(): number` returns how many there are. Each has
+- `listPendingImports(limit?: number, offset?: number): PendingImport[]`
+  returns the imports with the status `pending` or `review`, oldest first.
+  `countPendingImports(): number` returns how many there are.
+  `listPendingImportsPage(page?: number): PendingImportPage` returns one page
+  of `REVIEW_PAGE` (50) imports as `{ imports, waiting, page }`. Each import has
   `cashAccountId` and the code that account has now in
   `cashAccountCode`. `accountId`, `confidence`, `reason` and `newAccount` are
   null when the import has no suggestion.
@@ -584,6 +597,8 @@ A bank can change or take back a transaction it reported before:
   `approveImports` and `approveAtOrAbove` skip an import that has no
   suggested account or that proposes a new account.
 - `listRules(): Rule[]` returns the saved rules.
+  `listRulesPage(page?: number): RulePage` returns one page of `RULES_PAGE`
+  (50) rules as `{ rules, total, page }`.
 - `matchRule(description: string): Rule | undefined` returns the rule that
   matches a description.
 - `saveRule(rule: SavedRule): Rule` (`@rpc`) adds or changes a rule. Its

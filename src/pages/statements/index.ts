@@ -35,6 +35,11 @@ export interface PeriodLink {
  * one period. path is where the app routes the ledger's pages.
  */
 export interface StatementsData {
+  /**
+   * The page's title, which the template writes as its h1 and the app
+   * writes in its <title>. An app that names the page otherwise in its menu
+   * sets it on the data it passes to the template.
+   */
   title: string;
   path: string;
 
@@ -84,7 +89,7 @@ export default function load(req: Request, res: Response): StatementsData {
   const months = accountSumsByMonth({ to: range?.to });
 
   return {
-    title: "Statements",
+    title: "Financial statements",
     path,
     view: { span, period: chosen?.id ?? "" },
     here,

@@ -1,15 +1,8 @@
-@layer templates {
-  /* The balance of the account, read at a glance beside its name. */
-  .ledger-account-balance {
-    margin: 0;
-    font-size: var(--text-3xl);
-    font-weight: var(--weight-semibold);
-    font-variant-numeric: tabular-nums lining-nums;
-    text-align: end;
-  }
+@layer reset, tokens, base, components, templates, utilities, overrides;
 
+@layer templates {
   /* The running balance is the column the register is read for. */
-  .ledger-account-running {
+  .accounting-ledger-account-running {
     font-weight: var(--weight-semibold);
   }
 }

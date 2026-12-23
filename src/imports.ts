@@ -87,6 +87,61 @@ export function listRules(): Rule[] {
   `.all();
 }
 
+/** How many rules one page of the rules page holds. */
+export const RULES_PAGE = 50;
+
+/** One page of the saved rules, and how many rules there are in all. */
+export interface RulePage {
+  rules: Rule[];
+  total: number;
+
+  /** The page the rules are from, counted from 1. A page past the last is the last. */
+  page: number;
+}
+
+/* The page to show of a list of total rows: page when it is a whole number
+   from 1 to the last page, the last page when it is past it, else 1. */
+function shownPage(page: number, total: number, pageSize: number): number {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+
+  if (!Number.isInteger(page)) {
+    return 1;
+  }
+
+  return Math.min(Math.max(page, 1), pages);
+}
+
+/**
+ * One page of the saved rules, in the order of listRules(). A page holds
+ * RULES_PAGE rules, and page counts from 1.
+ *
+ * @server
+ */
+export function listRulesPage(page: number = 1): RulePage {
+  const total = db.query<{ count: number }>`
+    select count(*)::int as count
+    from ledger.rules
+  `.firstOrThrow().count;
+
+  const shown = shownPage(page, total, RULES_PAGE);
+
+  const rules = db.query<Rule>`
+    select
+      id,
+      pattern,
+      kind,
+      accountId
+    from ledger.rules
+    order by
+      lower(pattern),
+      id
+    limit ${RULES_PAGE}
+    offset ${(shown - 1) * RULES_PAGE}
+  `.all();
+
+  return { rules, total, page: shown };
+}
+
 /**
  * The rule that matches a description, or undefined when none does. Case is
  * ignored. When several rules match, the one with the longest pattern wins,
@@ -753,7 +808,7 @@ export function classifyPending(limit: number = 50): number {
  *
  * @server
  */
-export function listPendingImports(limit?: number): PendingImport[] {
+export function listPendingImports(limit?: number, offset: number = 0): PendingImport[] {
   // With no limit given, every row is returned: "limit null" is no limit.
   const waiting = importRows(sql`
     where i.status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
@@ -762,9 +817,40 @@ export function listPendingImports(limit?: number): PendingImport[] {
       i.createdAt,
       i.id
     limit ${limit ?? null}::bigint
+    offset ${offset}
   `);
 
   return db.query<PendingImport>(waiting).all();
+}
+
+/** How many waiting imports one page of the review page holds. */
+export const REVIEW_PAGE = 50;
+
+/** One page of the imports that are not posted yet, and how many wait in all. */
+export interface PendingImportPage {
+  imports: PendingImport[];
+  waiting: number;
+
+  /** The page the imports are from, counted from 1. A page past the last is the last. */
+  page: number;
+}
+
+/**
+ * One page of the imports that are not posted yet, in the order of
+ * listPendingImports(). A page holds REVIEW_PAGE imports, and page counts
+ * from 1.
+ *
+ * @server
+ */
+export function listPendingImportsPage(page: number = 1): PendingImportPage {
+  const waiting = countPendingImports();
+  const shown = shownPage(page, waiting, REVIEW_PAGE);
+
+  return {
+    imports: listPendingImports(REVIEW_PAGE, (shown - 1) * REVIEW_PAGE),
+    waiting,
+    page: shown,
+  };
 }
 
 /**

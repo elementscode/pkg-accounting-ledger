@@ -13,6 +13,11 @@ import { yearEndingOn } from "../../statements";
  * the app routes the ledger's pages.
  */
 export interface OverviewData {
+  /**
+   * The page's title, which the template writes as its h1 and the app
+   * writes in its <title>. An app that names the page otherwise in its menu
+   * sets it on the data it passes to the template.
+   */
   title: string;
   path: string;
 
@@ -50,7 +55,7 @@ export default function load(req: Request, res: Response): OverviewData {
   const all = statements();
 
   return {
-    title: "Ledger",
+    title: "Overview",
     path,
     periodLabel: rangeLabel(posted.period ?? undefined),
     cash: wholeAccountingDollars(all.flow.closingCashCents),

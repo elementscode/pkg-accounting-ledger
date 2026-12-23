@@ -6,6 +6,11 @@ import { findTransaction, journal, listAccounts } from "../../services";
 
 /** What the page of one transaction shows. path is where the app routes the ledger's pages. */
 export interface TransactionData {
+  /**
+   * The page's title, which the template writes as its h1 and the app
+   * writes in its <title>. An app that names the page otherwise in its menu
+   * sets it on the data it passes to the template.
+   */
   title: string;
   path: string;
   transaction: Transaction;
@@ -47,7 +52,7 @@ export default function load(req: Request, res: Response): TransactionData {
   const transaction = findTransaction(req.params.reference);
 
   return {
-    title: "Transaction",
+    title: `Transaction ${transaction.reference}`,
     path,
     transaction,
     accounts: listAccounts(),

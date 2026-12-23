@@ -10,15 +10,15 @@ import { StatementRow } from "../../statement-rows";
   rows: StatementRow[],
   label: string,
 )>
-  <table class="ledger-statement" aria-label={label}>
+  <table class="accounting-ledger-statement" aria-label={label}>
     <tbody>
       <tr e:for={row of rows} class={`is-${row.level}`}>
         <th scope="row">
-          <a e:if={row.href !== ""} class="ledger-statement-link" href={row.href}>{row.label}</a>
+          <a e:if={row.href !== ""} class="accounting-ledger-statement-link" href={row.href}>{row.label}</a>
           <span e:else>{row.label}</span>
         </th>
         <td>
-          <a e:if={row.href !== ""} class="ledger-statement-link" href={row.href}>{row.amount}</a>
+          <a e:if={row.href !== ""} class="accounting-ledger-statement-link" href={row.href}>{row.amount}</a>
           <span e:else>{row.amount}</span>
         </td>
       </tr>

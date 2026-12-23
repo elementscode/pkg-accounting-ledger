@@ -33,7 +33,7 @@ test("account", () => {
 
     const page = new Account({ data: load(request({}, { code: "1000" }), RESPONSE) }).toHtml();
 
-    assert(page.includes("<h1>Operating Bank</h1>"), "the page is headed by the account");
+    assert(page.includes(">Operating Bank</h1>"), "the page is headed by the account");
     assert(page.includes("Balance"), "the page has a balance column");
     assert(page.includes("href='/books/accounts'"), "the page links back to the chart of accounts");
   });
@@ -149,7 +149,7 @@ test("account", () => {
     equal(rows[1].balanceCents, rows[2].balanceCents + rows[1].changeCents);
   });
 
-  test("the second page links to the newer and the older page, and a transaction comes back to it", () => {
+  test("the second page links to the first and the third page, and a transaction comes back to it", () => {
     seedChart("/books");
     payOffice(250);
 
@@ -157,22 +157,24 @@ test("account", () => {
     const page = new Account({ data }).toHtml();
 
     equal(data.here, "/books/accounts/6400?page=2");
-    equal(data.newer, "/books/accounts/6400");
-    equal(data.older, "/books/accounts/6400?page=3");
+    equal(data.page, 2);
+    equal(data.pageSize, 100);
     equal(data.rows.length, 100);
     equal(data.entries, 250);
     equal(registerUrl("6400", 1, "/ledger"), "/ledger/accounts/6400");
     assert(page.includes("250 entries"), "the count is not of the whole account");
     assert(page.includes("$313.75"), "the balance is not of the whole account");
     assert(page.includes("$113.25"), "the balance after the first entry of the page is wrong");
-    assert(page.includes("href='/books/accounts/6400?page=3'"), "no link to the older page");
+    assert(page.includes("Showing 101 to 200 of 250"), "the page does not say which entries it shows");
+    assert(page.includes("href='/books/accounts/6400'"), "no link to the first page");
+    assert(page.includes("href='/books/accounts/6400?page=3'"), "no link to the third page");
     assert(page.includes("back=%2Fbooks%2Faccounts%2F6400%3Fpage%3D2"), "a transaction does not come back to the page");
     assert(!page.includes("Office payment 250<"), "an entry of the first page is on the second");
 
-    const last = load(request({ page: "3" }, { code: "6400" }), RESPONSE);
+    const past = load(request({ page: "9" }, { code: "6400" }), RESPONSE);
 
-    equal(last.older, "");
-    equal(last.newer, "/books/accounts/6400?page=2");
+    equal(past.page, 3);
+    equal(past.rows.length, 50);
   });
 
   test("a draft is not in the register, its count or its balance", () => {

@@ -1,22 +1,8 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
 @layer templates {
-  /* The day the books are closed through, and the two buttons that move it. */
-  .ledger-books-check-close {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
-  }
-
-  .ledger-books-check-close input[type="date"] {
-    width: auto;
-  }
-
-  .ledger-books-check-quiet {
-    color: var(--ink-soft);
-  }
-
   /* The rows that break a rule, under the rule. */
-  .ledger-books-check-ids {
+  .accounting-ledger-books-check-ids {
     margin: var(--space-1) 0 0;
     color: var(--ink-soft);
     font-family: var(--font-mono);

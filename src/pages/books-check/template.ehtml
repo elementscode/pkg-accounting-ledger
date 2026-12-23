@@ -4,7 +4,13 @@ import { Alert } from "@elements/ui/alert";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
+import { DetailItem, DetailList } from "@elements/ui/detail-list";
+import { Field } from "@elements/ui/field";
+import { FormFooter, FormSection } from "@elements/ui/form-section";
+import { Input } from "@elements/ui/input";
+import { PageHeader } from "@elements/ui/page-header";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
 import { closeBooksThrough, reopenBooksThrough } from "../../services";
 import { VerifyCheck, VerifyReport, checkBooks } from "../../verify";
 
@@ -41,12 +47,13 @@ function checked(report: VerifyReport): string {
   return `Checked ${when}: ${transactions} posted transactions, ${entries} entries.`;
 }
 
-function closedLabel(report: VerifyReport): string {
+/* The day the books are closed through, in words, or null when no period is closed. */
+function closedDay(report: VerifyReport): string | null {
   if (report.closedThroughOn === null) {
-    return "No period is closed.";
+    return null;
   }
 
-  return `Closed through ${new Date(report.closedThroughOn).toLocaleDateString("en-US", DAY)}.`;
+  return new Date(report.closedThroughOn).toLocaleDateString("en-US", DAY);
 }
 
 /* What fails a check: how many rows, and the first of them. */
@@ -105,63 +112,65 @@ function reopen(data: BooksCheckData, form: Form): void {
   data: BooksCheckData,
   private form: Form = { through: "", error: "" },
 )>
-  <div class="ledger-books-check stack is-xl">
-    <header class="cluster is-lg justify-between items-end">
-      <div class="stack is-xs">
-        <p class="eyebrow">General ledger</p>
-        <h1>Books check</h1>
-        <p class="lede">{checked(data.report)}</p>
-      </div>
+  <div class="accounting-ledger-books-check stack is-xl">
+    <PageHeader label="General ledger" title={data.title} description={checked(data.report)}>
+      <Badge e:if={data.report.ok} slot="badge" variant="success" dot>{summary(data.report)}</Badge>
+      <Badge e:else slot="badge" variant="danger" dot>{summary(data.report)}</Badge>
 
-      <div class="cluster is-md items-center">
-        <Badge e:if={data.report.ok} variant="success" dot>{summary(data.report)}</Badge>
-        <Badge e:else variant="danger" dot>{summary(data.report)}</Badge>
+      <Button slot="actions" variant="outline" onclick={() => again(data, form)}>Check again</Button>
+    </PageHeader>
 
-        <Button variant="outline" size="sm" onclick={() => again(data, form)}>Check again</Button>
-      </div>
-    </header>
+    <TableFrame>
+      <Table label="Checks">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Rule</TableHead>
+              <TableHead align="end">Result</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={check of data.report.checks}>
+              <TableCell>
+                {check.title}
 
-    <Table label="Checks">
-      <table>
-        <thead>
-          <tr>
-            <TableHead>Rule</TableHead>
-            <TableHead align="end">Result</TableHead>
-          </tr>
-        </thead>
-        <tbody>
-          <tr e:for={check of data.report.checks}>
-            <TableCell>
-              {check.title}
+                <p e:if={!check.ok} class="accounting-ledger-books-check-ids">{failing(check)}</p>
+              </TableCell>
+              <TableCell align="end">
+                <Badge e:if={check.ok} variant="success">Holds</Badge>
+                <Badge e:else variant="danger">Broken</Badge>
+              </TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </TableFrame>
 
-              <p e:if={!check.ok} class="ledger-books-check-ids">{failing(check)}</p>
-            </TableCell>
-            <TableCell align="end">
-              <Badge e:if={check.ok} variant="success">Holds</Badge>
-              <Badge e:else variant="danger">Broken</Badge>
-            </TableCell>
-          </tr>
-        </tbody>
-      </table>
-    </Table>
-
-    <Card
-      title="Closed period"
-      description="No transaction dated on or before the closing day can be posted, so the statements of a closed period stay as they are."
-    >
+    <Card>
       <CardContent>
-        <div class="stack is-md">
-          <p class="ledger-books-check-quiet">{closedLabel(data.report)}</p>
+        <FormSection
+          title="Closed period"
+          description="No transaction dated on or before the closing day can be posted, so the statements of a closed period stay as they are."
+        >
+          <DetailList columns={1}>
+            <DetailItem
+              label="Closed through"
+              value={closedDay(data.report)}
+              unknownLabel="No period is closed"
+            />
+          </DetailList>
 
-          <div class="ledger-books-check-close">
-            <input type="date" name="through" value={form.through} aria-label="Closing day">
-
-            <Button variant="primary" size="sm" onclick={() => close(data, form)}>Close through this day</Button>
-            <Button variant="outline" size="sm" onclick={() => reopen(data, form)}>Reopen</Button>
-          </div>
+          <Field label="Closing day" reserveError={false}>
+            <Input type="date" name="through" value={form.through} />
+          </Field>
 
           <Alert e:if={form.error !== ""} variant="danger" description={form.error} />
-        </div>
+        </FormSection>
+
+        <FormFooter>
+          <Button variant="primary" onclick={() => close(data, form)}>Close through this day</Button>
+          <Button variant="outline" onclick={() => reopen(data, form)}>Reopen</Button>
+        </FormFooter>
       </CardContent>
     </Card>
   </div>

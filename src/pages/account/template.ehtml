@@ -1,13 +1,13 @@
 import "./style.css";
 import type { AccountData } from "./index";
-import { ButtonLink } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
 import type { ChartConfig } from "@elements/ui/chart";
 import { AreaChart } from "@elements/ui/chart-area";
-import { Empty } from "@elements/ui/empty";
-import { Icon } from "@elements/ui/icon";
+import { DetailItem, DetailList } from "@elements/ui/detail-list";
+import { PageHeader } from "@elements/ui/page-header";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import { BalanceOnDay, RegisterEntry, transactionUrl } from "../../accounts";
+import { TableFrame } from "@elements/ui/table-frame";
+import { BalanceOnDay, RegisterEntry, registerUrl, transactionUrl } from "../../accounts";
 import { kindName, toDollars } from "../../models";
 import { accountingDollars, axisDollars, tooltipDollars } from "../../money";
 
@@ -63,24 +63,23 @@ function openUrl(data: AccountData, row: RegisterEntry): string {
 <Account (
   data: AccountData,
 )>
-  <div class="ledger-account stack is-xl">
-    <a class="link-muted row is-sm" href={`${data.path}/accounts`}>
-      <Icon name="arrow-left" />
-      Accounts
-    </a>
+  <div class="accounting-ledger-account stack is-xl">
+    <PageHeader
+      label={kindName(data.account.kind)}
+      title={data.title}
+      description={entryCount(data.entries)}
+      backHref={`${data.path}/accounts`}
+      backText="Accounts"
+    />
 
-    <header class="cluster is-lg justify-between items-end">
-      <div class="stack is-xs">
-        <p class="eyebrow">{kindName(data.account.kind)}</p>
-        <h1>{data.account.name}</h1>
-        <p class="lede">{entryCount(data.entries)}</p>
-      </div>
-
-      <div class="stack is-xs">
-        <p class="eyebrow">Balance</p>
-        <p class="ledger-account-balance">{money(data.balanceCents)}</p>
-      </div>
-    </header>
+    <Card>
+      <CardContent>
+        <DetailList>
+          <DetailItem label="Code" value={data.account.code} />
+          <DetailItem label="Balance" value={money(data.balanceCents)} numeric />
+        </DetailList>
+      </CardContent>
+    </Card>
 
     <Card title="Balance at the end of each day">
       <CardContent>
@@ -97,39 +96,40 @@ function openUrl(data: AccountData, row: RegisterEntry): string {
       </CardContent>
     </Card>
 
-    <Table label="Entries">
-      <table>
-        <thead>
-          <tr>
-            <TableHead>Date</TableHead>
-            <TableHead>Ref</TableHead>
-            <TableHead>Memo</TableHead>
-            <TableHead align="end">Change</TableHead>
-            <TableHead align="end">Balance</TableHead>
-          </tr>
-        </thead>
-        <tbody>
-          <tr e:for={row of data.rows}>
-            <TableCell>{day(row)}</TableCell>
-            <TableCell>
-              <a class="link-action font-mono" href={openUrl(data, row)}>
-                {row.reference}
-              </a>
-            </TableCell>
-            <TableCell wrap>{row.memo}</TableCell>
-            <TableCell align="end">{money(row.changeCents)}</TableCell>
-            <TableCell align="end" class="ledger-account-running">{money(row.balanceCents)}</TableCell>
-          </tr>
-        </tbody>
-      </table>
-    </Table>
-
-    <Empty e:if={data.rows.length === 0} description="No entries yet." />
-
-    <nav e:if={data.newer !== "" || data.older !== ""} class="cluster is-sm justify-between" aria-label="Pages of entries">
-      <ButtonLink e:if={data.newer !== ""} href={data.newer} variant="outline" size="sm">Newer entries</ButtonLink>
-      <span e:else></span>
-      <ButtonLink e:if={data.older !== ""} href={data.older} variant="outline" size="sm">Older entries</ButtonLink>
-    </nav>
+    <TableFrame
+      page={data.page}
+      pageSize={data.pageSize}
+      total={data.entries}
+      href={(page: number) => registerUrl(data.account.code, page, data.path)}
+      paginationLabel="Pages of entries"
+      emptyTitle="No entries yet"
+    >
+      <Table label="Entries">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Date</TableHead>
+              <TableHead>Ref</TableHead>
+              <TableHead>Memo</TableHead>
+              <TableHead align="end">Change</TableHead>
+              <TableHead align="end">Balance</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={row of data.rows}>
+              <TableCell>{day(row)}</TableCell>
+              <TableCell>
+                <a class="link-action font-mono" href={openUrl(data, row)}>
+                  {row.reference}
+                </a>
+              </TableCell>
+              <TableCell wrap>{row.memo}</TableCell>
+              <TableCell align="end">{money(row.changeCents)}</TableCell>
+              <TableCell align="end" class="accounting-ledger-account-running">{money(row.balanceCents)}</TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </TableFrame>
   </div>
 </Account>

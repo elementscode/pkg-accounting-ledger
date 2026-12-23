@@ -1,32 +1,22 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
 @layer templates {
-  /* The fields of an account side by side, with the button on their line. */
-  .ledger-accounts-form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: var(--space-4);
-  }
-
-  /* The refusal of a save sits under the form, clear of its fields. */
-  .ledger-accounts-error {
-    margin-top: var(--space-3);
-  }
-
   /* The row that names a group of accounts and carries its total. */
-  .ledger-accounts-group th,
-  .ledger-accounts-group td {
+  .accounting-ledger-accounts-group th,
+  .accounting-ledger-accounts-group td {
     padding-top: var(--space-6);
     color: var(--ink);
     font-weight: var(--weight-semibold);
   }
 
   /* An account sits under the name of its group. */
-  .ledger-accounts-name {
+  .accounting-ledger-accounts-name {
+    display: inline-block;
     padding-inline-start: var(--space-6);
   }
 
   /* A code orders the chart. It is set apart so it does not read as an amount. */
-  .ledger-accounts-code {
+  .accounting-ledger-accounts-code {
     color: var(--ink-soft);
     font-family: var(--font-mono);
   }

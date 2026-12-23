@@ -1,32 +1,20 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
 @layer templates {
-  /* The controls that approve several rows at once, on one line. */
-  .ledger-review-bulk {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3) var(--space-6);
-  }
-
-  .ledger-review-bulk-sure {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .ledger-review-amount {
+  .accounting-ledger-review-amount {
     font-variant-numeric: tabular-nums lining-nums;
   }
 
   /* The account select, with the rule pattern under it when one will be
      saved. */
-  .ledger-review-account {
+  .accounting-ledger-review-account {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
     min-width: 12rem;
   }
 
-  .ledger-review-rule {
+  .accounting-ledger-review-rule {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -37,7 +25,7 @@
   /* The description with the reason for the suggested account under it.
      The reason has the description's width, so a row stays a few lines tall
      and the Approve button stays on the page. */
-  .ledger-review-what {
+  .accounting-ledger-review-what {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -45,23 +33,14 @@
   }
 
   /* How sure the suggestion is, in front of its reason. */
-  .ledger-review-confidence {
+  .accounting-ledger-review-confidence {
     margin-inline-end: var(--space-1);
     color: var(--ink);
     font-variant-numeric: tabular-nums lining-nums;
   }
 
-  .ledger-review-reason {
+  .accounting-ledger-review-reason {
     color: var(--ink-soft);
     font-size: var(--text-sm);
-  }
-
-  .ledger-review-none {
-    color: var(--ink-soft);
-  }
-
-  .ledger-review-error {
-    margin: 0;
-    color: var(--danger-ink);
   }
 }

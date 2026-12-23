@@ -4,7 +4,7 @@ import { Comparison, TOTAL } from "../../comparison";
 
 function totalClass(total: boolean): string {
   if (total) {
-    return "ledger-comparison-total-column";
+    return "accounting-ledger-comparison-total-column";
   }
 
   return "";
@@ -18,11 +18,11 @@ function totalClass(total: boolean): string {
   comparison: Comparison,
   label: string,
 )>
-  <Table {label} class="ledger-comparison">
+  <Table {label} class="accounting-ledger-comparison">
     <table>
       <thead>
         <tr>
-          <TableHead class="ledger-comparison-label">
+          <TableHead class="accounting-ledger-comparison-label">
             <span class="sr-only">{label}</span>
           </TableHead>
           <TableHead
@@ -36,9 +36,9 @@ function totalClass(total: boolean): string {
       </thead>
       <tbody>
         <tr e:for={row of comparison.rows} class={`is-${row.level}`}>
-          <TableHead scope="row" class="ledger-comparison-label">{row.label}</TableHead>
+          <TableHead scope="row" class="accounting-ledger-comparison-label">{row.label}</TableHead>
           <TableCell e:for={cell of row.cells} align="end" class={totalClass(cell.total)}>
-            <a e:if={cell.href !== ""} class="ledger-comparison-link" href={cell.href}>{cell.amount}</a>
+            <a e:if={cell.href !== ""} class="accounting-ledger-comparison-link" href={cell.href}>{cell.amount}</a>
             <span e:else>{cell.amount}</span>
           </TableCell>
         </tr>
