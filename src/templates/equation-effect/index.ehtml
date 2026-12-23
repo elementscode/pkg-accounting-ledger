@@ -1,19 +1,19 @@
 import "./style.css";
 import { Badge } from "@elements/ui/badge";
 import { Icon } from "@elements/ui/icon";
-import { transactionUrl } from "../../accounts";
 import {
   EquationAmounts,
   EquationTerm,
   TransactionEffect,
-  equationAtUrl,
+  equationAtQuery,
   equationDifferenceCents,
   equationTerms,
   netEffect,
   termCents,
   termEffectCents,
 } from "../../equation";
-import { TransactionStatus } from "../../models";
+import { transactionQuery } from "../../filter";
+import { Back, EquationEffectLinks, TransactionStatus } from "../../models";
 import { changeDollars, plainDollars } from "../../money";
 
 /* Dates are calendar days held at midnight UTC, so they are shown in UTC. */
@@ -89,15 +89,17 @@ function spoken(change: EquationAmounts): string {
  * difference while its entries do not balance. Several transactions are
  * drawn in the order given, with a line for what they change together.
  * effects is what effectsOfSource, effectsOfSources or effectOfTransaction
- * returns. path is where the app routes the ledger's pages, and back is the
- * page a transaction opened from here returns to. With transactionLink
+ * returns. links is where a transaction's reference and "Open in the
+ * equation" lead, which whoever places the template decides. back is the
+ * page a transaction opened from here returns to: the address of the page
+ * the template is on and the words of the link back. With transactionLink
  * false the reference is plain text, for the page of the transaction
  * itself. empty is the one line shown when there are no effects.
  */
 <EquationEffect (
   effects: TransactionEffect[],
-  path: string,
-  back: string = "",
+  links: EquationEffectLinks,
+  back: Back | undefined = undefined,
   transactionLink: boolean = true,
   empty: string = "Nothing has been posted for this record yet.",
 )>
@@ -117,7 +119,7 @@ function spoken(change: EquationAmounts): string {
           <a
             e:if={transactionLink}
             class="link-action font-mono"
-            href={transactionUrl(effect.reference, path, back)}
+            href={links.transaction(effect.reference) + transactionQuery(back)}
           >{effect.reference}</a>
           <span e:else class="font-mono">{effect.reference}</span>
           <span>{dayText(effect.postedOn)}</span>
@@ -125,12 +127,12 @@ function spoken(change: EquationAmounts): string {
 
         <p e:if={effect.reversedBy} class="accounting-ledger-equation-effect-meta">
           <span>Reversed by</span>
-          <a class="link-action font-mono" href={transactionUrl(effect.reversedBy ?? "", path, back)}>{effect.reversedBy}</a>
+          <a class="link-action font-mono" href={links.transaction(effect.reversedBy ?? "") + transactionQuery(back)}>{effect.reversedBy}</a>
         </p>
 
         <p e:if={effect.reverses} class="accounting-ledger-equation-effect-meta">
           <span>Reverses</span>
-          <a class="link-action font-mono" href={transactionUrl(effect.reverses ?? "", path, back)}>{effect.reverses}</a>
+          <a class="link-action font-mono" href={links.transaction(effect.reverses ?? "") + transactionQuery(back)}>{effect.reverses}</a>
         </p>
 
         <p class="accounting-ledger-equation-effect-state">
@@ -145,7 +147,7 @@ function spoken(change: EquationAmounts): string {
             {`Off by ${plainDollars(Math.abs(equationDifferenceCents(effect.change)))}`}
           </span>
 
-          <a e:if={!isDraft(effect)} class="link-action" href={equationAtUrl(effect.reference, path)}>Open in the equation</a>
+          <a e:if={!isDraft(effect)} class="link-action" href={links.equation + equationAtQuery(effect.reference)}>Open in the equation</a>
         </p>
       </div>
 

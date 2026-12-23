@@ -1,6 +1,7 @@
 import { Request, Response } from "@elements/app";
 import { SourcesAndUses } from "../../cash-sources";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { authorize } from "../../configure";
+import { addressOf, backTo } from "../../filter";
 import { AccountingLedgerAction } from "../../models";
 import { wholeAccountingDollars } from "../../money";
 import { RecentTransaction, recentRows, transactionsLabel } from "../../overview";
@@ -9,9 +10,21 @@ import { CashPoint, cashPointsFrom, rangeLabel } from "../../statement-rows";
 import { yearEndingOn } from "../../statements";
 
 /**
- * What the overview page shows, worked out on the server. path is where
- * the app routes the ledger's pages.
+ * The addresses the overview page links to. The app's page passes them to
+ * `<Overview>` as `links`, so the app's routes decide every one.
  */
+export interface OverviewLinks {
+  /** The journal page. */
+  journal: string;
+
+  /** The statements page. */
+  statements: string;
+
+  /** The page of one transaction, by its reference, such as "TX-0002". */
+  transaction: (reference: string) => string;
+}
+
+/** What the overview page shows, worked out on the server. */
 export interface OverviewData {
   /**
    * The page's title, which the template writes as its h1 and the app
@@ -19,7 +32,9 @@ export interface OverviewData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
+
+  /** The address the page was asked for, which the journal offers as its way back. */
+  here: string;
 
   /** The first and the last day with a posted transaction, in words. */
   periodLabel: string;
@@ -50,13 +65,13 @@ export interface OverviewData {
 export default function load(req: Request, res: Response): OverviewData {
   authorize(AccountingLedgerAction.Read);
 
-  const path = accountingLedgerOptions().path;
+  const here = addressOf(req);
   const posted = postedSpan();
   const all = statements();
 
   return {
     title: "Overview",
-    path,
+    here,
     periodLabel: rangeLabel(posted.period ?? undefined),
     cash: wholeAccountingDollars(all.flow.closingCashCents),
     revenue: wholeAccountingDollars(all.income.totalRevenueCents),
@@ -65,6 +80,6 @@ export default function load(req: Request, res: Response): OverviewData {
     cashPoints: posted.period ? cashPointsFrom(cashOnDays(yearEndingOn(posted.period.to))) : [],
     transactions: transactionsLabel(posted.transactions),
     recent: recentRows(latestTransactions(6)),
-    sources: cashSources(undefined, `${path}/#sources-title`, path),
+    sources: cashSources(undefined, backTo(here, "Overview", "sources-title")),
   };
 }

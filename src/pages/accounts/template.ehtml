@@ -1,6 +1,6 @@
 import "./style.css";
 import "../../errors.css";
-import type { AccountsData } from "./index";
+import type { AccountsData, AccountsLinks } from "./index";
 import { flush } from "@elements/app";
 import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
@@ -12,7 +12,7 @@ import { NativeSelect } from "@elements/ui/native-select";
 import { PageHeader } from "@elements/ui/page-header";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { TableFrame } from "@elements/ui/table-frame";
-import { AccountGroup, accountUrl, placeAccount } from "../../accounts";
+import { AccountGroup, placeAccount } from "../../accounts";
 import { ACCOUNT_KINDS, Account, AccountKind, kindName } from "../../models";
 import { accountingDollars } from "../../money";
 import { saveAccount } from "../../services";
@@ -144,9 +144,11 @@ function changeButton(change: AccountForm): HTMLElement | null {
  * The chart of accounts: every account under its kind with its balance, and
  * a form that adds an account. Change on a row opens a dialog that changes
  * the code, name and kind of that account. data is what load() returns.
+ * links is where an account's name leads, which the app's page decides.
  */
 <Accounts (
   data: AccountsData,
+  links: AccountsLinks,
   private form: AccountForm = blankForm(),
   private change: AccountForm = blankForm(),
 )>
@@ -244,7 +246,7 @@ function changeButton(change: AccountForm): HTMLElement | null {
             </tr>
             <tr e:for={balance of group.accounts}>
               <TableCell>
-                <a class="link-action accounting-ledger-accounts-name" href={accountUrl(balance.account.code, data.path)}>
+                <a class="link-action accounting-ledger-accounts-name" href={links.account(balance.account.code)}>
                   {balance.account.name}
                 </a>
               </TableCell>

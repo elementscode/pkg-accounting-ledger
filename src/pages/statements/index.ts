@@ -1,7 +1,8 @@
 import { Request, Response } from "@elements/app";
 import { SourcesAndUses } from "../../cash-sources";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { authorize } from "../../configure";
 import { EquationAmounts, equationTotals } from "../../equation";
+import { addressOf, backTo } from "../../filter";
 import { AccountingLedgerAction, StatementsChoice } from "../../models";
 import { accountSumsByMonth, cashOnDays, cashSources, postedSpan, statements } from "../../reports";
 import { listAccounts } from "../../services";
@@ -21,19 +22,33 @@ import {
   parseSpan,
   periodChoicesWithin,
   rangeLabel,
-  statementsUrl,
+  statementsQuery,
 } from "../../statement-rows";
 
-/** One period of the chosen span, and the address of the page for it. */
+/**
+ * The addresses the statements page links to. The app's page passes them
+ * to `<Statements>` as `links`, so the app's routes decide every one.
+ */
+export interface StatementsLinks {
+  /** The journal page. */
+  journal: string;
+
+  /** The equation page. */
+  equation: string;
+}
+
+/** One period of the chosen span, and the query of the page for it. */
 export interface PeriodLink {
   id: string;
   label: string;
+
+  /** "?span=quarter&period=2026-Q4": a link on the statements page. */
   href: string;
 }
 
 /**
  * What the financial statements page shows, worked out on the server for
- * one period. path is where the app routes the ledger's pages.
+ * one period.
  */
 export interface StatementsData {
   /**
@@ -42,18 +57,17 @@ export interface StatementsData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
 
   /** The span the page shows, and the id of its period, such as "2026-Q4". */
   view: StatementsChoice;
 
-  /** The address of the page as it is, with its span and period. */
+  /** The address the page was asked for, which the journal offers as its way back. */
   here: string;
 
   /** "July 1, 2026 to September 30, 2026". */
   rangeLabel: string;
 
-  /** The address of the page for each span, at the latest period of it. */
+  /** The query of the page for each span, at the latest period of it. */
   spans: Record<Span, string>;
 
   /** The quarters or months to choose from, oldest first. Empty for the year to date. */
@@ -87,12 +101,11 @@ export interface StatementsData {
 export default function load(req: Request, res: Response): StatementsData {
   authorize(AccountingLedgerAction.Read);
 
-  const path = accountingLedgerOptions().path;
   const span = parseSpan(req.query.span);
   const whole = postedSpan().period;
   const chosen = chosenPeriodWithin(whole, span, String(req.query.period ?? ""));
   const range = chosen?.range;
-  const here = statementsUrl(span, chosen?.id ?? "", path);
+  const here = addressOf(req);
   const accounts = listAccounts();
   const all = statements(range);
   const months = accountSumsByMonth({ to: range?.to });
@@ -100,27 +113,26 @@ export default function load(req: Request, res: Response): StatementsData {
 
   return {
     title: "Financial statements",
-    path,
     view: { span, period: chosen?.id ?? "" },
     here,
     rangeLabel: rangeLabel(range),
     spans: {
-      ytd: statementsUrl("ytd", "", path),
-      quarter: statementsUrl("quarter", chosenPeriodWithin(whole, "quarter", "")?.id ?? "", path),
-      month: statementsUrl("month", chosenPeriodWithin(whole, "month", "")?.id ?? "", path),
+      ytd: statementsQuery("ytd", ""),
+      quarter: statementsQuery("quarter", chosenPeriodWithin(whole, "quarter", "")?.id ?? ""),
+      month: statementsQuery("month", chosenPeriodWithin(whole, "month", "")?.id ?? ""),
     },
     periods: span === "ytd" ? [] : periodChoicesWithin(whole, span).map((choice) => ({
       id: choice.id,
       label: choice.label,
-      href: statementsUrl(span, choice.id, path),
+      href: statementsQuery(span, choice.id),
     })),
-    income: incomeRows(all.income, range, `${here}#income-title`, path),
-    balance: balanceRows(all.sheet, range, `${here}#balance-title`, path),
-    cash: cashRows(all.flow, range, `${here}#cash-title`, path),
+    income: incomeRows(all.income, range, backTo(here, "Statements", "income-title")),
+    balance: balanceRows(all.sheet, range, backTo(here, "Statements", "balance-title")),
+    cash: cashRows(all.flow, range, backTo(here, "Statements", "cash-title")),
     incomeMonths: incomeMonthsFrom(accounts, months, range),
     equityMonths: equityMonthsFrom(accounts, months, range),
     cashPoints: range ? cashPointsFrom(cashOnDays(range)) : [],
-    sources: cashSources(range, `${here}#sources-title`, path),
+    sources: cashSources(range, backTo(here, "Statements", "sources-title")),
     equation: equationTotals(day),
     day,
   };

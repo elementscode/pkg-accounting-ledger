@@ -16,6 +16,7 @@ import {
   reverse,
 } from "./services";
 import { BOOKS, idOf, openLedger } from "./test-books";
+import { LINKS, strayLinks } from "./test-links";
 
 /* The journal page loads the posted lines a page at a time, narrowed on the
    server. Other test files commit rows while this one runs, so every check
@@ -153,13 +154,36 @@ test("journal window", () => {
     equal(data.posted.lines.length, JOURNAL_PAGE);
     equal(data.totals.entries, 450);
 
-    const page = new Journal({ data }).toHtml();
+    const page = new Journal({ data, links: LINKS }).toHtml();
+
+    equal(strayLinks(page), [], "every link of the journal comes from its links");
+
+    // A narrowed journal is the way back from a transaction it opens, and
+    // the page it was itself opened from is its own way back.
+    const asked = {
+      originalUrl: `/served/journal?q=${MEMO}`,
+      params: {},
+      query: { q: MEMO, back: "/served/statements", backText: "Statements" },
+    } as unknown as Request;
+
+    const narrowed = new Journal({ data: journalLoad(asked, {} as Response), links: LINKS }).toHtml();
+    const reference = data.posted.lines[0].reference;
+
+    assert(
+      narrowed.includes(`${LINKS.transaction(reference)}?back=%2Fserved%2Fjournal%3Fq%3D${MEMO}&amp;backText=Journal`),
+      "a transaction opened from a narrowed journal does not come back to it",
+    );
+    assert(narrowed.includes("href='/served/statements'"), "the journal does not go back to the page it was opened from");
+    equal(strayLinks(narrowed, "/served/statements"), [], "every other link of the journal comes from its links");
 
     assert(page.includes("Load older entries"), "the page has no way to load older entries");
     assert(page.includes("450 entries"), "the total of the filter is not shown");
     assert(page.length < 900_000, `the page is ${page.length} characters`);
 
-    const none = new Journal({ data: journalLoad(request({ q: "no-such-entry-anywhere" }), {} as Response) }).toHtml();
+    const none = new Journal({
+      data: journalLoad(request({ q: "no-such-entry-anywhere" }), {} as Response),
+      links: LINKS,
+    }).toHtml();
 
     assert(none.includes("No entries match."), "a search with no match is not named");
     assert(!none.includes("No entries yet"), "a search with no match reads as an empty journal");
@@ -179,7 +203,16 @@ test("journal window", () => {
     });
 
     const posted = journalWindow(parseFilter({ q: `${MEMO} to reverse` })).lines[0].reference;
-    const page = new Transaction({ data: transactionLoad(request({}, { reference: posted }), {} as Response) }).toHtml();
+    const opened = { back: "/served/accounts/1010?page=2", backText: "Stripe Balance" };
+
+    const page = new Transaction({
+      data: transactionLoad(request(opened, { reference: posted }), {} as Response),
+      links: LINKS,
+    }).toHtml();
+
+    assert(page.includes("href='/served/accounts/1010?page=2'"), "the page does not go back to where it was opened from");
+    assert(page.includes("Stripe Balance"), "the link back does not say where it goes");
+    equal(strayLinks(page, "/served/accounts/1010"), [], "every other link of the page comes from its links");
 
     assert(page.includes("Reverse and re-enter"), "a posted transaction cannot be reversed from its page");
     assert(!page.includes("Add entry"), "a posted transaction offers to add an entry");
@@ -187,13 +220,21 @@ test("journal window", () => {
 
     reverse(id);
 
-    const reversed = new Transaction({ data: transactionLoad(request({}, { reference: posted }), {} as Response) }).toHtml();
+    const reversed = new Transaction({
+      data: transactionLoad(request({}, { reference: posted }), {} as Response),
+      links: LINKS,
+    }).toHtml();
 
     assert(reversed.includes("Reversed by"), "the reversal is not named");
+    assert(reversed.includes(`href='${LINKS.transaction("TX-")}`), "the reversal does not link to its page");
+    equal(strayLinks(reversed), [], "every link of the page comes from its links");
     assert(!reversed.includes("Reverse and re-enter"), "a reversed transaction offers to reverse it again");
 
     const draft = createTransaction("2026-12-02");
-    const draftPage = new Transaction({ data: transactionLoad(request({}, { reference: draft }), {} as Response) }).toHtml();
+    const draftPage = new Transaction({
+      data: transactionLoad(request({}, { reference: draft }), {} as Response),
+      links: LINKS,
+    }).toHtml();
 
     assert(draftPage.includes("Delete draft"), "a draft cannot be deleted from its page");
     assert(draftPage.includes("Add entry"), "a draft has no row to add an entry");

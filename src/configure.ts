@@ -2,12 +2,12 @@ import { ForbiddenError } from "@elements/app";
 import { Account, Classification, ImportedTransaction, AccountingLedgerAction } from "./models";
 
 /**
- * Plain values from the app's config.jsoc, passed as `config.accountingLedger`.
+ * Plain values from the app's config.jsoc, passed as
+ * `config.accountingLedger`. The ledger has none today. Where its pages are
+ * routed is the app's `index.ts`, and where they link to is the `links`
+ * each page's template is given.
  */
-export interface AccountingLedgerOptions {
-  /** The path the app routes the ledger's pages under. Links in the pages start with it. */
-  path?: string;
-}
+export interface AccountingLedgerOptions {}
 
 /**
  * Functions the app passes to the ledger. A name starting with `on` is an
@@ -37,9 +37,7 @@ export interface AccountingLedgerHooks {
   ) => Classification | Promise<Classification>;
 }
 
-const DEFAULTS: Required<AccountingLedgerOptions> = {
-  path: "/ledger",
-};
+const DEFAULTS: Required<AccountingLedgerOptions> = {};
 
 let options: Required<AccountingLedgerOptions> = DEFAULTS;
 

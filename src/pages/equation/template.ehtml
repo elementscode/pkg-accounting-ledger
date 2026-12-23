@@ -1,6 +1,6 @@
 import "./style.css";
 import "../../list.css";
-import type { EquationData } from "./index";
+import type { EquationData, EquationLinks } from "./index";
 import { redirect } from "@elements/app";
 import { Button, ButtonLink } from "@elements/ui/button";
 import { Field } from "@elements/ui/field";
@@ -12,7 +12,6 @@ import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { TableFrame } from "@elements/ui/table-frame";
 import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
 import { ToolbarForm } from "@elements/ui/toolbar";
-import { transactionUrl } from "../../accounts";
 import {
   EquationAmounts,
   EquationPart,
@@ -23,14 +22,14 @@ import {
   equationDifferenceCents,
   equationRowId,
   equationTerms,
-  equationUrl,
+  equationQuery,
   kindsOfPart,
   refreshEquation,
   termCents,
   termEffectCents,
 } from "../../equation";
 import { EquationBand } from "../../templates/equation-band";
-import { journalUrl } from "../../filter";
+import { backTo, journalQuery, transactionQuery } from "../../filter";
 import { Account, kindGroupName } from "../../models";
 import { accountingDollars } from "../../money";
 
@@ -66,10 +65,11 @@ function effectOf(column: Column, part: EquationPart, cents: number): number {
 
 /* The entries behind the balance of a column at the end of a day: the
    journal of its kinds of account up to that day. */
-function entriesUrl(data: EquationData, column: Column, through: string): string {
+function entriesUrl(data: EquationData, links: EquationLinks, column: Column, through: string): string {
   const kinds = column.parts.flatMap((part) => kindsOfPart(part));
+  const back = backTo(data.here, "Equation");
 
-  return journalUrl({ kinds, to: through, back: data.here }, data.path);
+  return links.journal + journalQuery({ kinds, to: through, back: back?.href, backText: back?.text });
 }
 
 /** One account under a change: its name, and its amount when the column has several. */
@@ -130,7 +130,12 @@ function changeCells(data: EquationData, row: EquationRow): Cell[] {
 /* The balance of each column, with the signs of the equation between them.
    through is the day the balances are of, which each links to the entries
    up to, or "" for balances with no link. */
-function balanceCells(data: EquationData, amounts: EquationAmounts, through: string): Cell[] {
+function balanceCells(
+  data: EquationData,
+  links: EquationLinks,
+  amounts: EquationAmounts,
+  through: string,
+): Cell[] {
   const cells: Cell[] = [];
 
   columnsOf(data.filter.view).forEach((column, line) => {
@@ -143,7 +148,7 @@ function balanceCells(data: EquationData, amounts: EquationAmounts, through: str
       kind: "amount",
       label: column.label,
       text: money(amountOf(column, amounts)),
-      href: through === "" ? "" : entriesUrl(data, column, through),
+      href: through === "" ? "" : entriesUrl(data, links, column, through),
       line,
       accounts: [],
     });
@@ -221,12 +226,13 @@ function accountOptions(accounts: Account[]): AccountOption[] {
 }
 
 /* A transaction opened from the worksheet comes back to this page of it. */
-function openUrl(data: EquationData, row: EquationRow): string {
-  return transactionUrl(row.reference, data.path, data.here);
+function openUrl(data: EquationData, links: EquationLinks, row: EquationRow): string {
+  return links.transaction(row.reference) + transactionQuery(backTo(data.here, "Equation"));
 }
 
+/* A page of the worksheet: a query on the page the browser is on. */
 function pageUrl(data: EquationData, page: number): string {
-  return `${equationUrl({ ...data.filter, page }, data.path)}#${LIST}`;
+  return `${equationQuery({ ...data.filter, page })}#${LIST}`;
 }
 
 /* The worksheet is worked out on the server for one form of the equation,
@@ -242,7 +248,7 @@ function chooseView(data: EquationData, view: string, press: { cancel(): void })
     return;
   }
 
-  redirect(equationUrl({ ...data.filter, view }, data.path));
+  redirect(equationQuery({ ...data.filter, view }));
 }
 
 /** What the page keeps while it reads its rows again. */
@@ -307,10 +313,12 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
  * changed assets, liabilities and equity by, with the accounts it changed,
  * and a row of the balances after it, checked against the equation. The
  * expanded form shows equity as capital, revenue and expenses. data is what
- * load() returns.
+ * load() returns. links is where the journal and a transaction's page are,
+ * which the app's page decides.
  */
 <Equation (
   data: EquationData,
+  links: EquationLinks,
   private live: Live = { fresh: [], reading: false, again: false },
 )>
   <div
@@ -340,9 +348,9 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
       class="card"
       amounts={data.sheet.closing}
       day={data.filter.to}
-      path={data.path}
+      journal={links.journal}
       view={data.filter.view}
-      back={data.here}
+      back={backTo(data.here, "Equation")}
     />
 
     <TableFrame
@@ -362,7 +370,6 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
     >
       <ToolbarForm
         slot="toolbar"
-        action={`${data.path}/equation`}
         label="What the worksheet shows"
         summary={counted(data.sheet.total)}
       >
@@ -434,7 +441,7 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
                 <span class="accounting-ledger-equation-caption">{openingLabel(data)}</span>
               </TableCell>
               <TableCell
-                e:for={cell of balanceCells(data, data.sheet.opening, openingDay(data))}
+                e:for={cell of balanceCells(data, links, data.sheet.opening, openingDay(data))}
                 align={cell.kind === "sign" ? "center" : "end"}
                 class={`is-${cell.kind}`}
                 data-label={cell.label}
@@ -459,7 +466,7 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
             <tr class="is-change">
               <TableCell class="is-day">{day(row.postedOn)}</TableCell>
               <TableCell class="is-ref">
-                <a class="link-action font-mono" href={openUrl(data, row)}>{row.reference}</a>
+                <a class="link-action font-mono" href={openUrl(data, links, row)}>{row.reference}</a>
               </TableCell>
               <TableCell wrap class="is-memo">{row.memo}</TableCell>
               <TableCell
@@ -483,7 +490,7 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
                 <span class="accounting-ledger-equation-caption">Balance</span>
               </TableCell>
               <TableCell
-                e:for={cell of balanceCells(data, row.balance, row.postedOn)}
+                e:for={cell of balanceCells(data, links, row.balance, row.postedOn)}
                 align={cell.kind === "sign" ? "center" : "end"}
                 class={`is-${cell.kind}`}
                 style={`--line: ${cell.line}`}
@@ -505,7 +512,7 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
                 <span class="accounting-ledger-equation-caption">{`Closing balance, ${day(data.filter.to)}`}</span>
               </TableCell>
               <TableCell
-                e:for={cell of balanceCells(data, data.sheet.closing, data.filter.to)}
+                e:for={cell of balanceCells(data, links, data.sheet.closing, data.filter.to)}
                 align={cell.kind === "sign" ? "center" : "end"}
                 class={`is-${cell.kind}`}
                 data-label={cell.label}
@@ -527,7 +534,7 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
         slot="footer"
         variant="ghost"
         size="sm"
-        href={equationUrl({ ...data.filter, account: "", search: "", page: 1 }, data.path)}
+        href={equationQuery({ ...data.filter, account: "", search: "", page: 1 })}
       >
         Show every transaction
       </ButtonLink>

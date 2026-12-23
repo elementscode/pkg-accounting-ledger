@@ -1,5 +1,5 @@
-import { journalUrl } from "./filter";
-import { Account, JournalLine } from "./models";
+import { journalQuery } from "./filter";
+import { Account, Back, JournalLine } from "./models";
 import { wholeAccountingDollars } from "./money";
 import { AccountSums, DateRange, cashHeld, isCash, linesBefore, linesWithin } from "./statements";
 
@@ -17,8 +17,8 @@ export interface CashMovement {
   amount: string;
   share: number;
 
-  /** The journal url of the account's entries in the period. */
-  href: string;
+  /** The journal query of the account's entries in the period, such as "?account=4000". */
+  query: string;
 }
 
 /** Where cash came from and where it went over a period. */
@@ -64,8 +64,7 @@ function movements(
   centsOf: Map<string, number>,
   largestCents: number,
   days: Partial<DateRange>,
-  back: string,
-  path: string,
+  back: Back | undefined,
 ): CashMovement[] {
   const rows: CashMovement[] = [];
 
@@ -83,7 +82,7 @@ function movements(
       cents,
       amount: money(cents),
       share: largestCents === 0 ? 0 : cents / largestCents,
-      href: journalUrl({ account: account.code, ...days, back }, path),
+      query: journalQuery({ account: account.code, ...days, back: back?.href, backText: back?.text }),
     });
   }
 
@@ -109,8 +108,7 @@ export function sourcesAndUses(
   accounts: Account[],
   journal: JournalLine[],
   range: DateRange | undefined,
-  back: string,
-  path: string,
+  back?: Back,
 ): SourcesAndUses {
   const lines = range ? linesWithin(journal, range) : journal;
   const openingCashCents = range ? cashHeld(accounts, linesBefore(journal, range.from)) : 0;
@@ -140,7 +138,7 @@ export function sourcesAndUses(
     }
   }
 
-  return sourcesAndUsesFrom(accounts, cameFrom, wentTo, openingCashCents, range, back, path);
+  return sourcesAndUsesFrom(accounts, cameFrom, wentTo, openingCashCents, range, back);
 }
 
 /**
@@ -155,13 +153,12 @@ export function sourcesAndUsesFrom(
   wentTo: AccountSums,
   openingCashCents: number,
   range: DateRange | undefined,
-  back: string,
-  path: string,
+  back?: Back,
 ): SourcesAndUses {
   const largestCents = Math.max(0, ...cameFrom.values(), ...wentTo.values());
   const days: Partial<DateRange> = range ?? {};
-  const sources = movements("source", accounts, cameFrom, largestCents, days, back, path);
-  const uses = movements("use", accounts, wentTo, largestCents, days, back, path);
+  const sources = movements("source", accounts, cameFrom, largestCents, days, back);
+  const uses = movements("use", accounts, wentTo, largestCents, days, back);
   const totalSourcesCents = sources.reduce((sum, row) => sum + row.cents, 0);
   const totalUsesCents = uses.reduce((sum, row) => sum + row.cents, 0);
 

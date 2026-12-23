@@ -6,6 +6,7 @@ import load from "./pages/overview";
 import { Overview } from "./pages/overview/template";
 import { post } from "./services";
 import { RESPONSE, request, seedChart, writeDraft } from "./test-chart";
+import { LINKS, strayLinks } from "./test-links";
 
 function entry(
   transactionId: string,
@@ -27,7 +28,7 @@ const LINES: JournalLine[] = [
 
 test("overview", () => {
   test("the newest transaction is listed first, sized by its debits", () => {
-    seedChart("/books");
+    seedChart();
 
     const recent = recentTransactions(LINES, 5);
 
@@ -38,7 +39,7 @@ test("overview", () => {
   });
 
   test("a loss is written in parentheses", () => {
-    seedChart("/books");
+    seedChart();
 
     equal(accountingDollars(-224500), "($2,245.00)");
     equal(wholeAccountingDollars(-58949196), "($589,492)");
@@ -49,24 +50,29 @@ test("overview", () => {
   });
 
   test("the overview links to the journal and the statements", () => {
-    seedChart("/books");
+    seedChart();
 
-    const page = new Overview({ data: load(request(), RESPONSE) }).toHtml();
+    const page = new Overview({ data: load(request({}, {}, "/served/overview"), RESPONSE), links: LINKS }).toHtml();
 
-    assert(page.includes("href='/books/journal'"), "no link to the journal");
-    assert(page.includes("/books/statements"), "no link to the statements");
+    assert(page.includes(`href='${LINKS.journal}'`), "no link to the journal");
+    assert(page.includes(`href='${LINKS.statements}'`), "no link to the statements");
+    assert(
+      page.includes(`href='${LINKS.journal}?kinds=cash&amp;back=%2Fserved%2Foverview&amp;backText=Overview'`),
+      "the cash figure does not open the cash entries with the way back",
+    );
     assert(page.includes("Net income"), "no net income");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
   });
 
   test("the count of transactions is written in words", () => {
-    seedChart("/books");
+    seedChart();
 
     equal(transactionsLabel(1), "1 transaction");
     equal(transactionsLabel(2643), "2643 transactions");
   });
 
   test("the page lists the newest posted transactions and leaves a draft out", () => {
-    seedChart("/books");
+    seedChart();
 
     post({
       postedOn: "2026-12-29",
@@ -79,21 +85,23 @@ test("overview", () => {
 
     writeDraft("2026-12-30", "Draft never counted", "1000", "4000", 99999900);
 
-    const data = load(request(), RESPONSE);
-    const page = new Overview({ data }).toHtml();
+    const data = load(request({}, {}, "/served/overview"), RESPONSE);
+    const page = new Overview({ data, links: LINKS }).toHtml();
 
     equal(data.recent[0].memo, "Hangar rent for January");
+    assert(page.includes(`href='${LINKS.transaction(data.recent[0].reference)}'`), "a transaction does not link to its page");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
     equal(data.recent[0].amount, "$3,456.00");
     equal(data.recent.length <= 6, true);
     assert(page.includes("Hangar rent for January"), "the newest transaction is not listed");
     assert(!page.includes("Draft never counted"), "a draft is listed");
     assert(!page.includes("999,999"), "a draft is counted in a number");
     assert(data.sources.uses.some((use) => use.code === "6500" && use.cents === 345600), "rent is not a use of cash");
-    assert(data.sources.uses[0].href.includes("back=%2Fbooks%2F%23sources-title"), "a use has no way back");
+    assert(data.sources.uses[0].query.includes("back=%2Fserved%2Foverview%23sources-title"), "a use has no way back");
   });
 
   test("the cash chart covers the year that ends on the last entry, with the cash held before it", () => {
-    seedChart("/books");
+    seedChart();
 
     post({
       postedOn: "2027-01-10",

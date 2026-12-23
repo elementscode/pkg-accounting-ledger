@@ -20,30 +20,21 @@ elements install @elements/accounting-ledger
 
 ### Config Keys
 
-The package reads one section of the app's `config.jsoc`, with one key. The
-key has a default, `"/ledger"`, and works in development and in production as
-written here. No key holds a secret.
-
-```jsoc config.jsoc
-accountingLedger: {
-  path: "/b/books",
-},
-```
-
-`path` is the path the pages are routed under. Every link between the pages
-starts with it.
+The package has no config key, so an app's `config.jsoc` needs no
+`accountingLedger` section. The app's `index.ts` decides the path of each
+page, and the app's page templates decide where each page links to.
 
 ### Setup
 
 The call goes in `setup/packages.ts`, which the web server, the job worker
-and tests all run.
+and tests all run. The first argument is the options, and the package has
+none.
 
 ```ts setup/packages.ts
-import config from "#config";
 import * as ledger from "@elements/accounting-ledger";
 import { authorizeAccountingLedger } from "#app/shared/guard";
 
-ledger.configure(config.accountingLedger, {
+ledger.configure({}, {
   authorize: authorizeAccountingLedger,
 });
 ```
@@ -54,10 +45,18 @@ The books start with no accounts. An app adds its chart of accounts with
 ### Routes
 
 The package has eleven pages. Each is a page of the app, which holds `<html>`
-and the app's layout. This is the journal page of `apps/services`.
-`shellFor`, `Shell`, `SiteLayout` and the favicon are files of that scaffold. The
-other pages are written the same way, with the folder, template and data type
-from the table under "Pages".
+and the app's layout. This is the journal page of an app that routes the
+ledger under `/b/books`. `shellFor`, `Shell`, `SiteLayout` and the favicon
+are files of the scaffold `apps/services`. The other pages are written the
+same way, with the folder, template, data type and links type from the table
+under "Pages".
+
+The app's template passes `links` to the package's template: the address of
+each page the package's page links to. A link to one record is a function of
+its id. `links` is required, so a page that leaves a link out is a compile
+error. The package builds no path of its own. A link from a page to itself,
+such as a page of results or a filter, is a query the browser reads against
+the address it is on.
 
 ```ts app/pages/books/journal/index.ts
 import { Request, Response } from "@elements/app";
@@ -92,15 +91,21 @@ import { SiteLayout } from "#app/shared/templates/site-layout";
   </head>
   <body>
     <SiteLayout {shell} active="journal">
-      <Journal {data} />
+      <Journal
+        {data}
+        links={{
+          transaction: (reference: string) => `/b/books/transactions/${reference}`,
+        }}
+      />
     </SiteLayout>
   </body>
 </html>
 ```
 
-The routes go in `index.ts`, each under the `path` key. `apps/services`
-routes ten of the eleven pages. It has a page of its own at `/b` and does not
-route the package's overview page, whose path is the `path` key itself.
+The routes go in `index.ts`, at the paths the app chooses. The paths here
+are the ones the `links` above name. This app routes ten of the eleven
+pages: it has a page of its own at `/b` and does not route the package's
+overview page.
 
 ```ts index.ts
 import journal from "#app/pages/books/journal";
@@ -204,7 +209,7 @@ function classify(transaction: ImportedTransaction, accounts: Account[]): Classi
   };
 }
 
-ledger.configure(config.accountingLedger, {
+ledger.configure({}, {
   authorize: authorizeAccountingLedger,
   classify,
 });
@@ -355,7 +360,17 @@ import { EquationEffect } from "@elements/accounting-ledger/templates/equation-e
 
 <Card e:if={books !== null} title="Books">
   <CardContent>
-    <EquationEffect effects={books ?? []} path="/b/books" back={`/b/invoices/${data.invoice.id}`} />
+    <EquationEffect
+      effects={books ?? []}
+      links={{
+        transaction: (reference: string) => `/b/books/transactions/${reference}`,
+        equation: "/b/books/equation",
+      }}
+      back={{
+        href: `/b/invoices/${data.invoice.id}`,
+        text: "Invoice",
+      }}
+    />
   </CardContent>
 </Card>
 ```
@@ -363,7 +378,9 @@ import { EquationEffect } from "@elements/accounting-ledger/templates/equation-e
 `mayLedger` is the app's own function: it returns whether the signed-in
 person has the roles the app's guard table lists for the action. Each panel
 links to the transaction's page and to the equation page at the
-transaction's row, so the app routes both.
+transaction's row. `links` gives the address of each, so the app routes
+both. `back` is the app's own page: the transaction's page shows a link
+with the words of `text` that returns to `href`.
 
 ## Tables
 
@@ -534,9 +551,7 @@ An app runs it from a daily job and tells a person when a check fails.
 ```ts
 function configure(opts?: AccountingLedgerOptions, hooks?: AccountingLedgerHooks): void;
 
-interface AccountingLedgerOptions {
-  path?: string; // the path the app routes the ledger's pages under, "/ledger" by default
-}
+interface AccountingLedgerOptions {} // the ledger has no options
 
 interface AccountingLedgerHooks {
   authorize?: (action: AccountingLedgerAction) => boolean | Promise<boolean>;
@@ -710,7 +725,7 @@ Earnings.
   sums the statements are built from.
 - `cashOn`, `cashByMonth` and `cashAccounts` are under "Cash" above.
   `cashOnDays(range?)` returns the cash held at the end of each day, and
-  `cashSources(range, back, path)` where cash came from and where cash went.
+  `cashSources(range, back?)` where cash came from and where cash went.
 - `latestTransactions(count)`, `accountRegister(account, page)` and
   `accountBalanceOnDays(account, range?)` are what the overview and account
   pages read.
@@ -735,8 +750,9 @@ Earnings.
 `asset` is assets, `liability` is liabilities, `equity` is capital, `income`
 is revenue, and `cogs` and `expense` are both expenses. Revenue and expenses
 are temporary equity accounts: revenue adds to equity and an expense takes
-away from it. `equationUrl(filter, path)` builds the address of the equation
-page and `parseEquationFilter(query, lastDay)` reads it.
+away from it. `equationQuery(filter)` builds the query of the equation page
+for a filter, such as `?from=2026-01-01&to=2026-12-15`, and
+`parseEquationFilter(query, lastDay)` reads it.
 
 The effect of a transaction is what it changed each part of the equation
 by. Each function below adds it up in Postgres, as an integer count of
@@ -757,8 +773,10 @@ cents, with the same `EQUATION_PARTS`.
   page holds, with no query, so a page shows the effect of a draft as its
   lines are typed. `netEffect(effects)` adds the changes of several
   transactions.
-- `equationAtUrl(reference, path)` builds the address that opens the
-  equation page at the row of one posted transaction, and
+- `equationAtQuery(reference)` builds the query that opens the equation
+  page at the row of one posted transaction, such as
+  `?at=TX-0042#accounting-ledger-equation-TX-0042`. An app's link is its
+  equation page's address followed by that query.
   `equationPlaceOf(reference, lastDay)` returns the period and page of the
   worksheet that has the row.
 - `refreshEquation(filter, follows)` is the `@rpc` function the equation
@@ -772,12 +790,23 @@ changed, with its part and its change in cents). `changeDollars(cents)`
 prints a change: `+$450.00`, `($450.00)` or `$0.00`.
 
 `incomeRows`, `balanceRows` and `cashRows` turn a statement into the rows
-`StatementTable` prints. Every function that builds a link takes the `path`
-the app routes the ledger under as a required argument, and `back` where
-the function has one: `incomeRows(income, range, back, path)`,
-`journalUrl(filter, path)`, `transactionUrl(reference, path, back?)`,
-`accountUrl(code, path)`, `statementsUrl(span, period, path)` and
-`compareUrl(span, path)`.
+`StatementTable` prints. No function of the package builds a path. A
+function that describes a link returns a query, which starts with `?`:
+`journalQuery(filter)` for the journal page, `transactionQuery(back?)` for
+the page of one transaction, `statementsQuery(span, period)`,
+`compareQuery(span)` and `registerQuery(page)`. A link from another page is
+that page's address from `links` followed by the query, and a link from a
+page to itself is the query alone. A row of `incomeRows(income, range,
+back?)` has the journal query of its entries in `query`, and
+`StatementTable` writes the link from its `journal` attribute and that
+query.
+
+`back` is a `Back`, `{ href, text }`: the address of the page that draws a
+link and the words of the link back to it. The journal page and the page of
+one transaction read `back` and `backText` from their query and show the
+link above their heading. A package page gets its own address from the
+request, with `addressOf(req)`, and `backTo(here, text, heading?)` makes the
+`Back` for it. `href` is followed only when it is a path of the app.
 
 The statements can still be computed from journal lines the caller already
 has: `incomeStatementOf(accounts, lines)`, `balanceSheetOf(accounts, lines)`,
@@ -895,27 +924,50 @@ The import of a page is `@elements/accounting-ledger/pages/<folder>` for `load` 
 data type, and `@elements/accounting-ledger/pages/<folder>/template` for the template.
 `load` has the signature of a route, so it can call `redirect()`, throw a
 not-found error, or set a status, cookie or header. Every `load` returns
-`title` and `path`. The template writes `title` as the page's `<h1>`, and the
+`title`. The template writes `title` as the page's `<h1>`, and the
 app writes it in its `<title>`. An app that names a page otherwise in its
 menu sets `data.title` to the menu's label before it passes `data` to the
 template.
 
-| Page folder | Template | Data type | Route under `path` | What `load` checks and reads |
-|---|---|---|---|---|
-| `overview` | `<Overview>` | `OverviewData` | `/` | `Read`. |
-| `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries on the server: `account`, `kinds`, `from`, `to`, `q` for a search, and `back`. `effect=1` shows what each entry changed assets, liabilities and equity by, in three columns in place of the Amount column. |
-| `equation` | `<Equation>` | `EquationData` | `/equation` | `Read`. The query picks the rows: `from` and `to` for the period, `account`, `q` for a search of the reference and the memo, `view=expanded` for equity in its parts, and `page`. With no period it shows the year of the last posted transaction. `at` is the reference of a posted transaction: the page shows the page of the worksheet that has its row, and marks the row. |
-| `transaction` | `<Transaction>` | `TransactionData` | `/transactions/:reference` | `Read`. Throws a not-found error when no transaction has `req.params.reference`. |
-| `accounts` | `<Accounts>` | `AccountsData` | `/accounts` | `Read`. |
-| `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. The `page` query picks a page of the register. Throws a not-found error when no account has `req.params.code`. |
-| `statements` | `<Statements>` | `StatementsData` | `/statements` | `Read`. The query picks the period: `span` and `period`. |
-| `compare` | `<Compare>` | `CompareData` | `/statements/compare` | `Read`. The `span` query is `month` or `quarter`. |
-| `review` | `<Review>` | `ReviewData` | `/review` | `Read`. The `page` query picks a page of the waiting imports. |
-| `rules` | `<Rules>` | `RulesData` | `/rules` | `Read`. The `page` query picks a page of the rules. |
-| `books-check` | `<BooksCheck>` | `BooksCheckData` | `/books-check` | `Verify`. Runs `verify()`. |
+The route in the table is an example: the app's `index.ts` chooses each
+path. The params are fixed, because `load` reads them: `:reference` on the
+page of one transaction and `:code` on the page of one account.
 
-Each template links to the other pages at these paths under `path`, so the
-app routes its pages at the same paths.
+| Page folder | Template | Data type | Example route | What `load` checks and reads |
+|---|---|---|---|---|
+| `overview` | `<Overview>` | `OverviewData` | `/b/books` | `Read`. |
+| `journal` | `<Journal>` | `JournalData` | `/b/books/journal` | `Read`. The query narrows the entries on the server: `account`, `kinds`, `from`, `to`, `q` for a search, and `back` with `backText` for the link back. `effect=1` shows what each entry changed assets, liabilities and equity by, in three columns in place of the Amount column. |
+| `equation` | `<Equation>` | `EquationData` | `/b/books/equation` | `Read`. The query picks the rows: `from` and `to` for the period, `account`, `q` for a search of the reference and the memo, `view=expanded` for equity in its parts, and `page`. With no period it shows the year of the last posted transaction. `at` is the reference of a posted transaction: the page shows the page of the worksheet that has its row, and marks the row. |
+| `transaction` | `<Transaction>` | `TransactionData` | `/b/books/transactions/:reference` | `Read`. Throws a not-found error when no transaction has `req.params.reference`. The `back` and `backText` query is the link back. With none the link goes to `links.journal`. |
+| `accounts` | `<Accounts>` | `AccountsData` | `/b/books/accounts` | `Read`. |
+| `account` | `<Account>` | `AccountData` | `/b/books/accounts/:code` | `Read`. The `page` query picks a page of the register. Throws a not-found error when no account has `req.params.code`. |
+| `statements` | `<Statements>` | `StatementsData` | `/b/books/statements` | `Read`. The query picks the period: `span` and `period`. |
+| `compare` | `<Compare>` | `CompareData` | `/b/books/statements/compare` | `Read`. The `span` query is `month` or `quarter`. |
+| `review` | `<Review>` | `ReviewData` | `/b/books/review` | `Read`. The `page` query picks a page of the waiting imports. |
+| `rules` | `<Rules>` | `RulesData` | `/b/books/rules` | `Read`. The `page` query picks a page of the rules. |
+| `books-check` | `<BooksCheck>` | `BooksCheckData` | `/b/books/books-check` | `Verify`. Runs `verify()`. |
+
+Each template but `<BooksCheck>`, which links to no page, takes a required
+`links` attribute as well as `data`. Its type is exported from the page's
+folder with the data type. A member that is a `string` is the address of a
+page, and a member that is a function returns the address of one record.
+
+| Template | Links type | Members |
+|---|---|---|
+| `<Overview>` | `OverviewLinks` | `journal: string`, `statements: string`, `transaction: (reference: string) => string` |
+| `<Journal>` | `JournalLinks` | `transaction: (reference: string) => string` |
+| `<Equation>` | `EquationLinks` | `journal: string`, `transaction: (reference: string) => string` |
+| `<Transaction>` | `TransactionLinks` | `journal: string`, `transaction: (reference: string) => string`, `equation: string` |
+| `<Accounts>` | `AccountsLinks` | `account: (code: string) => string` |
+| `<Account>` | `AccountLinks` | `accounts: string`, `transaction: (reference: string) => string` |
+| `<Statements>` | `StatementsLinks` | `journal: string`, `equation: string` |
+| `<Compare>` | `CompareLinks` | `journal: string` |
+| `<Review>` | `ReviewLinks` | `rules: string`, `equation: string` |
+| `<Rules>` | `RulesLinks` | `review: string` |
+
+An address in `links` has no query, because the package writes a query
+after it: the journal's filter after `journal`, the row to open after
+`equation`, and the link back after `transaction(reference)`.
 
 No page sends the journal to the browser. `load` adds up balances and
 statements in Postgres and returns the finished rows. The journal page holds
@@ -955,11 +1007,15 @@ Smaller templates an app can use in its own page:
 
 | Template | Import | Attributes |
 |---|---|---|
-| `StatementTable` | `@elements/accounting-ledger/templates/statement-table` | `rows` from `incomeRows`, `balanceRows` or `cashRows`, `label` |
-| `ComparisonTable` | `@elements/accounting-ledger/templates/comparison-table` | `comparison` from `incomeComparisonOf`, `balanceComparisonOf` or `cashComparisonOf`, `label` |
-| `CashSources` | `@elements/accounting-ledger/templates/cash-sources` | `cash` from `cashSources` |
-| `EquationEffect` | `@elements/accounting-ledger/templates/equation-effect` | `effects` from `effectsOfSource`, `effectsOfSources` or `effectOfTransaction`, `path`, `back`, `transactionLink` (false on the transaction's own page), `empty` (the line shown for no effects) |
-| `EquationBand` | `@elements/accounting-ledger/templates/equation-band` | `amounts` from `equationTotals(day)`, `day`, `path`, `view`, `back`, `href` (the equation page, for a link to it), `class` |
+| `StatementTable` | `@elements/accounting-ledger/templates/statement-table` | `rows` from `incomeRows`, `balanceRows` or `cashRows`, `label`, `journal` (the address of the journal page) |
+| `ComparisonTable` | `@elements/accounting-ledger/templates/comparison-table` | `comparison` from `incomeComparisonOf`, `balanceComparisonOf` or `cashComparisonOf`, `label`, `journal` (the address of the journal page) |
+| `CashSources` | `@elements/accounting-ledger/templates/cash-sources` | `cash` from `cashSources`, `journal` (the address of the journal page) |
+| `EquationEffect` | `@elements/accounting-ledger/templates/equation-effect` | `effects` from `effectsOfSource`, `effectsOfSources` or `effectOfTransaction`, `links` (an `EquationEffectLinks`: `transaction: (reference: string) => string` and `equation: string`), `back` (a `Back`, the page the template is on), `transactionLink` (false on the transaction's own page), `empty` (the line shown for no effects) |
+| `EquationBand` | `@elements/accounting-ledger/templates/equation-band` | `amounts` from `equationTotals(day)`, `day`, `journal` (the address of the journal page), `view`, `back` (a `Back`), `equation` (the address of the equation page, for a link to it), `class` |
+
+`journal`, and `links` on `EquationEffect`, are required: the app's page
+that places the template gives the addresses, as it does for a page
+template.
 
 `EquationEffect` draws one panel for each transaction: what the transaction
 is, its reference and day, then Assets = Liabilities + Equity with the

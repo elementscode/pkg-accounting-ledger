@@ -1,6 +1,6 @@
 import { LiveView, Request, Response } from "@elements/app";
-import { authorize, accountingLedgerOptions } from "../../configure";
-import { parseFilter } from "../../filter";
+import { authorize } from "../../configure";
+import { addressOf, parseFilter } from "../../filter";
 import {
   Account,
   JournalFilter,
@@ -12,7 +12,16 @@ import {
 } from "../../models";
 import { journal, journalTotals, journalWindow, listAccounts } from "../../services";
 
-/** What the journal page shows. path is where the app routes the ledger's pages. */
+/**
+ * The addresses the journal page links to. The app's page passes them to
+ * `<Journal>` as `links`, so the app's routes decide every one.
+ */
+export interface JournalLinks {
+  /** The page of one transaction, by its reference, such as "TX-0002". */
+  transaction: (reference: string) => string;
+}
+
+/** What the journal page shows. */
 export interface JournalData {
   /**
    * The page's title, which the template writes as its h1 and the app
@@ -20,7 +29,9 @@ export interface JournalData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
+
+  /** The address the page was asked for, which a transaction opened from a narrowed journal comes back to. */
+  here: string;
   accounts: Account[];
 
   /** The lines of every draft. They are the lines a person can change. */
@@ -37,7 +48,7 @@ export interface JournalData {
 /**
  * Loads the journal page: the drafts, and one page of the posted entries.
  * The query narrows the entries: account, kinds, from, to, q for a search,
- * and back for the page to return to. It has a route's signature, so it can
+ * and back and backText for the page to return to. It has a route's signature, so it can
  * call redirect(), throw a not-found error, or set a status, cookie or
  * header.
  *
@@ -50,7 +61,7 @@ export default function load(req: Request, res: Response): JournalData {
 
   return {
     title: "Journal",
-    path: accountingLedgerOptions().path,
+    here: addressOf(req),
     accounts: listAccounts(),
     drafts: journal.view({ status: TransactionStatus.Draft }),
     posted: journalWindow(filter),

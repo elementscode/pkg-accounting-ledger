@@ -1,10 +1,26 @@
 import { LiveView, Request, Response } from "@elements/app";
-import { authorize, accountingLedgerOptions } from "../../configure";
-import { ownPage } from "../../filter";
+import { authorize } from "../../configure";
+import { backWords, ownPage } from "../../filter";
 import { Account, JournalLine, AccountingLedgerAction, Transaction, TransactionStatus } from "../../models";
 import { findTransaction, journal, listAccounts } from "../../services";
 
-/** What the page of one transaction shows. path is where the app routes the ledger's pages. */
+/**
+ * The addresses the page of one transaction links to. The app's page
+ * passes them to `<Transaction>` as `links`, so the app's routes decide
+ * every one.
+ */
+export interface TransactionLinks {
+  /** The journal page, which the page goes back to when it was opened from nowhere else. */
+  journal: string;
+
+  /** The page of one transaction, by its reference, such as "TX-0002". */
+  transaction: (reference: string) => string;
+
+  /** The equation page. */
+  equation: string;
+}
+
+/** What the page of one transaction shows. */
 export interface TransactionData {
   /**
    * The page's title, which the template writes as its h1 and the app
@@ -12,7 +28,6 @@ export interface TransactionData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
   transaction: Transaction;
   accounts: Account[];
   lines: LiveView<JournalLine>;
@@ -20,20 +35,15 @@ export interface TransactionData {
   /** Whether the transaction can be reversed: it is posted, is not a reversal and has none. */
   canReverse: boolean;
 
-  /** The page the transaction was opened from. */
+  /**
+   * The page the transaction was opened from, a path of this app from the
+   * back query, or "" when the request names none. The template then goes
+   * back to the journal of its links.
+   */
   back: string;
-}
 
-/* The page a transaction was opened from: a page of this app, or the
-   journal when the request names none. */
-function cameFrom(value: unknown, path: string): string {
-  const back = ownPage(value);
-
-  if (back === "") {
-    return `${path}/journal`;
-  }
-
-  return back;
+  /** The words of the link back, from the backText query, or "" for none. */
+  backText: string;
 }
 
 /**
@@ -48,18 +58,17 @@ function cameFrom(value: unknown, path: string): string {
 export default function load(req: Request, res: Response): TransactionData {
   authorize(AccountingLedgerAction.Read);
 
-  const path = accountingLedgerOptions().path;
   const transaction = findTransaction(req.params.reference);
 
   return {
     title: `Transaction ${transaction.reference}`,
-    path,
     transaction,
     accounts: listAccounts(),
     lines: journal.view({ transactionId: transaction.id }),
     canReverse: transaction.status === TransactionStatus.Posted
       && transaction.reverses === null
       && transaction.reversedBy === null,
-    back: cameFrom(req.query.back, path),
+    back: ownPage(req.query.back),
+    backText: backWords(req.query.backText),
   };
 }

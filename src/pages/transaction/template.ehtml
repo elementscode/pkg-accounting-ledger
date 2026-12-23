@@ -1,6 +1,6 @@
 import "./style.css";
 import "../../errors.css";
-import type { TransactionData } from "./index";
+import type { TransactionData, TransactionLinks } from "./index";
 import { LiveView, redirect } from "@elements/app";
 import {
   AlertDialog,
@@ -27,7 +27,6 @@ import {
   equationSide,
   toLine,
 } from "../../models";
-import { transactionUrl } from "../../accounts";
 import { TransactionEffect, effectOfLines } from "../../equation";
 import { EquationEffect } from "../../templates/equation-effect";
 import {
@@ -138,7 +137,7 @@ function discardDraft(view: View, transaction: Transaction, back: string): void 
 }
 
 /* A reversal is a transaction of its own, and opens on its page. */
-function reverseIt(view: View, transaction: Transaction, path: string): void {
+function reverseIt(view: View, transaction: Transaction, links: TransactionLinks): void {
   if (!begin(view)) {
     return;
   }
@@ -147,7 +146,7 @@ function reverseIt(view: View, transaction: Transaction, path: string): void {
     const reference = reverseTransaction(transaction.id);
 
     view.busy = false;
-    redirect(transactionUrl(reference, path));
+    redirect(links.transaction(reference));
   } catch (e) {
     view.error = reasonOf(e);
     view.busy = false;
@@ -155,7 +154,7 @@ function reverseIt(view: View, transaction: Transaction, path: string): void {
 }
 
 /* Reverses the transaction and opens a draft with the same lines to correct. */
-function reenterIt(view: View, transaction: Transaction, path: string): void {
+function reenterIt(view: View, transaction: Transaction, links: TransactionLinks): void {
   if (!begin(view)) {
     return;
   }
@@ -164,7 +163,7 @@ function reenterIt(view: View, transaction: Transaction, path: string): void {
     const reference = reenterTransaction(transaction.id);
 
     view.busy = false;
-    redirect(transactionUrl(reference, path));
+    redirect(links.transaction(reference));
   } catch (e) {
     view.error = reasonOf(e);
     view.busy = false;
@@ -319,18 +318,29 @@ function sheetTable(
   });
 }
 
-/* The page the reader came from, named for the link back to it: the journal,
-   or the account whose register listed this transaction. */
-function backLabel(accounts: Account[], back: string): string {
-  const at = back.indexOf("/accounts/");
+/* The page the reader came from, or the journal when the address names
+   none. */
+function backHref(data: TransactionData, links: TransactionLinks): string {
+  if (data.back === "") {
+    return links.journal;
+  }
 
-  if (at === -1) {
+  return data.back;
+}
+
+/* The words of the link back: what the page that opened this one called
+   itself, such as the name of the account whose register listed this
+   transaction, and "Journal" with none. */
+function backLabel(data: TransactionData): string {
+  if (data.backText !== "") {
+    return data.backText;
+  }
+
+  if (data.back === "") {
     return "Journal";
   }
 
-  const code = back.slice(at + "/accounts/".length);
-
-  return accounts.find((account) => account.code === code)?.name ?? "Accounts";
+  return "Back";
 }
 
 /* What the transaction does to the equation, worked out from the lines the
@@ -366,17 +376,20 @@ function effectNote(transaction: Transaction): string {
  * with a totals row that says whether they balance, and what the
  * transaction does to the accounting equation. A draft edits in place and
  * has a button that posts it. A posted transaction is read only, with
- * buttons that reverse it. data is what load() returns.
+ * buttons that reverse it. data is what load() returns. links is where
+ * the journal, another transaction and the equation page are, which the
+ * app's page decides.
  */
 <Transaction (
   data: TransactionData,
+  links: TransactionLinks,
   private view: View = { mode: "equation", error: "", busy: false, posted: false },
 )>
   <div class="accounting-ledger-transaction stack is-xl">
     <PageHeader
       title={data.title}
-      backHref={data.back}
-      backText={backLabel(data.accounts, data.back)}
+      backHref={backHref(data, links)}
+      backText={backLabel(data)}
     >
       <Badge e:if={isDraft(data.transaction)} slot="badge" variant="warning" dot>Draft</Badge>
       <Badge e:else slot="badge" variant="success" dot>Posted</Badge>
@@ -391,19 +404,19 @@ function effectNote(transaction: Transaction): string {
 
       <p e:if={data.transaction.reverses} slot="description">
         Reverses
-        <a class="link-action" href={transactionUrl(data.transaction.reverses ?? "", data.path)}>{data.transaction.reverses}</a>.
+        <a class="link-action" href={links.transaction(data.transaction.reverses ?? "")}>{data.transaction.reverses}</a>.
       </p>
 
       <p e:if={data.transaction.reversedBy} slot="description">
         Reversed by
-        <a class="link-action" href={transactionUrl(data.transaction.reversedBy ?? "", data.path)}>{data.transaction.reversedBy}</a>.
+        <a class="link-action" href={links.transaction(data.transaction.reversedBy ?? "")}>{data.transaction.reversedBy}</a>.
       </p>
 
       <Button
         e:if={canReverse(data, view)}
         slot="actions"
         variant="outline"
-        onclick={() => reverseIt(view, data.transaction, data.path)}
+        onclick={() => reverseIt(view, data.transaction, links)}
       >
         Reverse
       </Button>
@@ -412,7 +425,7 @@ function effectNote(transaction: Transaction): string {
         e:if={canReverse(data, view)}
         slot="actions"
         variant="outline"
-        onclick={() => reenterIt(view, data.transaction, data.path)}
+        onclick={() => reenterIt(view, data.transaction, links)}
       >
         Reverse and re-enter
       </Button>
@@ -501,7 +514,7 @@ function effectNote(transaction: Transaction): string {
         <Button slot="trigger" variant="outline" size="sm">Delete draft</Button>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep the draft</AlertDialogCancel>
-          <AlertDialogAction variant="danger" onclick={() => discardDraft(view, data.transaction, data.back)}>
+          <AlertDialogAction variant="danger" onclick={() => discardDraft(view, data.transaction, backHref(data, links))}>
             Delete draft
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -510,7 +523,7 @@ function effectNote(transaction: Transaction): string {
 
     <Card title="Equation" description={effectNote(data.transaction)}>
       <CardContent>
-        <EquationEffect effects={effectsOf(data)} path={data.path} transactionLink={false} />
+        <EquationEffect effects={effectsOf(data)} {links} transactionLink={false} />
       </CardContent>
     </Card>
   </div>

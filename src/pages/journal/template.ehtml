@@ -1,7 +1,7 @@
 import "./style.css";
 import "../../errors.css";
 import "../../list.css";
-import type { JournalData } from "./index";
+import type { JournalData, JournalLinks } from "./index";
 import { redirect } from "@elements/app";
 import {
   AlertDialog,
@@ -10,18 +10,19 @@ import {
   AlertDialogFooter,
 } from "@elements/ui/alert-dialog";
 import {
+  backTo,
   filteredAccounts,
   filteredLines,
   isFiltered,
-  journalUrl,
+  journalQuery,
   noFilter,
   parseFilter,
   searchAsked,
   setSubject,
   subjectOf,
   subjectOptions,
+  transactionQuery,
 } from "../../filter";
-import { transactionUrl } from "../../accounts";
 import {
   createTransaction,
   discardTransaction,
@@ -120,23 +121,23 @@ function signed(value: number): string {
 }
 
 /* A transaction opened from a narrowed journal comes back to that journal,
-   so its link carries this page's address. */
-function openUrl(row: GridRow, filter: JournalFilter, path: string): string {
-  if (!isFiltered(filter)) {
-    return transactionUrl(row.reference, path);
+   so its link carries the address this page was asked for. */
+function openUrl(row: GridRow, data: JournalData, links: JournalLinks): string {
+  if (!isFiltered(data.filter)) {
+    return links.transaction(row.reference);
   }
 
-  return transactionUrl(row.reference, path, journalUrl(filter, path));
+  return links.transaction(row.reference) + transactionQuery(backTo(data.here, "Journal"));
 }
 
 /* The reference links to its transaction. A row the server has not numbered
    yet has no page to link to. */
-function referenceCell(row: GridRow, filter: JournalFilter, path: string): CellContent {
+function referenceCell(row: GridRow, data: JournalData, links: JournalLinks): CellContent {
   if (!String(row.reference).startsWith("TX-")) {
     return { text: row.reference, mono: true, muted: true };
   }
 
-  return { text: row.reference, href: openUrl(row, filter, path), mono: true };
+  return { text: row.reference, href: openUrl(row, data, links), mono: true };
 }
 
 /* Only a line of a draft can be changed. A posted line is reversed. */
@@ -192,7 +193,10 @@ function effectColumns(accounts: Account[]): EditableColumn<GridRow>[] {
   ];
 }
 
-function journalColumns(accounts: Account[], filter: JournalFilter, path: string): EditableColumn<GridRow>[] {
+function journalColumns(data: JournalData, links: JournalLinks): EditableColumn<GridRow>[] {
+  const accounts = data.accounts;
+  const filter = data.filter;
+
   const accountOptions = accounts.map((account) => ({
     value: account.id,
     label: accountLabel(account),
@@ -227,7 +231,7 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
       key: "reference",
       header: "Ref",
       size: 110,
-      cell: (row: GridRow) => referenceCell(row, filter, path),
+      cell: (row: GridRow) => referenceCell(row, data, links),
     },
     {
       key: "memo",
@@ -408,7 +412,7 @@ function discardDraft(held: Held): void {
 }
 
 /* A reversal is a transaction of its own, and opens on its page. */
-function reverseRow(held: Held, row: GridRow, path: string): void {
+function reverseRow(held: Held, row: GridRow, links: JournalLinks): void {
   if (!begin(held)) {
     return;
   }
@@ -417,21 +421,21 @@ function reverseRow(held: Held, row: GridRow, path: string): void {
     const reference = reverseTransaction(row.transactionId);
 
     held.busy = false;
-    redirect(transactionUrl(reference, path));
+    redirect(links.transaction(reference));
   } catch (e) {
     held.error = (e as Error).message;
     held.busy = false;
   }
 }
 
-function journalActions(data: JournalData, held: Held): RowAction<GridRow>[] {
+function journalActions(data: JournalData, held: Held, links: JournalLinks): RowAction<GridRow>[] {
   return [
     {
       id: "open",
       label: "Open transaction",
       icon: "panel-right",
       inline: true,
-      onSelect: (row: GridRow) => redirect(openUrl(row, data.filter, data.path)),
+      onSelect: (row: GridRow) => redirect(openUrl(row, data, links)),
     },
     {
       id: "post",
@@ -452,7 +456,7 @@ function journalActions(data: JournalData, held: Held): RowAction<GridRow>[] {
       label: "Reverse transaction",
       icon: "undo",
       hidden: (row: GridRow) => isDraft(row),
-      onSelect: (row: GridRow) => reverseRow(held, row, data.path),
+      onSelect: (row: GridRow) => reverseRow(held, row, links),
     },
     {
       id: "delete-line",
@@ -503,7 +507,13 @@ function editedLine(accounts: Account[], change: CellChange<GridRow>): JournalLi
    the choice, so a reload or a shared link shows the same columns. */
 function showEffect(data: JournalData, held: Held, shown: boolean): void {
   data.filter.effect = shown;
-  history.replaceState(null, "", journalUrl(askedFilter(data, held), data.path));
+  keepInAddress(askedFilter(data, held));
+}
+
+/* Writes a filter into the address of the page the browser is on, with no
+   load. A filter that narrows nothing is the page's address with no query. */
+function keepInAddress(filter: JournalFilter): void {
+  history.replaceState(null, "", journalQuery(filter) || location.pathname);
 }
 
 /* The rows of the grid: the lines of the drafts, then the posted lines
@@ -519,9 +529,10 @@ interface Chosen {
   subject: string;
 }
 
-/* The address of the journal with a filter, at its filters and entries. */
-function listUrl(filter: Partial<JournalFilter>, path: string): string {
-  return `${journalUrl(filter, path)}#${LIST}`;
+/* The address of the journal with a filter, at its filters and entries: a
+   query on the page the browser is on, so it names no path. */
+function listUrl(filter: Partial<JournalFilter>): string {
+  return `${journalQuery(filter) || "?"}#${LIST}`;
 }
 
 /* A changed filter is a new address: the server sends the first page of
@@ -530,7 +541,7 @@ function listUrl(filter: Partial<JournalFilter>, path: string): string {
    controls are put back to what those entries were loaded for: Back then
    shows controls that match the entries under them. */
 function apply(data: JournalData, chosen: Chosen): void {
-  const url = listUrl(data.filter, data.path);
+  const url = listUrl(data.filter);
   const loaded = parseFilter(Object.fromEntries(new URLSearchParams(location.search)));
 
   data.filter.account = loaded.account;
@@ -572,7 +583,7 @@ function search(data: JournalData, held: Held, text: string): void {
   const filter = askedFilter(data, held);
   const asked = held.asked;
 
-  history.replaceState(null, "", journalUrl(filter, data.path));
+  keepInAddress(filter);
 
   const page = searchJournal(filter);
 
@@ -596,7 +607,7 @@ function loadOlder(data: JournalData, held: Held): void {
    where the person is. A second press while the first is being made does
    nothing, so a double press makes one draft. The button is free again
    before the page is left, so it works when Back returns here. */
-function startTransaction(held: Held, path: string): void {
+function startTransaction(held: Held, links: JournalLinks): void {
   if (held.starting) {
     return;
   }
@@ -611,24 +622,17 @@ function startTransaction(held: Held, path: string): void {
     const reference = createTransaction(today);
 
     held.starting = false;
-    redirect(transactionUrl(reference, path));
+    redirect(links.transaction(reference));
   } catch (e) {
     held.starting = false;
     held.error = (e as Error).message;
   }
 }
 
-/* The page the reader came from, named for the link back to it. */
+/* The words of the link back: what the page the reader came from called
+   itself in the address, such as "Statements". */
 function backLabel(filter: JournalFilter): string {
-  if (filter.back.includes("/statements/compare")) {
-    return "Compare periods";
-  }
-
-  if (filter.back.includes("/statements")) {
-    return "Statements";
-  }
-
-  return "Back";
+  return filter.backText || "Back";
 }
 
 /* How many posted entries a filter shows, over every page, and what they
@@ -673,10 +677,10 @@ function onCellEdit(data: JournalData, change: CellChange<GridRow>): void {
 
 /* The rows of the grid and everything that reads one: its columns, its row
    menu, its tone and the handler that saves an edit. */
-function journalTable(data: JournalData, held: Held) {
+function journalTable(data: JournalData, held: Held, links: JournalLinks) {
   return dataTable(journalRows(data, held), {
-    columns: journalColumns(data.accounts, data.filter, data.path),
-    actions: journalActions(data, held),
+    columns: journalColumns(data, links),
+    actions: journalActions(data, held, links),
     rowTone: (row: GridRow) => (isDraft(row) ? "warning" : ""),
     onCellEdit: (change: CellChange<GridRow>) => onCellEdit(data, change),
   });
@@ -727,10 +731,12 @@ function emptyText(filter: JournalFilter): string {
  * first, a page of posted entries at a time. A line of a draft edits in
  * place. A posted line does not: its row menu reverses its transaction.
  * The entries are narrowed on the server by account, kind of account,
- * period and search. data is what load() returns.
+ * period and search. data is what load() returns. links is where a
+ * transaction's page is, which the app's page decides.
  */
 <Journal (
   data: JournalData,
+  links: JournalLinks,
   private chosen: Chosen = { subject: subjectOf(data.filter) },
   private held: Held = {
     lines: data.posted.lines,
@@ -757,7 +763,7 @@ function emptyText(filter: JournalFilter): string {
     >
       <Badge slot="badge" variant={draftVariant(data, held)} dot>{draftSummary(data, held)}</Badge>
 
-      <Button slot="actions" variant="primary" onclick={() => startTransaction(held, data.path)}>
+      <Button slot="actions" variant="primary" onclick={() => startTransaction(held, links)}>
         <Icon name="plus" />
         New transaction
       </Button>
@@ -820,7 +826,7 @@ function emptyText(filter: JournalFilter): string {
           e:if={isFiltered(data.filter)}
           slot="actions"
           variant="ghost"
-          href={listUrl({}, data.path)}
+          href={listUrl({})}
         >
           Show every entry
         </ButtonLink>
@@ -828,7 +834,7 @@ function emptyText(filter: JournalFilter): string {
 
       <DataGrid
         label="Journal"
-        table={journalTable(data, held)}
+        table={journalTable(data, held, links)}
         density="default"
         sorting={JOURNAL_ORDER}
         pageSize={50}

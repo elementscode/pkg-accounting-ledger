@@ -1,6 +1,7 @@
 import { test, assert, equal } from "@elements/app";
 import { configure } from "./configure";
 import { effectOfTransaction } from "./equation";
+import { LINKS, strayLinks } from "./test-links";
 import {
   REVIEW_PAGE,
   RULES_PAGE,
@@ -336,18 +337,18 @@ test("imports", () => {
     const review = new Review({
       data: {
         title: "Review",
-        path: "/books",
         accounts: listAccounts(),
         imports: listPendingImports(1),
         waiting: 3,
         page: 1,
         pageSize: 1,
       },
+      links: LINKS,
     }).toHtml();
 
     assert(review.includes("3 transactions waiting"), "the page does not say how many are waiting");
     assert(review.includes("Showing 1 to 1 of 3"), "the page does not say which imports it shows");
-    assert(review.includes("href='/books/review?page=2#accounting-ledger-review-list'"), "no link to the second page");
+    assert(review.includes("href='?page=2#accounting-ledger-review-list'"), "no link to the second page");
     assert(review.includes("id='accounting-ledger-review-list'"), "the list the page links name is not on the page");
     assert(review.includes("data-review-approve="), "the Approve button does not name its import");
     assert(review.includes("accounting-ledger-review-rule is-held"), "a row holds no room for its rule pattern");
@@ -358,22 +359,26 @@ test("imports", () => {
     assert(review.includes("($899.83)"), "the amount is not listed");
     assert(review.includes("97%"), "the confidence is not listed");
     assert(review.includes("AWS is cloud hosting"), "the reason is not listed");
-    assert(review.includes("href='/books/rules'"), "no link to the rules");
+    assert(review.includes(`href='${LINKS.rules}'`), "no link to the rules");
+    assert(review.includes(`href='${LINKS.equation}?at=`), "a row does not open the equation page of the links");
+    equal(strayLinks(review), [], "every link of the review page comes from its links");
 
     const saved = listRulesPage();
 
     const rules = new Rules({
       data: {
         title: "Rules",
-        path: "/books",
         accounts: listAccounts(),
         rules: saved.rules,
         total: saved.total,
         page: saved.page,
         pageSize: RULES_PAGE,
       },
+      links: LINKS,
     }).toHtml();
 
+    assert(rules.includes(`href='${LINKS.review}'`), "no link to the review page");
+    equal(strayLinks(rules), [], "every link of the rules page comes from its links");
     assert(rules.includes("ACME PAYROLL"), "the rule is not listed");
     assert(rules.includes("1 rule"), "the rules are not counted");
   });

@@ -2,6 +2,7 @@ import {
   ACCOUNT_KINDS,
   Account,
   AccountKind,
+  Back,
   JournalFilter,
   JournalLine,
   kindGroupName,
@@ -17,7 +18,7 @@ const KINDS: string[] = [...ACCOUNT_KINDS, "cash"];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function noFilter(): JournalFilter {
-  return { account: "", kinds: [], from: "", to: "", search: "", back: "", effect: false };
+  return { account: "", kinds: [], from: "", to: "", search: "", back: "", backText: "", effect: false };
 }
 
 export function isFiltered(filter: JournalFilter): boolean {
@@ -45,10 +46,61 @@ export function parseFilter(query: Record<string, unknown>): JournalFilter {
     to: day(query.to),
     search: String(query.q ?? "").trim().slice(0, 100),
     back: ownPage(query.back),
+    backText: backWords(query.backText),
     effect: query.effect === "1",
   };
 
   return filter;
+}
+
+/** The words of a link back that a query carries, cut to a short line. */
+export function backWords(value: unknown): string {
+  return String(value ?? "").trim().slice(0, 60);
+}
+
+/**
+ * The address a request came on, with its query, which a page hands to the
+ * links it draws as the way back to itself. The package builds no path: it
+ * reads the one the browser asked for. It is "" for a request that has none.
+ */
+export function addressOf(req: { originalUrl?: string }): string {
+  return ownPage(req.originalUrl);
+}
+
+/**
+ * The address of a page at one of its headings, as a way back, or
+ * undefined when the page's address is not known.
+ */
+export function backTo(here: string, text: string, heading: string = ""): Back | undefined {
+  if (here === "") {
+    return undefined;
+  }
+
+  return { href: heading === "" ? here : `${here}#${heading}`, text };
+}
+
+/**
+ * The query that tells the page of one transaction where it was opened
+ * from, such as "?back=%2Fledger%2Fjournal&backText=Journal", or "" with no
+ * way back. A link is the transaction's address from the page's `links`
+ * followed by this.
+ */
+export function transactionQuery(back?: Back): string {
+  if (!back || back.href === "") {
+    return "";
+  }
+
+  return `?${backParts(back.href, back.text).join("&")}`;
+}
+
+function backParts(back: string, text: string): string[] {
+  const parts = [`back=${encodeURIComponent(back)}`];
+
+  if (text !== "") {
+    parts.push(`backText=${encodeURIComponent(text)}`);
+  }
+
+  return parts;
 }
 
 /**
@@ -66,10 +118,13 @@ export function ownPage(value: unknown): string {
 }
 
 /**
- * The journal url that shows the entries of a filter. path is where the app
- * routes the ledger's pages.
+ * The query that shows the entries of a filter on the journal page, such as
+ * "?account=1000&from=2026-01-01", or "" for a filter that narrows nothing.
+ * On the journal page it is a link by itself, which the browser reads
+ * against the address it is on. From another page a link is the journal's
+ * address from that page's `links` followed by this.
  */
-export function journalUrl(filter: Partial<JournalFilter>, path: string): string {
+export function journalQuery(filter: Partial<JournalFilter>): string {
   const parts: string[] = [];
 
   if (filter.account) {
@@ -93,7 +148,7 @@ export function journalUrl(filter: Partial<JournalFilter>, path: string): string
   }
 
   if (filter.back) {
-    parts.push(`back=${encodeURIComponent(filter.back)}`);
+    parts.push(...backParts(filter.back, filter.backText ?? ""));
   }
 
   if (filter.effect) {
@@ -101,10 +156,10 @@ export function journalUrl(filter: Partial<JournalFilter>, path: string): string
   }
 
   if (parts.length === 0) {
-    return `${path}/journal`;
+    return "";
   }
 
-  return `${path}/journal?${parts.join("&")}`;
+  return `?${parts.join("&")}`;
 }
 
 /**

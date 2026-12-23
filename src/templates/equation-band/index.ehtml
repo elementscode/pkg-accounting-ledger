@@ -9,7 +9,8 @@ import {
   kindsOfPart,
   termCents,
 } from "../../equation";
-import { journalUrl } from "../../filter";
+import { journalQuery } from "../../filter";
+import { Back } from "../../models";
 import { accountingDollars } from "../../money";
 
 /* Dates are calendar days held at midnight UTC, so they are shown in UTC. */
@@ -21,10 +22,10 @@ function dayText(day: string): string {
 
 /* The entries behind the balance of a term at the end of the day: the
    journal of its kinds of account up to that day. */
-function entriesUrl(term: EquationTerm, day: string, path: string, back: string): string {
+function entriesUrl(term: EquationTerm, day: string, journal: string, back: Back | undefined): string {
   const kinds = term.parts.flatMap((part) => kindsOfPart(part));
 
-  return journalUrl({ kinds, to: day, back }, path);
+  return journal + journalQuery({ kinds, to: day, back: back?.href, backText: back?.text });
 }
 
 /**
@@ -32,17 +33,18 @@ function entriesUrl(term: EquationTerm, day: string, path: string, back: string)
  * Equity, each term a label over its balance at the end of a day, and a
  * mark that says whether the equation holds. amounts is what
  * equationTotals(day) returns. Each balance links to the journal entries
- * behind it, and back is the page those entries offer as the way back.
- * With an href the band has a link to the equation page. path is where the
- * app routes the ledger's pages.
+ * behind it: journal is the address of the journal page, which whoever
+ * places the band passes, and back is the page those entries offer as the
+ * way back. With equation, the address of the equation page, the band has
+ * a link to it.
  */
 <EquationBand (
   amounts: EquationAmounts,
   day: string,
-  path: string,
+  journal: string,
   view: EquationView = "basic",
-  back: string = "",
-  href: string = "",
+  back: Back | undefined = undefined,
+  equation: string = "",
   class: string = "",
 )>
   <section class={`accounting-ledger-equation-band ${class}`} data-view={view} aria-label="Accounting equation">
@@ -53,7 +55,7 @@ function entriesUrl(term: EquationTerm, day: string, path: string, back: string)
         <Badge e:if={equationDifferenceCents(amounts) === 0} variant="success" dot>In balance</Badge>
         <Badge e:else variant="danger" dot>{`Out of balance by ${accountingDollars(equationDifferenceCents(amounts))}`}</Badge>
 
-        <a e:if={href !== ""} class="link-action" href={href}>Open the equation</a>
+        <a e:if={equation !== ""} class="link-action" href={equation}>Open the equation</a>
       </div>
     </div>
 
@@ -61,7 +63,7 @@ function entriesUrl(term: EquationTerm, day: string, path: string, back: string)
       <div class="accounting-ledger-equation-band-term" e:for={term of equationTerms(view)}>
         <span class="accounting-ledger-equation-band-sign" e:if={term.sign !== ""}>{term.sign}</span>
 
-        <a class="accounting-ledger-equation-band-figure" href={entriesUrl(term, day, path, back)}>
+        <a class="accounting-ledger-equation-band-figure" href={entriesUrl(term, day, journal, back)}>
           <span class="eyebrow">{term.label}</span>
           <span class="accounting-ledger-equation-band-amount">{accountingDollars(termCents(term, amounts))}</span>
         </a>

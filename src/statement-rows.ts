@@ -1,5 +1,5 @@
-import { journalUrl } from "./filter";
-import { Account, AccountKind, JournalLine, toDollars } from "./models";
+import { journalQuery } from "./filter";
+import { Account, AccountKind, Back, JournalLine, toDollars } from "./models";
 import { accountingDollars } from "./money";
 import {
   AccountSums,
@@ -46,8 +46,12 @@ export interface StatementRow {
   cents: number;
   level: "heading" | "line" | "subtotal" | "total";
 
-  /** The journal url of the entries behind the row, or "" for a row with none. */
-  href: string;
+  /**
+   * The journal query of the entries behind the row, such as
+   * "?account=4000&from=2026-01-01", or "" for a row with none. A link is
+   * the journal page's address followed by it.
+   */
+  query: string;
 }
 
 /**
@@ -96,16 +100,19 @@ interface Days {
   from?: string;
   to?: string;
 
-  /** The address of the statement, which the journal offers as its way back. */
-  back?: string;
-
-  /** Where the app routes the ledger's pages. */
-  path: string;
+  /** The page of the statement, which the journal offers as its way back. */
+  back?: Back;
 }
 
-/* The journal url of some accounts or kinds over the days of a statement. */
-function entriesUrl(subject: { account?: string; kinds?: string[] }, days: Days): string {
-  return journalUrl({ ...subject, from: days.from, to: days.to, back: days.back }, days.path);
+/* The journal query of some accounts or kinds over the days of a statement. */
+function entriesQuery(subject: { account?: string; kinds?: string[] }, days: Days): string {
+  return journalQuery({
+    ...subject,
+    from: days.from,
+    to: days.to,
+    back: days.back?.href,
+    backText: days.back?.text,
+  });
 }
 
 const ALL_INCOME = [AccountKind.Income, AccountKind.Cogs, AccountKind.Expense];
@@ -117,7 +124,7 @@ function heading(label: string): StatementRow {
     amount: "",
     cents: 0,
     level: "heading",
-    href: "",
+    query: "",
   };
 }
 
@@ -128,7 +135,7 @@ function lines(group: string, amounts: StatementAmount[], days: Days): Statement
     amount: money(amount.cents),
     cents: amount.cents,
     level: "line",
-    href: amount.code ? entriesUrl({ account: amount.code }, days) : "",
+    query: amount.code ? entriesQuery({ account: amount.code }, days) : "",
   }));
 }
 
@@ -141,7 +148,7 @@ function madeOf(group: string, label: string, cents: number, kinds: string[], da
     amount: money(cents),
     cents,
     level: "line",
-    href: entriesUrl({ kinds }, days),
+    query: entriesQuery({ kinds }, days),
   };
 }
 
@@ -152,7 +159,7 @@ function subtotal(label: string, cents: number, kinds: string[], days: Days): St
     amount: money(cents),
     cents,
     level: "subtotal",
-    href: kinds.length > 0 ? entriesUrl({ kinds }, days) : "",
+    query: kinds.length > 0 ? entriesQuery({ kinds }, days) : "",
   };
 }
 
@@ -163,12 +170,17 @@ function total(label: string, cents: number, kinds: string[], days: Days): State
     amount: money(cents),
     cents,
     level: "total",
-    href: kinds.length > 0 ? entriesUrl({ kinds }, days) : "",
+    query: kinds.length > 0 ? entriesQuery({ kinds }, days) : "",
   };
 }
 
-export function incomeRows(income: IncomeStatement, range: DateRange | undefined, back: string, path: string): StatementRow[] {
-  const days: Days = { ...range, back, path };
+/**
+ * The rows of an income statement. back is the page the journal offers as
+ * its way back from a row's entries: the address of the page that shows the
+ * statement and the words of the link.
+ */
+export function incomeRows(income: IncomeStatement, range: DateRange | undefined, back?: Back): StatementRow[] {
+  const days: Days = { ...range, back };
 
   return [
     heading("Revenue"),
@@ -184,8 +196,8 @@ export function incomeRows(income: IncomeStatement, range: DateRange | undefined
   ];
 }
 
-export function balanceRows(sheet: BalanceSheet, range: DateRange | undefined, back: string, path: string): StatementRow[] {
-  const days: Days = { to: range?.to, back, path };
+export function balanceRows(sheet: BalanceSheet, range: DateRange | undefined, back?: Back): StatementRow[] {
+  const days: Days = { to: range?.to, back };
 
   const equity = sheet.equity.map((amount) => {
     if (amount.code) {
@@ -215,9 +227,9 @@ export function balanceRows(sheet: BalanceSheet, range: DateRange | undefined, b
   ];
 }
 
-export function cashRows(flow: CashFlow, range: DateRange | undefined, back: string, path: string): StatementRow[] {
-  const days: Days = { ...range, back, path };
-  const before: Days = range ? { to: dayBefore(range.from), back, path } : { back, path };
+export function cashRows(flow: CashFlow, range: DateRange | undefined, back?: Back): StatementRow[] {
+  const days: Days = { ...range, back };
+  const before: Days = range ? { to: dayBefore(range.from), back } : { back };
 
   return [
     heading("Operating"),
@@ -232,7 +244,7 @@ export function cashRows(flow: CashFlow, range: DateRange | undefined, back: str
     subtotal("Cash from financing", flow.financingCents, [], days),
     total("Net change in cash", flow.netChangeCents, ["cash"], days),
     subtotal("Cash at the start of the period", flow.openingCashCents, range ? ["cash"] : [], before),
-    subtotal("Cash at the end of the period", flow.closingCashCents, ["cash"], { to: range?.to, back, path }),
+    subtotal("Cash at the end of the period", flow.closingCashCents, ["cash"], { to: range?.to, back }),
   ];
 }
 
@@ -340,19 +352,30 @@ function monthRange(month: string): DateRange {
   return { from: `${month}-01`, to: lastDayOf(year, Number(month.slice(5, 7))) };
 }
 
-/** The journal url of what a month of the income chart is made of. */
-export function incomeMonthUrl(month: IncomeMonth, back: string, path: string): string {
-  return journalUrl({ kinds: ALL_INCOME, ...month.range, back }, path);
+/** The journal query of what a month of the income chart is made of. */
+export function incomeMonthQuery(month: IncomeMonth, back?: Back): string {
+  return journalQuery({ kinds: ALL_INCOME, ...month.range, back: back?.href, backText: back?.text });
 }
 
-/** The journal url of what a bar of the equity chart is made of. */
-export function equityMonthUrl(month: EquityMonth, back: string, path: string): string {
-  return journalUrl({ kinds: [AccountKind.Equity, ...ALL_INCOME], to: month.lastDay, back }, path);
+/** The journal query of what a bar of the equity chart is made of. */
+export function equityMonthQuery(month: EquityMonth, back?: Back): string {
+  return journalQuery({
+    kinds: [AccountKind.Equity, ...ALL_INCOME],
+    to: month.lastDay,
+    back: back?.href,
+    backText: back?.text,
+  });
 }
 
-/** The journal url of the cash entries of one day of the cash chart. */
-export function cashDayUrl(point: CashPoint, back: string, path: string): string {
-  return journalUrl({ kinds: ["cash"], from: point.date, to: point.date, back }, path);
+/** The journal query of the cash entries of one day of the cash chart. */
+export function cashDayQuery(point: CashPoint, back?: Back): string {
+  return journalQuery({
+    kinds: ["cash"],
+    from: point.date,
+    to: point.date,
+    back: back?.href,
+    backText: back?.text,
+  });
 }
 
 function twoDigits(value: number): string {
@@ -453,13 +476,18 @@ export function parseSpan(value: unknown): Span {
   return "ytd";
 }
 
-/** The statements url of a span and a period, which a reload or a link opens again. */
-export function statementsUrl(span: Span, period: string, path: string): string {
+/**
+ * The query of the statements page for a span and a period, which a reload
+ * or a link opens again: "?span=quarter&period=2026-Q4", and "?" for the
+ * year to date, which is the page with no query. It is a link by itself on
+ * the statements page, which the browser reads against the address it is on.
+ */
+export function statementsQuery(span: Span, period: string): string {
   if (span === "ytd") {
-    return `${path}/statements`;
+    return "?";
   }
 
-  return `${path}/statements?span=${span}&period=${period}`;
+  return `?span=${span}&period=${period}`;
 }
 
 /** The chosen period of a span, or its latest one when the id names none. */

@@ -10,6 +10,7 @@ import {
 import { toDisplay } from "./models";
 import { Transaction } from "./pages/transaction/template";
 import { seedChart } from "./test-chart";
+import { LINKS, strayLinks } from "./test-links";
 import {
   defaultAccount,
   editedLine,
@@ -191,14 +192,18 @@ test("transaction", () => {
     const page = new Transaction({
       data: {
         title: "Transaction",
-        path: "/books",
         transaction,
         accounts: listAccounts(),
         lines: journal.view({ transactionId: transaction.id }),
         canReverse: false,
-        back: "/books/journal",
+        back: "",
+        backText: "",
       },
+      links: LINKS,
     }).toHtml();
+
+    assert(page.includes(`href='${LINKS.journal}'`), "with no way back the page does not go back to the journal");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
 
     assert(page.includes("Off by $104.50"), "the totals row does not say how far off it is");
     assert(page.includes("Delete draft"), "a draft has no button that deletes it");

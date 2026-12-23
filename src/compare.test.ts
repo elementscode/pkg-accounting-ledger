@@ -3,13 +3,14 @@ import {
   Comparison,
   balanceComparison,
   cashComparison,
-  compareUrl,
+  compareQuery,
   incomeComparison,
   parseCompareSpan,
 } from "./comparison";
 import { Account, AccountKind, JournalLine } from "./models";
 import load from "./pages/compare";
 import { Compare } from "./pages/compare/template";
+import { LINKS, strayLinks } from "./test-links";
 import { post } from "./services";
 import { RESPONSE, request, seedChart, writeDraft } from "./test-chart";
 
@@ -50,9 +51,9 @@ function amounts(comparison: Comparison, label: string): string {
 
 test("compare", () => {
   test("the income statement has a column for each month and a total", () => {
-    seedChart("/books");
+    seedChart();
 
-    const income = incomeComparison(ACCOUNTS, LINES, "month", "", "/ledger");
+    const income = incomeComparison(ACCOUNTS, LINES, "month");
 
     equal(income.columns.map((column) => column.label).join(", "), "Jan, Feb, Total");
     equal(amounts(income, "Total revenue"), "$1,000, $2,000, $3,000");
@@ -60,9 +61,9 @@ test("compare", () => {
   });
 
   test("an account with no amount in a month reads as zero, in its own place", () => {
-    seedChart("/books");
+    seedChart();
 
-    const income = incomeComparison(ACCOUNTS, LINES, "month", "", "/ledger");
+    const income = incomeComparison(ACCOUNTS, LINES, "month");
     const labels = income.rows.map((row) => row.label);
 
     equal(amounts(income, "Hosting (AWS)"), "$0, $400, $400");
@@ -70,9 +71,9 @@ test("compare", () => {
   });
 
   test("the balance sheet is the position at each month end, with no total", () => {
-    seedChart("/books");
+    seedChart();
 
-    const sheet = balanceComparison(ACCOUNTS, LINES, "month", "", "/ledger");
+    const sheet = balanceComparison(ACCOUNTS, LINES, "month");
 
     equal(sheet.columns.map((column) => column.label).join(", "), "Jan, Feb");
     equal(amounts(sheet, "Total assets"), "$11,000, $12,600");
@@ -80,47 +81,48 @@ test("compare", () => {
   });
 
   test("a month's cash flow starts from the cash the month before ended with", () => {
-    seedChart("/books");
+    seedChart();
 
-    const flow = cashComparison(ACCOUNTS, LINES, "month", "", "/ledger");
+    const flow = cashComparison(ACCOUNTS, LINES, "month");
 
     equal(amounts(flow, "Cash at the start of the period"), "$0, $11,000, $0");
     equal(amounts(flow, "Cash at the end of the period"), "$11,000, $12,600, $12,600");
   });
 
   test("a quarter is one column", () => {
-    seedChart("/books");
+    seedChart();
 
-    const income = incomeComparison(ACCOUNTS, LINES, "quarter", "", "/ledger");
+    const income = incomeComparison(ACCOUNTS, LINES, "quarter");
 
     equal(income.columns.map((column) => column.label).join(", "), "Q1, Total");
     equal(amounts(income, "Net income"), "$2,600, $2,600");
   });
 
   test("an amount links to its entries and carries the comparison as the way back", () => {
-    seedChart("/books");
+    seedChart();
 
-    const income = incomeComparison(ACCOUNTS, LINES, "month", "/statements/compare#income-title", "/ledger");
+    const from = { href: "/statements/compare#income-title", text: "Compare periods" };
+    const income = incomeComparison(ACCOUNTS, LINES, "month", from);
     const revenue = income.rows.find((row) => row.label === "Total revenue");
-    const back = "back=%2Fstatements%2Fcompare%23income-title";
+    const back = "back=%2Fstatements%2Fcompare%23income-title&backText=Compare%20periods";
 
-    equal(revenue?.cells[1].href, `/ledger/journal?kinds=income&from=2026-02-01&to=2026-02-28&${back}`);
+    equal(revenue?.cells[1].query, `?kinds=income&from=2026-02-01&to=2026-02-28&${back}`);
     equal(revenue?.cells[2].total, true);
   });
 
-  test("the url holds the span, and months are the span it opens on", () => {
-    seedChart("/books");
+  test("the query holds the span, and months are the span it opens on", () => {
+    seedChart();
 
     equal(parseCompareSpan("quarter"), "quarter");
     equal(parseCompareSpan("week"), "month");
-    equal(compareUrl("month", "/ledger"), "/ledger/statements/compare");
-    equal(compareUrl("quarter", "/books"), "/books/statements/compare?span=quarter");
+    equal(compareQuery("month"), "?");
+    equal(compareQuery("quarter"), "?span=quarter");
   });
 
   test("the page draws the three statements", () => {
-    seedChart("/books");
+    seedChart();
 
-    const page = new Compare({ data: load(request({ span: "quarter" }), RESPONSE) }).toHtml();
+    const page = new Compare({ data: load(request({ span: "quarter" }), RESPONSE), links: LINKS }).toHtml();
 
     assert(page.includes("Income statement"), "the income statement is drawn");
     assert(page.includes("Balance sheet"), "the balance sheet is drawn");
@@ -128,7 +130,7 @@ test("compare", () => {
   });
 
   test("the page has a column for each month from the posted entries, and no draft", () => {
-    seedChart("/books");
+    seedChart();
 
     post({
       postedOn: "2026-01-20",
@@ -150,26 +152,29 @@ test("compare", () => {
 
     writeDraft("2026-02-11", "Draft never counted", "1000", "4000", 99999900);
 
-    const data = load(request(), RESPONSE);
+    const data = load(request({}, {}, "/served/compare"), RESPONSE);
     const labor = data.income.rows.find((row) => row.label === "Shop Labor");
     const january = labor?.cells.find((cell) => cell.id.startsWith("2026-01 "));
     const february = labor?.cells.find((cell) => cell.id.startsWith("2026-02 "));
     const bank = data.balance.rows.find((row) => row.label === "Operating Bank");
-    const page = new Compare({ data }).toHtml();
+    const page = new Compare({ data, links: LINKS }).toHtml();
 
     equal(data.view.span, "month");
     equal(january?.amount, "$1,000");
     equal(february?.amount, "$2,000");
-    assert(february?.href.includes("account=4000&from=2026-02-01&to=2026-02-28"), "a cell has no entries to open");
-    assert(february?.href.includes("back=%2Fbooks%2Fstatements%2Fcompare%23income-title"), "a cell has no way back");
+    assert(february?.query.startsWith("?account=4000&from=2026-02-01&to=2026-02-28"), "a cell has no entries to open");
+    assert(february?.query.includes("back=%2Fserved%2Fcompare%23income-title"), "a cell has no way back");
+    assert(february?.query.includes("backText=Compare%20periods"), "the way back has no words");
     equal(bank?.cells.find((cell) => cell.id.startsWith("2026-02 "))?.amount, "$3,000");
-    equal(data.spans.quarter, "/books/statements/compare?span=quarter");
+    equal(data.spans.quarter, "?span=quarter");
+    assert(page.includes(`href='${LINKS.journal}?account=4000&amp;from=2026-02-01`), "a cell does not open the journal of the links");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
     assert(page.includes("$2,000"), "February is not drawn");
     assert(!page.includes("999,999"), "a draft is counted in a column");
   });
 
   test("a quarter column adds up its months", () => {
-    seedChart("/books");
+    seedChart();
 
     post({
       postedOn: "2026-01-20",

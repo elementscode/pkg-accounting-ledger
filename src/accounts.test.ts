@@ -5,6 +5,7 @@ import load from "./pages/accounts";
 import { Accounts } from "./pages/accounts/template";
 import { post } from "./services";
 import { RESPONSE, request, seedChart, writeDraft } from "./test-chart";
+import { LINKS, strayLinks } from "./test-links";
 
 const BANK: Account = { id: "bank", code: "1000", name: "Operating Bank", kind: AccountKind.Asset };
 
@@ -14,7 +15,7 @@ const UNUSED: Account = { id: "ap", code: "2000", name: "Accounts Payable", kind
 
 test("accounts", () => {
   test("the chart groups every account by kind with its balance", () => {
-    seedChart("/books");
+    seedChart();
 
     const chart = chartFromBalances([
       { account: BANK, entries: 3, cents: 952000 },
@@ -36,7 +37,7 @@ test("accounts", () => {
   });
 
   test("a kind of account has one name", () => {
-    seedChart("/books");
+    seedChart();
 
     equal(kindName(AccountKind.Income), "Revenue");
     equal(kindName(AccountKind.Cogs), "Cost of sales");
@@ -44,17 +45,18 @@ test("accounts", () => {
   });
 
   test("the page lists each account with a link to its register", () => {
-    seedChart("/books");
+    seedChart();
 
-    const page = new Accounts({ data: load(request(), RESPONSE) }).toHtml();
+    const page = new Accounts({ data: load(request(), RESPONSE), links: LINKS }).toHtml();
 
     assert(page.includes(">Accounts</h1>"), "the page has its heading");
-    assert(page.includes("href='/books/accounts/1000'"), "the bank links to its register");
+    assert(page.includes(`href='${LINKS.account("1000")}'`), "the bank links to its register");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
     assert(page.includes("Operating costs"), "the groups are named");
   });
 
   test("the page has the balance of each account from its posted entries, and no draft", () => {
-    seedChart("/books");
+    seedChart();
 
     post({
       postedOn: "2026-12-14",
@@ -70,7 +72,7 @@ test("accounts", () => {
     const data = load(request(), RESPONSE);
     const costs = data.groups.find((group) => group.id === AccountKind.Expense);
     const insurance = costs?.accounts.find((balance) => balance.account.code === "6600");
-    const page = new Accounts({ data }).toHtml();
+    const page = new Accounts({ data, links: LINKS }).toHtml();
 
     equal(insurance?.cents, 123456);
     equal(insurance?.entries, 1);
@@ -82,7 +84,7 @@ test("accounts", () => {
   });
 
   test("a saved account takes its place in the chart and keeps its balance", () => {
-    seedChart("/books");
+    seedChart();
 
     const chart = chartFromBalances([
       { account: BANK, entries: 3, cents: 952000 },

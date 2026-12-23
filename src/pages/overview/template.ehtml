@@ -1,5 +1,5 @@
 import "./style.css";
-import type { OverviewData } from "./index";
+import type { OverviewData, OverviewLinks } from "./index";
 import { redirect } from "@elements/app";
 import { ButtonLink } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
@@ -9,33 +9,41 @@ import { Empty } from "@elements/ui/empty";
 import { Icon } from "@elements/ui/icon";
 import { PageHeader } from "@elements/ui/page-header";
 import { StatCard } from "@elements/ui/stat-card";
-import { transactionUrl } from "../../accounts";
-import { journalUrl } from "../../filter";
+import { backTo, journalQuery } from "../../filter";
 import { AccountKind } from "../../models";
 import { axisDollars, tooltipDollars } from "../../money";
 import { CashSources } from "../../templates/cash-sources";
-import { cashDayUrl } from "../../statement-rows";
+import { cashDayQuery } from "../../statement-rows";
 
 const CASH_CHART: ChartConfig = {
   cash: { label: "Cash", color: "var(--chart-1)" },
 };
 
 /* A click on the cash chart opens the cash entries of that day. */
-function openCashDay(data: OverviewData, index: number): void {
+function openCashDay(data: OverviewData, links: OverviewLinks, index: number): void {
   const point = data.cashPoints[index];
 
   if (point) {
-    redirect(cashDayUrl(point, `${data.path}/`, data.path));
+    redirect(links.journal + cashDayQuery(point, backTo(data.here, "Overview")));
   }
+}
+
+/* The journal of some kinds of account, which offers this page as its way back. */
+function kindsUrl(data: OverviewData, links: OverviewLinks, kinds: string[]): string {
+  const back = backTo(data.here, "Overview");
+
+  return links.journal + journalQuery({ kinds, back: back?.href, backText: back?.text });
 }
 
 /**
  * The overview: cash, revenue, net income and liabilities, the cash chart
  * of the latest year, the latest transactions, and the sources and uses of
- * cash. data is what load() returns.
+ * cash. data is what load() returns. links is where the journal, the
+ * statements and a transaction are, which the app's page decides.
  */
 <Overview (
   data: OverviewData,
+  links: OverviewLinks,
 )>
   <div class="accounting-ledger-overview stack is-xl">
     <PageHeader title={data.title} description={data.periodLabel} />
@@ -44,31 +52,31 @@ function openCashDay(data: OverviewData, index: number): void {
       <StatCard
         label="Cash"
         value={data.cash}
-        href={journalUrl({ kinds: ["cash"], back: `${data.path}/` }, data.path)}
+        href={kindsUrl(data, links, ["cash"])}
       />
 
       <StatCard
         label="Revenue"
         value={data.revenue}
-        href={journalUrl({ kinds: [AccountKind.Income], back: `${data.path}/` }, data.path)}
+        href={kindsUrl(data, links, [AccountKind.Income])}
       />
 
       <StatCard
         label="Net income"
         value={data.netIncome}
-        href={journalUrl({ kinds: [AccountKind.Income, AccountKind.Cogs, AccountKind.Expense], back: `${data.path}/` }, data.path)}
+        href={kindsUrl(data, links, [AccountKind.Income, AccountKind.Cogs, AccountKind.Expense])}
       />
 
       <StatCard
         label="Liabilities"
         value={data.liabilities}
-        href={journalUrl({ kinds: [AccountKind.Liability], back: `${data.path}/` }, data.path)}
+        href={kindsUrl(data, links, [AccountKind.Liability])}
       />
     </div>
 
     <div class="accounting-ledger-overview-panels">
       <Card title="Cash at the end of each day">
-        <ButtonLink slot="action" href={`${data.path}/statements`} variant="link">
+        <ButtonLink slot="action" href={links.statements} variant="link">
           Statements
           <Icon name="arrow-right" />
         </ButtonLink>
@@ -82,13 +90,13 @@ function openCashDay(data: OverviewData, index: number): void {
             label="Cash at the end of each day"
             valueAxis={{ tickFormatter: axisDollars }}
             tooltip={{ formatter: tooltipDollars }}
-            onItemClick={(index: number) => openCashDay(data, index)}
+            onItemClick={(index: number) => openCashDay(data, links, index)}
           />
         </CardContent>
       </Card>
 
       <Card title="Latest transactions" description={data.transactions}>
-        <ButtonLink slot="action" href={`${data.path}/journal`} variant="link">
+        <ButtonLink slot="action" href={links.journal} variant="link">
           Journal
           <Icon name="arrow-right" />
         </ButtonLink>
@@ -99,7 +107,7 @@ function openCashDay(data: OverviewData, index: number): void {
               <tr e:for={recent of data.recent}>
                 <td class="accounting-ledger-overview-quiet">{recent.day}</td>
                 <th scope="row">
-                  <a class="link-action" href={transactionUrl(recent.reference, data.path)}>{recent.memo}</a>
+                  <a class="link-action" href={links.transaction(recent.reference)}>{recent.memo}</a>
                 </th>
                 <td>{recent.amount}</td>
               </tr>
@@ -117,7 +125,7 @@ function openCashDay(data: OverviewData, index: number): void {
       description="Where cash came from and where it went."
     >
       <CardContent>
-        <CashSources cash={data.sources} />
+        <CashSources cash={data.sources} journal={links.journal} />
       </CardContent>
     </Card>
   </div>

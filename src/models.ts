@@ -456,6 +456,33 @@ export function accountLabel(account: Account): string {
 }
 
 /**
+ * The way back from a page a link opens: the address of the page that drew
+ * the link, and the words of the link back to it, such as "Statements". The
+ * journal and the page of one transaction read it from the query and show
+ * it above their heading. An app that links to them from its own page
+ * passes its own address.
+ */
+export interface Back {
+  /** A path of this app, such as "/ledger/statements?span=month". */
+  href: string;
+
+  /** The words of the link back, or "" for "Back". */
+  text: string;
+}
+
+/**
+ * The addresses `<EquationEffect>` links to, which whoever places the
+ * template passes as `links`.
+ */
+export interface EquationEffectLinks {
+  /** The page of one transaction, by its reference, such as "TX-0002". */
+  transaction: (reference: string) => string;
+
+  /** The equation page. */
+  equation: string;
+}
+
+/**
  * Which entries of the journal to show: those of one account by its code,
  * or of some kinds of account, dated in a period. An empty field does not
  * narrow the journal. The kind "cash" is the accounts that hold cash. search
@@ -473,6 +500,9 @@ export interface JournalFilter {
 
   /** The page that linked to the journal, to go back to, or "" for none. */
   back: string;
+
+  /** The words of the link back, such as "Statements", or "" for "Back". */
+  backText: string;
 
   /**
    * True to show what each entry did to the accounting equation, in columns

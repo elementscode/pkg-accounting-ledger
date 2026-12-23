@@ -5,7 +5,9 @@ import {
   filterSubject,
   filteredLines,
   filteredTotalCents,
-  journalUrl,
+  addressOf,
+  backTo,
+  journalQuery,
   parseFilter,
   searchAsked,
   setSubject,
@@ -193,14 +195,14 @@ test("journal", () => {
     equal(searchAsked(null, "x".repeat(120))?.length, 100);
   });
 
-  test("a journal url carries a filter and reads back as the same filter", () => {
+  test("a journal query carries a filter, names no path, and reads back as the same filter", () => {
     seedChart();
 
-    const url = journalUrl({ account: "4000", from: "2026-04-01", to: "2026-06-30" }, "/ledger");
+    const query = journalQuery({ account: "4000", from: "2026-04-01", to: "2026-06-30" });
 
-    equal(url, "/ledger/journal?account=4000&from=2026-04-01&to=2026-06-30");
-    equal(journalUrl({ kinds: ["income", "cogs"] }, "/books"), "/books/journal?kinds=income,cogs");
-    equal(journalUrl({}, "/ledger"), "/ledger/journal");
+    equal(query, "?account=4000&from=2026-04-01&to=2026-06-30");
+    equal(journalQuery({ kinds: ["income", "cogs"] }), "?kinds=income,cogs");
+    equal(journalQuery({}), "");
 
     const filter = parseFilter({ account: "4000", from: "2026-04-01", to: "nonsense", kinds: "income,bogus" });
 
@@ -240,12 +242,23 @@ test("journal", () => {
     assert(subjectOptions(accounts, odd).some((option) => option.value === "kinds:income,cogs"), "not listed");
   });
 
-  test("a journal url carries the page to go back to, and only a page of this app", () => {
+  test("a journal query carries the page to go back to with its words, and only a page of this app", () => {
     seedChart();
 
-    const url = journalUrl({ account: "5000", back: "/statements?span=quarter&period=2026-Q2#income-title" }, "/ledger");
+    const back = backTo("/statements?span=quarter&period=2026-Q2", "Statements", "income-title");
+    const query = journalQuery({ account: "5000", back: back?.href, backText: back?.text });
 
-    equal(url, "/ledger/journal?account=5000&back=%2Fstatements%3Fspan%3Dquarter%26period%3D2026-Q2%23income-title");
+    equal(
+      query,
+      "?account=5000&back=%2Fstatements%3Fspan%3Dquarter%26period%3D2026-Q2%23income-title&backText=Statements",
+    );
+    equal(parseFilter({ back: "/statements", backText: " Statements " }).backText, "Statements");
+    equal(parseFilter({ back: "/statements" }).backText, "");
+    equal(parseFilter({ backText: "x".repeat(90) }).backText.length, 60);
+    equal(backTo("", "Statements"), undefined, "a page whose address is not known offers no way back");
+    equal(addressOf({ originalUrl: "/b/ledger/journal?account=4000" }), "/b/ledger/journal?account=4000");
+    equal(addressOf({ originalUrl: "https://example.com/" }), "");
+    equal(addressOf({}), "");
     equal(parseFilter({ back: "/statements?span=quarter&period=2026-Q2#income-title" }).back,
       "/statements?span=quarter&period=2026-Q2#income-title");
     equal(parseFilter({ back: "/" }).back, "/");

@@ -1,4 +1,4 @@
-import { Account, JournalLine } from "./models";
+import { Account, Back, JournalLine } from "./models";
 import { wholeAccountingDollars } from "./money";
 import {
   StatementRow,
@@ -28,8 +28,8 @@ export interface ComparisonCell {
   id: string;
   amount: string;
 
-  /** The journal url of the entries behind the amount, or "" for none. */
-  href: string;
+  /** The journal query of the entries behind the amount, or "" for none. */
+  query: string;
 
   /** Whether the cell is in the column that totals the periods. */
   total: boolean;
@@ -63,13 +63,18 @@ export function parseCompareSpan(value: unknown): CompareSpan {
   return "month";
 }
 
-/** The comparison url of a span, which a reload or a link opens again. */
-export function compareUrl(span: CompareSpan, path: string): string {
+/**
+ * The query of the comparison page for a span, which a reload or a link
+ * opens again: "?span=quarter", and "?" for months, which is the page with
+ * no query. It is a link by itself on the comparison page, which the
+ * browser reads against the address it is on.
+ */
+export function compareQuery(span: CompareSpan): string {
   if (span === "month") {
-    return `${path}/statements/compare`;
+    return "?";
   }
 
-  return `${path}/statements/compare?span=${span}`;
+  return `?span=${span}`;
 }
 
 /**
@@ -104,19 +109,19 @@ function cell(column: StatementColumn, row: StatementRow): ComparisonCell {
   const total = column.id === TOTAL;
 
   if (row.level === "heading") {
-    return { id, amount: "", href: "", total };
+    return { id, amount: "", query: "", total };
   }
 
   // A column holds many periods side by side, so an amount is rounded to
   // whole dollars. An account with no amount in the period reads as zero.
   if (!found) {
-    return { id, amount: wholeAccountingDollars(0), href: "", total };
+    return { id, amount: wholeAccountingDollars(0), query: "", total };
   }
 
   return {
     id,
     amount: wholeAccountingDollars(found.cents),
-    href: found.href,
+    query: found.query,
     total,
   };
 }
@@ -225,22 +230,21 @@ function periodColumns(
 
 /**
  * The income statement of each month or quarter, with a total. back is the
- * address of the comparison, which the journal offers as its way back.
+ * page of the comparison, which the journal offers as its way back.
  */
 export function incomeComparison(
   accounts: Account[],
   journal: JournalLine[],
   span: CompareSpan,
-  back: string,
-  path: string,
+  back?: Back,
 ): Comparison {
-  return incomeComparisonOf(comparedLines(accounts, journal, span), back, path);
+  return incomeComparisonOf(comparedLines(accounts, journal, span), back);
 }
 
 /** The income statement of each period of comparedPeriods, with a total. */
-export function incomeComparisonOf(compared: ComparedPeriods, back: string, path: string): Comparison {
+export function incomeComparisonOf(compared: ComparedPeriods, back?: Back): Comparison {
   return lineUp(periodColumns(compared, (statements, range) => {
-    return incomeRows(statements.income, range, back, path);
+    return incomeRows(statements.income, range, back);
   }));
 }
 
@@ -252,18 +256,17 @@ export function balanceComparison(
   accounts: Account[],
   journal: JournalLine[],
   span: CompareSpan,
-  back: string,
-  path: string,
+  back?: Back,
 ): Comparison {
-  return balanceComparisonOf(comparedLines(accounts, journal, span), back, path);
+  return balanceComparisonOf(comparedLines(accounts, journal, span), back);
 }
 
 /** The balance sheet on the last day of each period of comparedPeriods. */
-export function balanceComparisonOf(compared: ComparedPeriods, back: string, path: string): Comparison {
+export function balanceComparisonOf(compared: ComparedPeriods, back?: Back): Comparison {
   const columns = compared.periods.map((column) => ({
     id: column.id,
     label: column.label,
-    rows: balanceRows(column.statements.sheet, column.range, back, path),
+    rows: balanceRows(column.statements.sheet, column.range, back),
   }));
 
   return lineUp(columns);
@@ -274,15 +277,14 @@ export function cashComparison(
   accounts: Account[],
   journal: JournalLine[],
   span: CompareSpan,
-  back: string,
-  path: string,
+  back?: Back,
 ): Comparison {
-  return cashComparisonOf(comparedLines(accounts, journal, span), back, path);
+  return cashComparisonOf(comparedLines(accounts, journal, span), back);
 }
 
 /** The cash flow statement of each period of comparedPeriods, with a total. */
-export function cashComparisonOf(compared: ComparedPeriods, back: string, path: string): Comparison {
+export function cashComparisonOf(compared: ComparedPeriods, back?: Back): Comparison {
   return lineUp(periodColumns(compared, (statements, range) => {
-    return cashRows(statements.flow, range, back, path);
+    return cashRows(statements.flow, range, back);
   }));
 }

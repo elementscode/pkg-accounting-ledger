@@ -1,4 +1,4 @@
-import type { CompareData } from "./index";
+import type { CompareData, CompareLinks } from "./index";
 import { redirect } from "@elements/app";
 import { Card, CardContent } from "@elements/ui/card";
 import { PageHeader } from "@elements/ui/page-header";
@@ -23,10 +23,12 @@ function chooseSpan(data: CompareData, span: string, press: { cancel(): void }):
 
 /**
  * The three statements with a column for each month or quarter. data is
- * what load() returns.
+ * what load() returns. links is where the journal is, which the app's page
+ * decides.
  */
 <Compare (
   data: CompareData,
+  links: CompareLinks,
 )>
   <div class="accounting-ledger-compare stack is-xl">
     <PageHeader label="Financial statements" title={data.title} description={data.periodLabel}>
@@ -46,7 +48,7 @@ function chooseSpan(data: CompareData, span: string, press: { cancel(): void }):
 
     <Card title="Income statement" titleId="income-title">
       <CardContent>
-        <ComparisonTable comparison={data.income} label="Income statement" />
+        <ComparisonTable comparison={data.income} label="Income statement" journal={links.journal} />
       </CardContent>
     </Card>
 
@@ -56,13 +58,13 @@ function chooseSpan(data: CompareData, span: string, press: { cancel(): void }):
       description="On the last day of each period."
     >
       <CardContent>
-        <ComparisonTable comparison={data.balance} label="Balance sheet" />
+        <ComparisonTable comparison={data.balance} label="Balance sheet" journal={links.journal} />
       </CardContent>
     </Card>
 
     <Card title="Cash flow statement" titleId="cash-title">
       <CardContent>
-        <ComparisonTable comparison={data.cash} label="Cash flow statement" />
+        <ComparisonTable comparison={data.cash} label="Cash flow statement" journal={links.journal} />
       </CardContent>
     </Card>
   </div>

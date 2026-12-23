@@ -10,18 +10,20 @@ import { Overview } from "./pages/overview/template";
 import statementsLoad from "./pages/statements";
 import { Statements } from "./pages/statements/template";
 import { RESPONSE, postYear, request, seedChart } from "./test-chart";
+import { LINKS } from "./test-links";
 
 /* The HTML of each page, as the server sends it. */
 function render(): Record<string, string> {
   return {
-    overview: new Overview({ data: overviewLoad(request(), RESPONSE) }).toHtml(),
-    accounts: new Accounts({ data: accountsLoad(request(), RESPONSE) }).toHtml(),
-    account: new Account({ data: accountLoad(request({}, { code: "1000" }), RESPONSE) }).toHtml(),
-    statements: new Statements({ data: statementsLoad(request(), RESPONSE) }).toHtml(),
+    overview: new Overview({ data: overviewLoad(request(), RESPONSE), links: LINKS }).toHtml(),
+    accounts: new Accounts({ data: accountsLoad(request(), RESPONSE), links: LINKS }).toHtml(),
+    account: new Account({ data: accountLoad(request({}, { code: "1000" }), RESPONSE), links: LINKS }).toHtml(),
+    statements: new Statements({ data: statementsLoad(request(), RESPONSE), links: LINKS }).toHtml(),
     month: new Statements({
       data: statementsLoad(request({ span: "month", period: "2026-06" }), RESPONSE),
+      links: LINKS,
     }).toHtml(),
-    compare: new Compare({ data: compareLoad(request({ span: "quarter" }), RESPONSE) }).toHtml(),
+    compare: new Compare({ data: compareLoad(request({ span: "quarter" }), RESPONSE), links: LINKS }).toHtml(),
   };
 }
 

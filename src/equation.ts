@@ -473,10 +473,11 @@ export function parseEquationFilter(query: Record<string, unknown>, lastDay: str
 }
 
 /**
- * The equation url that shows a filter, which a reload or a link opens
- * again. path is where the app routes the ledger's pages.
+ * The query that shows a filter on the equation page, which a reload or a
+ * link opens again. On the equation page it is a link by itself, which the
+ * browser reads against the address it is on.
  */
-export function equationUrl(filter: EquationFilter, path: string): string {
+export function equationQuery(filter: EquationFilter): string {
   const parts = [`from=${filter.from}`, `to=${filter.to}`];
 
   if (filter.account) {
@@ -495,7 +496,7 @@ export function equationUrl(filter: EquationFilter, path: string): string {
     parts.push(`page=${filter.page}`);
   }
 
-  return `${path}/equation?${parts.join("&")}`;
+  return `?${parts.join("&")}`;
 }
 
 /** One page of the worksheet read again, and the filter it was read with. */
@@ -785,12 +786,13 @@ export function equationRowId(reference: string): string {
 }
 
 /**
- * The equation url that opens the worksheet at one posted transaction: the
+ * The query that opens the equation page at one posted transaction: the
  * page of the worksheet that has its row, with the row in view and marked.
- * path is where the app routes the ledger's pages.
+ * A link is the equation page's address from the `links` of the page or
+ * template that draws it, followed by this.
  */
-export function equationAtUrl(reference: string, path: string): string {
-  return `${path}/equation?at=${encodeURIComponent(reference)}#${equationRowId(reference)}`;
+export function equationAtQuery(reference: string): string {
+  return `?at=${encodeURIComponent(reference)}#${equationRowId(reference)}`;
 }
 
 /**

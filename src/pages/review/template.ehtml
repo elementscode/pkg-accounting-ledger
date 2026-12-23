@@ -1,7 +1,7 @@
 import "./style.css";
 import "../../errors.css";
 import "../../list.css";
-import type { ReviewData } from "./index";
+import type { ReviewData, ReviewLinks } from "./index";
 import { redirect } from "@elements/app";
 import { Button, ButtonLink } from "@elements/ui/button";
 import { Input } from "@elements/ui/input";
@@ -10,7 +10,7 @@ import { PageHeader } from "@elements/ui/page-header";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { TableFrame } from "@elements/ui/table-frame";
 import { Toolbar } from "@elements/ui/toolbar";
-import { equationAtUrl } from "../../equation";
+import { equationAtQuery } from "../../equation";
 import { approveAtOrAbove, approveImport } from "../../imports";
 import { Account, Approval, Approved, ImportStatus, PendingImport } from "../../models";
 import { accountingDollars } from "../../money";
@@ -150,14 +150,15 @@ function approvalOf(row: ReviewRow): Approval {
   return { accountId: row.choice };
 }
 
-/* The address of a page of the waiting imports, at the list. The first page
-   has no query. */
-function reviewUrl(path: string, page: number): string {
+/* The address of a page of the waiting imports, at the list: a query on the
+   page the browser is on, so it names no path. The first page has an empty
+   query. */
+function reviewUrl(page: number): string {
   if (page <= 1) {
-    return `${path}/review#${LIST}`;
+    return `?#${LIST}`;
   }
 
-  return `${path}/review?page=${page}#${LIST}`;
+  return `?page=${page}#${LIST}`;
 }
 
 /* An approved import no longer waits: it leaves the count. Its row, when it
@@ -180,7 +181,7 @@ function resolve(data: ReviewData, rows: ReviewRow[], approved: Approved): void 
    sends the imports that now make up this page. */
 function showNext(data: ReviewData, rows: ReviewRow[]): void {
   if (rows.every((row) => row.done) && data.waiting > 0) {
-    redirect(reviewUrl(data.path, data.page));
+    redirect(reviewUrl(data.page));
   }
 }
 
@@ -298,16 +299,18 @@ function waitingCount(waiting: number): string {
  * confidence and reason, a select to pick another account, and Approve.
  * Picking another account shows the rule pattern that will be saved, to
  * edit first. The controls over the table approve the ticked rows, or every
- * row at or above a confidence. data is what load() returns.
+ * row at or above a confidence. data is what load() returns. links is
+ * where the rules and the equation page are, which the app's page decides.
  */
 <Review (
   data: ReviewData,
+  links: ReviewLinks,
   private rows: ReviewRow[] = data.imports.map(toRow),
   private bulk: Bulk = { confidence: "0.9", error: "", busy: false },
 )>
   <div class="accounting-ledger-review stack is-xl">
     <PageHeader label="Imports" title={data.title} description={waitingCount(data.waiting)}>
-      <ButtonLink slot="actions" variant="outline" href={`${data.path}/rules`}>Rules</ButtonLink>
+      <ButtonLink slot="actions" variant="outline" href={links.rules}>Rules</ButtonLink>
     </PageHeader>
 
     <p class="accounting-ledger-page-error" role="alert">{bulk.error}</p>
@@ -318,7 +321,7 @@ function waitingCount(waiting: number): string {
       page={data.page}
       pageSize={data.pageSize}
       total={shownTotal(data, rows)}
-      href={(page: number) => reviewUrl(data.path, page)}
+      href={(page: number) => reviewUrl(page)}
       paginationLabel="Pages of imports"
       emptyTitle="Nothing is waiting for review"
     >
@@ -424,7 +427,7 @@ function waitingCount(waiting: number): string {
 
                 <a
                   class={["accounting-ledger-review-effect", "link-action", !row.done && "is-held"]}
-                  href={equationAtUrl(row.reference, data.path)}
+                  href={links.equation + equationAtQuery(row.reference)}
                 >
                   View effect
                 </a>

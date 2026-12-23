@@ -17,23 +17,6 @@ export interface AccountGroup {
 
 
 /**
- * The page of one account: its entries with a running balance. path is
- * where the app routes the ledger's pages.
- */
-export function accountUrl(code: string, path: string): string {
-  return `${path}/accounts/${code}`;
-}
-
-/** The page of one transaction, by its reference, such as "TX-0002". */
-export function transactionUrl(reference: string, path: string, back: string = ""): string {
-  if (back === "") {
-    return `${path}/transactions/${reference}`;
-  }
-
-  return `${path}/transactions/${reference}?back=${encodeURIComponent(back)}`;
-}
-
-/**
  * The chart of accounts from the balance of each account, as
  * accountBalances() returns them: every account, grouped by kind in the
  * order the statements read them, with the total of each group. An account
@@ -103,13 +86,18 @@ export interface RegisterWindow {
   rows: RegisterEntry[];
 }
 
-/** The address of one page of an account's register. The first page has no query. */
-export function registerUrl(code: string, page: number, path: string): string {
+/**
+ * The query of one page of an account's register: "?page=3", and "?" for
+ * the first page, which is the page with no query. It is a link by itself
+ * on the account's page, which the browser reads against the address it is
+ * on.
+ */
+export function registerQuery(page: number): string {
   if (page <= 1) {
-    return accountUrl(code, path);
+    return "?";
   }
 
-  return `${accountUrl(code, path)}?page=${page}`;
+  return `?page=${page}`;
 }
 
 /** The balance of an account at the end of one day that has an entry. */

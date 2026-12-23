@@ -1,5 +1,5 @@
 import "./style.css";
-import type { StatementsData } from "./index";
+import type { StatementsData, StatementsLinks } from "./index";
 import { redirect } from "@elements/app";
 import { Card, CardContent } from "@elements/ui/card";
 import type { ChartConfig } from "@elements/ui/chart";
@@ -11,7 +11,8 @@ import { CashSources } from "../../templates/cash-sources";
 import { EquationBand } from "../../templates/equation-band";
 import { StatementTable } from "../../templates/statement-table";
 import { axisDollars, tooltipDollars } from "../../money";
-import { Span, cashDayUrl, equityMonthUrl, incomeMonthUrl } from "../../statement-rows";
+import { backTo } from "../../filter";
+import { Span, cashDayQuery, equityMonthQuery, incomeMonthQuery } from "../../statement-rows";
 
 const INCOME_CHART: ChartConfig = {
   revenue: { label: "Revenue", color: "var(--chart-1)" },
@@ -31,27 +32,27 @@ const CASH_CHART: ChartConfig = {
    month of income and costs, the position at a month's end, or the cash
    entries of a day. The journal offers this page, at that statement, as its
    way back. */
-function openIncomeMonth(data: StatementsData, index: number): void {
+function openIncomeMonth(data: StatementsData, links: StatementsLinks, index: number): void {
   const month = data.incomeMonths[index];
 
   if (month) {
-    redirect(incomeMonthUrl(month, `${data.here}#income-title`, data.path));
+    redirect(links.journal + incomeMonthQuery(month, backTo(data.here, "Statements", "income-title")));
   }
 }
 
-function openEquityMonth(data: StatementsData, index: number): void {
+function openEquityMonth(data: StatementsData, links: StatementsLinks, index: number): void {
   const month = data.equityMonths[index];
 
   if (month) {
-    redirect(equityMonthUrl(month, `${data.here}#balance-title`, data.path));
+    redirect(links.journal + equityMonthQuery(month, backTo(data.here, "Statements", "balance-title")));
   }
 }
 
-function openCashDay(data: StatementsData, index: number): void {
+function openCashDay(data: StatementsData, links: StatementsLinks, index: number): void {
   const point = data.cashPoints[index];
 
   if (point) {
-    redirect(cashDayUrl(point, `${data.here}#cash-title`, data.path));
+    redirect(links.journal + cashDayQuery(point, backTo(data.here, "Statements", "cash-title")));
   }
 }
 
@@ -87,10 +88,12 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
  * The income statement, balance sheet and cash flow statement of a period,
  * each beside its chart, with the sources and uses of cash. The period is
  * the year to date, a quarter or a month, and choosing another opens the
- * page for it. data is what load() returns.
+ * page for it. data is what load() returns. links is where the journal
+ * and the equation page are, which the app's page decides.
  */
 <Statements (
   data: StatementsData,
+  links: StatementsLinks,
 )>
   <div class="accounting-ledger-statements stack is-xl">
     <PageHeader title={data.title} description={data.rangeLabel}>
@@ -132,7 +135,7 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
         description="What you earned and what it cost over the period."
       >
         <CardContent>
-          <StatementTable rows={data.income} label="Income statement" />
+          <StatementTable rows={data.income} label="Income statement" journal={links.journal} />
         </CardContent>
       </Card>
 
@@ -146,7 +149,7 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
             valueAxis={{ tickFormatter: axisDollars }}
             tooltip={{ formatter: tooltipDollars }}
             legend
-            onItemClick={(index: number) => openIncomeMonth(data, index)}
+            onItemClick={(index: number) => openIncomeMonth(data, links, index)}
           />
         </CardContent>
       </Card>
@@ -157,9 +160,9 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
         class="card accounting-ledger-statements-equation"
         amounts={data.equation}
         day={data.day}
-        path={data.path}
-        back={`${data.here}#balance-title`}
-        href={`${data.path}/equation`}
+        journal={links.journal}
+        back={backTo(data.here, "Statements", "balance-title")}
+        equation={links.equation}
       />
 
       <Card
@@ -168,7 +171,7 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
         description="What you have and who has a claim on it, on the last day of the period."
       >
         <CardContent>
-          <StatementTable rows={data.balance} label="Balance sheet" />
+          <StatementTable rows={data.balance} label="Balance sheet" journal={links.journal} />
         </CardContent>
       </Card>
 
@@ -183,7 +186,7 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
             valueAxis={{ tickFormatter: axisDollars }}
             tooltip={{ formatter: tooltipDollars }}
             legend
-            onItemClick={(index: number) => openEquityMonth(data, index)}
+            onItemClick={(index: number) => openEquityMonth(data, links, index)}
           />
         </CardContent>
       </Card>
@@ -196,7 +199,7 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
         description="Where cash came from and where it went over the period."
       >
         <CardContent>
-          <CashSources cash={data.sources} />
+          <CashSources cash={data.sources} journal={links.journal} />
         </CardContent>
       </Card>
     </section>
@@ -208,7 +211,7 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
         description="Why cash changed over the period, starting from net income."
       >
         <CardContent>
-          <StatementTable rows={data.cash} label="Cash flow statement" />
+          <StatementTable rows={data.cash} label="Cash flow statement" journal={links.journal} />
         </CardContent>
       </Card>
 
@@ -222,7 +225,7 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
             label="Cash at the end of each day"
             valueAxis={{ tickFormatter: axisDollars }}
             tooltip={{ formatter: tooltipDollars }}
-            onItemClick={(index: number) => openCashDay(data, index)}
+            onItemClick={(index: number) => openCashDay(data, links, index)}
           />
         </CardContent>
       </Card>

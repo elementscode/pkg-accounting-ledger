@@ -1,22 +1,34 @@
 import { Listener, Request, Response } from "@elements/app";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { authorize } from "../../configure";
 import {
   EQUATION_PAGE,
   EquationFilter,
   EquationWindow,
   equationPlaceOf,
   equationRows,
-  equationUrl,
   parseEquationFilter,
 } from "../../equation";
+import { addressOf } from "../../filter";
 import { PostedChange, postedChanges } from "../../live";
 import { Account, AccountingLedgerAction } from "../../models";
 import { postedSpan } from "../../reports";
 import { listAccounts } from "../../services";
 
 /**
+ * The addresses the equation page links to. The app's page passes them to
+ * `<Equation>` as `links`, so the app's routes decide every one.
+ */
+export interface EquationLinks {
+  /** The journal page. */
+  journal: string;
+
+  /** The page of one transaction, by its reference, such as "TX-0002". */
+  transaction: (reference: string) => string;
+}
+
+/**
  * What the equation page shows: one page of the accounting equation
- * worksheet. path is where the app routes the ledger's pages.
+ * worksheet.
  */
 export interface EquationData {
   /**
@@ -25,7 +37,6 @@ export interface EquationData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
 
   /** The period, account, search, form of the equation and page the rows are of. */
   filter: EquationFilter;
@@ -43,7 +54,7 @@ export interface EquationData {
   /** The most transactions one page holds. */
   pageSize: number;
 
-  /** The address of this page of the worksheet, which a transaction comes back to. */
+  /** The address this page of the worksheet was asked for, which a transaction comes back to. */
   here: string;
 
   /** The reference of the transaction a link opened the page at, whose row is marked, or "". */
@@ -78,7 +89,6 @@ export default function load(req: Request, res: Response): EquationData {
   // The page listens before it reads, so a transaction posted between the
   // two is in the rows or in a notification.
   const changes = postedChanges.listen();
-  const path = accountingLedgerOptions().path;
   const lastDay = postedSpan().period?.to ?? new Date().toISOString().slice(0, 10);
   const at = String(req.query.at ?? "");
   const place = at === "" ? null : equationPlaceOf(at, lastDay);
@@ -88,12 +98,11 @@ export default function load(req: Request, res: Response): EquationData {
 
   return {
     title: "Equation",
-    path,
     filter,
     accounts: listAccounts(),
     sheet,
     pageSize: EQUATION_PAGE,
-    here: equationUrl(filter, path),
+    here: addressOf(req),
     at: place === null ? "" : at,
     follows: place === null && req.query.to === undefined,
     changes,

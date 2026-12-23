@@ -2,6 +2,7 @@ import { equal, test } from "@elements/app";
 import * as ledger from "./index";
 import { AccountKind } from "./models";
 import type { Account, Classification, ImportedTransaction } from "./models";
+import { ReadmeEffect, ReadmeJournal } from "./test-wrapper";
 
 /*
  * The README's smallest example of the classify hook. The function and the
@@ -9,12 +10,6 @@ import type { Account, Classification, ImportedTransaction } from "./models";
  * hook that allows everything in place of the app's own, so the build type
  * checks them, and the test runs the function.
  */
-
-const config = {
-  accountingLedger: {
-    path: "/b/books",
-  },
-};
 
 /* Suggests the first expense account for money that left, and the first
    income account for money that arrived, with a low confidence. */
@@ -34,7 +29,7 @@ function classify(transaction: ImportedTransaction, accounts: Account[]): Classi
 }
 
 function configureAsTheReadmeDoes(): void {
-  ledger.configure(config.accountingLedger, {
+  ledger.configure({}, {
     authorize: () => true,
     classify,
   });
@@ -60,4 +55,16 @@ test("the readme's classify hook suggests an expense account for money that left
 
   equal(classify(spent, accounts).accountId, "b");
   equal(classify({ ...spent, amountCents: 4200 }, accounts).accountId, "a");
+});
+
+/*
+ * The README's two templates that pass `links`, written in
+ * src/test-wrapper.ehtml as an app writes them, so the build type checks
+ * the links of the examples.
+ */
+test("the readme's templates pass the links a page and a panel need", () => {
+  const panel = new ReadmeEffect({ books: [], invoiceId: "42" }).toHtml();
+
+  equal(panel.includes("Nothing has been posted for this record yet."), true);
+  equal(typeof ReadmeJournal, "function");
 });

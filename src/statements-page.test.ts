@@ -3,12 +3,16 @@ import load from "./pages/statements";
 import { Statements } from "./pages/statements/template";
 import { post } from "./services";
 import { RESPONSE, request, seedChart, writeDraft } from "./test-chart";
+import { LINKS, strayLinks } from "./test-links";
+
+/* The address the tests ask for the statements of December on. */
+const DECEMBER = "/served/statements?span=month&period=2026-12";
 
 /* November: the owner invests $10,000. December: a $500 sale through the
    processor with a $15 fee, and $2,000 of wages paid from the bank. A draft
    of a large sale in December is never posted. */
 function seedTwoMonths(): void {
-  seedChart("/books");
+  seedChart();
 
   post({
     postedOn: "2026-11-20",
@@ -49,12 +53,18 @@ test("statements page", () => {
   test("the page of a month has the statements, charts and sources of that month, and no draft", () => {
     seedTwoMonths();
 
-    const data = load(request({ span: "month", period: "2026-12" }), RESPONSE);
-    const page = new Statements({ data }).toHtml();
+    const data = load(request({ span: "month", period: "2026-12" }, {}, DECEMBER), RESPONSE);
+    const page = new Statements({ data, links: LINKS }).toHtml();
 
     equal(data.view, { span: "month", period: "2026-12" });
     equal(data.rangeLabel, "December 1, 2026 to December 31, 2026");
-    equal(data.here, "/books/statements?span=month&period=2026-12");
+    equal(data.here, DECEMBER);
+    assert(
+      page.includes(`href='${LINKS.journal}?account=4000&amp;from=2026-12-01&amp;to=2026-12-31&amp;back=`),
+      "a line does not open the journal of the links",
+    );
+    assert(page.includes(`href='${LINKS.equation}'`), "the band does not open the equation page of the links");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
     equal(amountOf(data.income, "Shop Labor"), "$500.00");
     equal(amountOf(data.income, "Net income"), "($1,515.00)");
     equal(amountOf(data.balance, "Owner's Equity"), "$10,000.00");
@@ -79,11 +89,11 @@ test("statements page", () => {
   test("a statement line opens its entries and carries the page as the way back", () => {
     seedTwoMonths();
 
-    const data = load(request({ span: "month", period: "2026-12" }), RESPONSE);
+    const data = load(request({ span: "month", period: "2026-12" }, {}, DECEMBER), RESPONSE);
     const labor = data.income.find((row) => row.label === "Shop Labor");
-    const back = encodeURIComponent("/books/statements?span=month&period=2026-12#income-title");
+    const back = encodeURIComponent(`${DECEMBER}#income-title`);
 
-    equal(labor?.href, `/books/journal?account=4000&from=2026-12-01&to=2026-12-31&back=${back}`);
+    equal(labor?.query, `?account=4000&from=2026-12-01&to=2026-12-31&back=${back}&backText=Statements`);
   });
 
   test("the periods of a span are links, and a period that is none opens the latest", () => {
@@ -93,10 +103,10 @@ test("statements page", () => {
     const november = data.periods.find((choice) => choice.id === "2026-11");
 
     equal(data.view.period, "2026-12");
-    equal(november?.href, "/books/statements?span=month&period=2026-11");
-    equal(data.spans.ytd, "/books/statements");
-    equal(data.spans.month, "/books/statements?span=month&period=2026-12");
-    equal(data.spans.quarter, "/books/statements?span=quarter&period=2026-Q4");
+    equal(november?.href, "?span=month&period=2026-11");
+    equal(data.spans.ytd, "?");
+    equal(data.spans.month, "?span=month&period=2026-12");
+    equal(data.spans.quarter, "?span=quarter&period=2026-Q4");
   });
 
   test("the year to date has no periods to choose and runs from January 1", () => {
@@ -107,7 +117,8 @@ test("statements page", () => {
     equal(data.view, { span: "ytd", period: "ytd" });
     equal(data.periods.length, 0);
     equal(data.rangeLabel, "January 1, 2026 to December 15, 2026");
-    equal(data.here, "/books/statements");
+    equal(data.here, "", "a request with no address gives the page none to offer as the way back");
+    assert(!data.income.some((row) => row.query.includes("back=")), "a line offers a way back to nowhere");
     equal(amountOf(data.income, "Net income"), "($1,515.00)");
     equal(data.incomeMonths.map((month) => month.month).join(", "), "Nov, Dec");
   });

@@ -1,10 +1,22 @@
 import { Request, Response } from "@elements/app";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { authorize } from "../../configure";
 import { REVIEW_PAGE, listPendingImportsPage } from "../../imports";
 import { Account, AccountingLedgerAction, PendingImport } from "../../models";
 import { listAccounts } from "../../services";
 
-/** What the review page shows. path is where the app routes the ledger's pages. */
+/**
+ * The addresses the review page links to. The app's page passes them to
+ * `<Review>` as `links`, so the app's routes decide every one.
+ */
+export interface ReviewLinks {
+  /** The rules page. */
+  rules: string;
+
+  /** The equation page. */
+  equation: string;
+}
+
+/** What the review page shows. */
 export interface ReviewData {
   /**
    * The page's title, which the template writes as its h1 and the app
@@ -12,7 +24,6 @@ export interface ReviewData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
   accounts: Account[];
 
   /** One page of the waiting imports, oldest first. */
@@ -42,7 +53,6 @@ export default function load(req: Request, res: Response): ReviewData {
 
   return {
     title: "Review",
-    path: accountingLedgerOptions().path,
     accounts: listAccounts(),
     imports: waiting.imports,
     waiting: waiting.waiting,

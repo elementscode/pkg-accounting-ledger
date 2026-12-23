@@ -13,10 +13,14 @@ function totalClass(total: boolean): string {
 /**
  * One statement with a column for each period, to read across. comparison
  * is what incomeComparison, balanceComparison or cashComparison returns.
+ * An amount with a query links to the journal entries behind it. journal
+ * is the address of the journal page, which whoever places the table
+ * passes.
  */
 <ComparisonTable (
   comparison: Comparison,
   label: string,
+  journal: string,
 )>
   <Table {label} class="accounting-ledger-comparison">
     <table>
@@ -38,7 +42,7 @@ function totalClass(total: boolean): string {
         <tr e:for={row of comparison.rows} class={`is-${row.level}`}>
           <TableHead scope="row" class="accounting-ledger-comparison-label">{row.label}</TableHead>
           <TableCell e:for={cell of row.cells} align="end" class={totalClass(cell.total)}>
-            <a e:if={cell.href !== ""} class="accounting-ledger-comparison-link" href={cell.href}>{cell.amount}</a>
+            <a e:if={cell.query !== ""} class="accounting-ledger-comparison-link" href={journal + cell.query}>{cell.amount}</a>
             <span e:else>{cell.amount}</span>
           </TableCell>
         </tr>

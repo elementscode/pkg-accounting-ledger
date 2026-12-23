@@ -28,19 +28,26 @@ export const TEST_CHART: NewAccount[] = [
 /**
  * Adds the test chart, and configures the ledger with an authorize hook that
  * allows every call. A test runs in a transaction that rolls back, so each
- * test that reads accounts calls this first. path is where the pages are
- * routed, "/ledger" when left out.
+ * test that reads accounts calls this first.
  *
  * @server
  */
-export function seedChart(path?: string): void {
-  configure(path ? { path } : {}, { authorize: () => true });
+export function seedChart(): void {
+  configure({}, { authorize: () => true });
   addAccounts(TEST_CHART);
 }
 
-/** A request with a query and params, as a page's load function reads one. */
-export function request(query: Record<string, string> = {}, params: Record<string, string> = {}): Request {
-  return { params, query } as unknown as Request;
+/**
+ * A request with a query and params, as a page's load function reads one.
+ * originalUrl is the address the request came on, which a page offers the
+ * links it draws as the way back to itself.
+ */
+export function request(
+  query: Record<string, string> = {},
+  params: Record<string, string> = {},
+  originalUrl: string = "",
+): Request {
+  return { params, query, originalUrl } as unknown as Request;
 }
 
 /** A response nothing reads. */

@@ -1,15 +1,25 @@
 import { Request, Response } from "@elements/app";
-import { BalanceOnDay, RegisterEntry, registerUrl } from "../../accounts";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { BalanceOnDay, RegisterEntry } from "../../accounts";
+import { authorize } from "../../configure";
+import { addressOf } from "../../filter";
 import { Account, AccountingLedgerAction } from "../../models";
 import { REGISTER_PAGE, accountBalanceOnDays, accountRegister } from "../../reports";
 import { findAccount } from "../../services";
 import { yearEndingOn } from "../../statements";
 
 /**
- * What the register of one account shows: one page of its posted entries.
- * path is where the app routes the ledger's pages.
+ * The addresses the page of one account links to. The app's page passes
+ * them to `<Account>` as `links`, so the app's routes decide every one.
  */
+export interface AccountLinks {
+  /** The chart of accounts page. */
+  accounts: string;
+
+  /** The page of one transaction, by its reference, such as "TX-0002". */
+  transaction: (reference: string) => string;
+}
+
+/** What the register of one account shows: one page of its posted entries. */
 export interface AccountData {
   /**
    * The page's title, which the template writes as its h1 and the app
@@ -17,7 +27,6 @@ export interface AccountData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
   account: Account;
 
   /** How many posted entries the account has, over every page. */
@@ -32,7 +41,7 @@ export interface AccountData {
   /** One page of the entries, newest first, each with the balance after it. */
   rows: RegisterEntry[];
 
-  /** The address of this page of the register, which a transaction comes back to. */
+  /** The address this page of the register was asked for, which a transaction comes back to. */
   here: string;
 
   /** The page of the register the rows are from, counted from 1, the newest entries. */
@@ -54,19 +63,17 @@ export interface AccountData {
 export default function load(req: Request, res: Response): AccountData {
   authorize(AccountingLedgerAction.Read);
 
-  const path = accountingLedgerOptions().path;
   const account = findAccount(req.params.code);
   const register = accountRegister(account, Number(req.query.page ?? 1));
 
   return {
     title: account.name,
-    path,
     account,
     entries: register.entries,
     balanceCents: register.balanceCents,
     days: register.lastDay ? accountBalanceOnDays(account, yearEndingOn(register.lastDay)) : [],
     rows: register.rows,
-    here: registerUrl(account.code, register.page, path),
+    here: addressOf(req),
     page: register.page,
     pageSize: REGISTER_PAGE,
   };

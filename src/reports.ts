@@ -1,7 +1,7 @@
 import { ValidationError, db } from "@elements/app";
 import { BalanceOnDay, RegisterEntry, RegisterWindow } from "./accounts";
 import { SourcesAndUses, sourcesAndUsesFrom } from "./cash-sources";
-import { Account, AccountKind, TransactionStatus, signedCents } from "./models";
+import { Account, AccountKind, Back, TransactionStatus, signedCents } from "./models";
 import { TransactionSize } from "./overview";
 import { listAccounts } from "./services";
 import { Statements, statementsFrom } from "./statement-rows";
@@ -341,12 +341,11 @@ interface MovedRow {
 /**
  * Where cash came from and where it went over a period, or over every
  * posted entry with no period. See sourcesAndUses for what counts. back is
- * the address the journal offers as its way back, and path is where the app
- * routes the ledger's pages.
+ * the page the journal offers as its way back.
  *
  * @server
  */
-export function cashSources(range: DateRange | undefined, back: string, path: string): SourcesAndUses {
+export function cashSources(range: DateRange | undefined, back?: Back): SourcesAndUses {
   const days = wholeRange(range ?? {});
   const accounts = listAccounts();
   const cash = cashAccountIds(accounts);
@@ -389,7 +388,7 @@ export function cashSources(range: DateRange | undefined, back: string, path: st
 
   const openingCashCents = range ? netBefore(cash, days.from) : 0;
 
-  return sourcesAndUsesFrom(accounts, cameFrom, wentTo, openingCashCents, range, back, path);
+  return sourcesAndUsesFrom(accounts, cameFrom, wentTo, openingCashCents, range, back);
 }
 
 /**

@@ -153,14 +153,15 @@ test("reports", () => {
     seedYear();
 
     const accounts = listAccounts();
-    const built = sourcesAndUses(accounts, journalEntries(), SECOND_QUARTER, "/back", "/books");
-    const cash = cashSources(SECOND_QUARTER, "/back", "/books");
+    const back = { href: "/back", text: "Back there" };
+    const built = sourcesAndUses(accounts, journalEntries(), SECOND_QUARTER, back);
+    const cash = cashSources(SECOND_QUARTER, back);
 
     same(cash, built, "the sources and uses of a quarter");
     assert(cash.sources.length > 0 && cash.uses.length > 0, "the quarter moved no cash");
     same(
-      cashSources(undefined, "", "/books"),
-      sourcesAndUses(accounts, journalEntries(), undefined, "", "/books"),
+      cashSources(undefined),
+      sourcesAndUses(accounts, journalEntries(), undefined),
       "the sources and uses of every entry",
     );
   });
@@ -170,9 +171,9 @@ test("reports", () => {
 
     const accounts = listAccounts();
     const compared = comparedPeriods(accounts, accountSumsByMonth(), postedSpan().period, "month");
-    const built = incomeComparison(accounts, journalEntries(), "month", "", "/books");
+    const built = incomeComparison(accounts, journalEntries(), "month");
 
-    equal(amountsOf2026(incomeComparisonOf(compared, "", "/books")), amountsOf2026(built));
+    equal(amountsOf2026(incomeComparisonOf(compared)), amountsOf2026(built));
   });
 
   test("the latest transactions are the newest posted ones, sized by their debits", () => {
@@ -217,7 +218,7 @@ test("reports", () => {
       cashFlow(december),
       statements(december).flow,
       cashOnDays(december),
-      cashSources(december, "", "/books"),
+      cashSources(december),
       accountSums(december).get(bank),
       accountSumsByMonth(december).map((month) => [month.month, month.sums.get(bank)]),
     ]);
@@ -230,7 +231,7 @@ test("reports", () => {
       cashFlow(december),
       statements(december).flow,
       cashOnDays(december),
-      cashSources(december, "", "/books"),
+      cashSources(december),
       accountSums(december).get(bank),
       accountSumsByMonth(december).map((month) => [month.month, month.sums.get(bank)]),
     ]);

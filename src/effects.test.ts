@@ -6,7 +6,7 @@ import {
   effectOfTransaction,
   effectsOfSource,
   effectsOfSources,
-  equationAtUrl,
+  equationAtQuery,
   equationDifferenceCents,
   equationPlaceOf,
   equationRowId,
@@ -16,7 +16,8 @@ import {
   netEffect,
   refreshEquation,
 } from "./equation";
-import { journalUrl, parseFilter } from "./filter";
+import { journalQuery, parseFilter } from "./filter";
+import { LINKS, strayLinks } from "./test-links";
 import { AccountKind, TransactionStatus } from "./models";
 import { changeDollars } from "./money";
 import equationLoad from "./pages/equation";
@@ -309,7 +310,8 @@ test("equation effects", () => {
       { source: "store.refund", sourceId: refund },
     ]);
 
-    const html = new EquationEffect({ effects, path: "/books", back: "/orders/1042" }).toHtml();
+    const back = { href: "/orders/1042", text: "Order #1042" };
+    const html = new EquationEffect({ effects, links: LINKS, back }).toHtml();
     const sale = effects[0].reference;
 
     assert(html.includes("Order #1042"), "the memo of the sale is not shown");
@@ -322,13 +324,20 @@ test("equation effects", () => {
     assert(html.includes("Balanced"), "the panel does not say the transaction balances");
     assert(html.includes("Net change"), "two transactions have no net line");
     assert(html.includes("+$69.71"), "the net change to assets is not shown");
-    assert(html.includes(`href='${equationAtUrl(sale, "/books")}'`), "the panel does not link to its row of the equation");
-    assert(html.includes(`/books/transactions/${sale}?back=%2Forders%2F1042`), "the panel does not link to its transaction");
+    assert(
+      html.includes(`href='${LINKS.equation}${equationAtQuery(sale)}'`),
+      "the panel does not link to its row of the equation",
+    );
+    assert(
+      html.includes(`${LINKS.transaction(sale)}?back=%2Forders%2F1042&amp;backText=Order%20%231042`),
+      "the panel does not link to its transaction",
+    );
+    equal(strayLinks(html), [], "every link of the template comes from its links");
 
-    const one = new EquationEffect({ effects: [effects[0]], path: "/books", transactionLink: false }).toHtml();
+    const one = new EquationEffect({ effects: [effects[0]], links: LINKS, transactionLink: false }).toHtml();
 
     assert(!one.includes("Net change"), "one transaction has a net line");
-    assert(!one.includes(`/books/transactions/${sale}`), "the transaction's own page links to itself");
+    assert(!one.includes(LINKS.transaction(sale)), "the transaction's own page links to itself");
   });
 
   test("the template says a transaction was reversed, marks a draft, and has one line for a record with no postings", () => {
@@ -340,20 +349,20 @@ test("equation effects", () => {
     reverse(issue.id, { postedOn: "2026-12-20" });
 
     const effects = effectsOfSource("invoice", invoice);
-    const html = new EquationEffect({ effects, path: "/books" }).toHtml();
+    const html = new EquationEffect({ effects, links: LINKS }).toHtml();
 
     assert(html.includes("Reversed by"), "the reversed transaction does not say so");
     assert(html.includes(effects[1].reference), "the reversal's reference is not shown");
     assert(html.includes("Reverses"), "the reversal does not name what it reverses");
 
     const draft = effectOfTransaction(rawDraft("2026-12-21", [["1010", 30000, 0], ["4000", 0, 25000]]));
-    const drawn = new EquationEffect({ effects: [draft], path: "/books" }).toHtml();
+    const drawn = new EquationEffect({ effects: [draft], links: LINKS }).toHtml();
 
     assert(drawn.includes("Draft"), "a draft is not marked");
     assert(drawn.includes("Off by $50.00"), "the difference of a draft that does not balance is not shown");
     assert(!drawn.includes("Open in the equation"), "a draft links to a row the worksheet does not have");
 
-    const none = new EquationEffect({ effects: [], path: "/books" }).toHtml();
+    const none = new EquationEffect({ effects: [], links: LINKS }).toHtml();
 
     assert(none.includes("Nothing has been posted for this record yet."), "a record with no postings has no line");
   });
@@ -379,10 +388,10 @@ test("equation effects", () => {
     equal(place, { from: "2031-01-01", to: "2031-02-03", page: 2 });
     equal(equationPlaceOf(all[3].reference, "2032-06-30"), { from: "2031-01-01", to: "2031-12-31", page: 1 });
     equal(equationPlaceOf("TX-none", "2031-02-03"), null);
-    equal(equationAtUrl("TX-0042", "/books"), "/books/equation?at=TX-0042#accounting-ledger-equation-TX-0042");
+    equal(equationAtQuery("TX-0042"), "?at=TX-0042#accounting-ledger-equation-TX-0042");
 
     const data = equationLoad(request({ at: wanted.reference, view: "expanded" }), RESPONSE);
-    const page = new Equation({ data }).toHtml();
+    const page = new Equation({ data, links: LINKS }).toHtml();
 
     equal(data.at, wanted.reference);
     equal(data.filter.page, 2);
@@ -444,14 +453,23 @@ test("equation effects", () => {
     const { order } = postOrder();
     const sale = effectsOfSource("store.order", order)[0];
     const data = transactionLoad(request({}, { reference: sale.reference }), RESPONSE);
-    const page = new Transaction({ data }).toHtml();
+    const page = new Transaction({ data, links: LINKS }).toHtml();
 
     assert(page.includes("What this transaction changed."), "the posted transaction's panel has no description");
     assert(page.includes("+$113.31"), "the change to assets is not shown");
     assert(page.includes("Open in the equation"), "the panel does not link to the equation");
+    assert(
+      page.includes(`href='${LINKS.equation}${equationAtQuery(sale.reference)}'`),
+      "the panel does not open the equation page of the links",
+    );
+    assert(page.includes(`href='${LINKS.journal}'`), "the page does not go back to the journal of the links");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
 
     const draft = findTransaction(effectOfTransaction(rawDraft("2026-12-21", [["1010", 30000, 0], ["4000", 0, 25000]])).reference);
-    const drawn = new Transaction({ data: transactionLoad(request({}, { reference: draft.reference }), RESPONSE) }).toHtml();
+    const drawn = new Transaction({
+      data: transactionLoad(request({}, { reference: draft.reference }), RESPONSE),
+      links: LINKS,
+    }).toHtml();
 
     assert(drawn.includes("What posting this draft would change."), "the draft's panel does not say it is a draft's");
     assert(drawn.includes("Off by $50.00"), "the draft's difference is not shown");
@@ -463,11 +481,11 @@ test("equation effects", () => {
 
     equal(parseFilter({ effect: "1" }).effect, true);
     equal(parseFilter({}).effect, false);
-    equal(journalUrl({ account: "1010", effect: true }, "/books"), "/books/journal?account=1010&effect=1");
-    equal(journalUrl({ effect: false }, "/books"), "/books/journal");
+    equal(journalQuery({ account: "1010", effect: true }), "?account=1010&effect=1");
+    equal(journalQuery({ effect: false }), "");
 
-    const shown = new Journal({ data: journalLoad(request({ effect: "1" }), RESPONSE) }).toHtml();
-    const hidden = new Journal({ data: journalLoad(request({}), RESPONSE) }).toHtml();
+    const shown = new Journal({ data: journalLoad(request({ effect: "1" }), RESPONSE), links: LINKS }).toHtml();
+    const hidden = new Journal({ data: journalLoad(request({}), RESPONSE), links: LINKS }).toHtml();
 
     assert(shown.includes("Show effect"), "the journal has no toggle");
     assert(/data-col=.liabilities./.test(shown), "the equation columns are not shown");
@@ -481,21 +499,25 @@ test("equation effects", () => {
     postOrder();
 
     const data = statementsLoad(request({ span: "month", period: "2026-12" }), RESPONSE);
-    const page = new Statements({ data }).toHtml();
+    const page = new Statements({ data, links: LINKS }).toHtml();
 
     equal(data.day, "2026-12-31");
     equal(data.equation, equationTotals("2026-12-31"));
     assert(page.includes("Balances on Dec 31, 2026"), "the balance sheet's header does not state the equation");
     assert(page.includes("Open the equation"), "the band does not link to the equation page");
+    assert(page.includes(`href='${LINKS.equation}'`), "the band does not open the equation page of the links");
   });
 
   test("the band states the three balances and says when they do not balance", () => {
-    const held = new EquationBand({ amounts: amounts(150000, 50000, 80000, 30000, 10000), day: "2026-12-23", path: "/books" }).toHtml();
-    const off = new EquationBand({ amounts: amounts(150100, 50000, 80000, 30000, 10000), day: "2026-12-23", path: "/books" }).toHtml();
+    const journal = LINKS.journal;
+    const held = new EquationBand({ amounts: amounts(150000, 50000, 80000, 30000, 10000), day: "2026-12-23", journal }).toHtml();
+    const off = new EquationBand({ amounts: amounts(150100, 50000, 80000, 30000, 10000), day: "2026-12-23", journal }).toHtml();
 
     assert(held.includes("$1,500.00") && held.includes("$500.00") && held.includes("$1,000.00"), "a balance is missing");
     assert(held.includes("In balance"), "the band does not say the equation holds");
-    assert(held.includes("href='/books/journal?kinds=asset&amp;to=2026-12-23'"), "assets do not link to their entries");
+    assert(held.includes(`href='${journal}?kinds=asset&amp;to=2026-12-23'`), "assets do not link to their entries");
+    assert(!held.includes("Open the equation"), "the band links to an equation page it was given no address of");
+    equal(strayLinks(held), [], "every link of the band comes from its attributes");
     assert(off.includes("Out of balance by $1.00"), "the band does not say by how much it is off");
   });
 });

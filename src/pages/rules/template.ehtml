@@ -1,7 +1,7 @@
 import "./style.css";
 import "../../errors.css";
 import "../../list.css";
-import type { RulesData } from "./index";
+import type { RulesData, RulesLinks } from "./index";
 import { flush, redirect } from "@elements/app";
 import {
   AlertDialog,
@@ -90,14 +90,14 @@ function ruleCount(total: number): string {
   return `${total.toLocaleString("en-US")} rules`;
 }
 
-/* The address of a page of the rules, at the list. The first page has no
-   query. */
-function rulesUrl(path: string, page: number): string {
+/* The address of a page of the rules, at the list: a query on the page the
+   browser is on, so it names no path. The first page has an empty query. */
+function rulesUrl(page: number): string {
   if (page <= 1) {
-    return `${path}/rules#${LIST}`;
+    return `?#${LIST}`;
   }
 
-  return `${path}/rules?page=${page}#${LIST}`;
+  return `?page=${page}#${LIST}`;
 }
 
 function saveLabel(row: RuleRow): string {
@@ -185,7 +185,7 @@ function remove(data: RulesData, rows: RuleRow[], asking: Asking): void {
   flush();
 
   if (rows.length === 0 && data.total > 0) {
-    redirect(rulesUrl(data.path, data.page));
+    redirect(rulesUrl(data.page));
   }
 }
 
@@ -232,17 +232,19 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
 /**
  * The saved rules: each a description pattern and the account it maps to,
  * to edit or delete, and a form that adds one. data is what load()
- * returns.
+ * returns. links is where the review page is, which the app's page
+ * decides.
  */
 <Rules (
   data: RulesData,
+  links: RulesLinks,
   private rows: RuleRow[] = data.rules.map(toRow),
   private form: RuleForm = blankForm(),
   private asking: Asking = { open: false, row: null, focus: "" },
 )>
   <div class="accounting-ledger-rules stack is-xl">
     <PageHeader label="Imports" title={data.title} description={ruleCount(data.total)}>
-      <ButtonLink slot="actions" variant="outline" href={`${data.path}/review`}>Review</ButtonLink>
+      <ButtonLink slot="actions" variant="outline" href={links.review}>Review</ButtonLink>
     </PageHeader>
 
     <Card>
@@ -282,7 +284,7 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
       page={data.page}
       pageSize={data.pageSize}
       total={data.total}
-      href={(page: number) => rulesUrl(data.path, page)}
+      href={(page: number) => rulesUrl(page)}
       paginationLabel="Pages of rules"
       emptyTitle="No rules yet"
       emptyDescription="Approving an import with a different account saves one."

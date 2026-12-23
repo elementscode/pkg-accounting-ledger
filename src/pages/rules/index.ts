@@ -1,10 +1,19 @@
 import { Request, Response } from "@elements/app";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { authorize } from "../../configure";
 import { RULES_PAGE, listRulesPage } from "../../imports";
 import { Account, AccountingLedgerAction, Rule } from "../../models";
 import { listAccounts } from "../../services";
 
-/** What the rules page shows. path is where the app routes the ledger's pages. */
+/**
+ * The addresses the rules page links to. The app's page passes them to
+ * `<Rules>` as `links`, so the app's routes decide every one.
+ */
+export interface RulesLinks {
+  /** The review page. */
+  review: string;
+}
+
+/** What the rules page shows. */
 export interface RulesData {
   /**
    * The page's title, which the template writes as its h1 and the app
@@ -12,7 +21,6 @@ export interface RulesData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
   accounts: Account[];
 
   /** One page of the saved rules, in the order of their patterns. */
@@ -42,7 +50,6 @@ export default function load(req: Request, res: Response): RulesData {
 
   return {
     title: "Rules",
-    path: accountingLedgerOptions().path,
     accounts: listAccounts(),
     rules: saved.rules,
     total: saved.total,

@@ -1,6 +1,7 @@
 import { test, assert, equal, throws } from "@elements/app";
-import { registerUrl } from "./accounts";
+import { registerQuery } from "./accounts";
 import { signedCents, toDay } from "./models";
+import { LINKS, strayLinks } from "./test-links";
 import load from "./pages/account";
 import { Account } from "./pages/account/template";
 import { REGISTER_PAGE, accountBalanceOnDays, accountRegister } from "./reports";
@@ -29,17 +30,17 @@ function payOffice(count: number): void {
 
 test("account", () => {
   test("the page names the account and lists its entries under a running balance", () => {
-    seedChart("/books");
+    seedChart();
 
-    const page = new Account({ data: load(request({}, { code: "1000" }), RESPONSE) }).toHtml();
+    const page = new Account({ data: load(request({}, { code: "1000" }), RESPONSE), links: LINKS }).toHtml();
 
     assert(page.includes(">Operating Bank</h1>"), "the page is headed by the account");
     assert(page.includes("Balance"), "the page has a balance column");
-    assert(page.includes("href='/books/accounts'"), "the page links back to the chart of accounts");
+    assert(page.includes(`href='${LINKS.accounts}'`), "the page links back to the chart of accounts");
   });
 
   test("an entry links to its transaction, which comes back to this account", () => {
-    seedChart("/books");
+    seedChart();
 
     post({
       postedOn: "2026-12-14",
@@ -50,21 +51,26 @@ test("account", () => {
       ],
     });
 
-    const page = new Account({ data: load(request({}, { code: "3000" }), RESPONSE) }).toHtml();
+    const asked = request({}, { code: "3000" }, "/served/accounts/3000");
+    const page = new Account({ data: load(asked, RESPONSE), links: LINKS }).toHtml();
 
-    assert(page.includes("?back=%2Fbooks%2Faccounts%2F3000"), "a reference carries the way back");
+    assert(
+      page.includes(`${LINKS.transaction("TX-")}`) && page.includes("?back=%2Fserved%2Faccounts%2F3000&amp;backText=Owner"),
+      "a reference carries the way back and the account's name",
+    );
+    equal(strayLinks(page), [], "every link of the page comes from its links");
     assert(page.includes("Owner investment"), "the entry is not listed");
     assert(page.includes("$10,000.00"), "a liability or equity account does not go up with a credit");
   });
 
   test("a code that is no account is refused", () => {
-    seedChart("/books");
+    seedChart();
 
     throws(() => load(request({}, { code: "9999" }), RESPONSE));
   });
 
   test("a page of the register holds the newest entries first, and the balance runs over every page", () => {
-    seedChart("/books");
+    seedChart();
     payOffice(250);
 
     const office = findAccount("6400");
@@ -101,7 +107,7 @@ test("account", () => {
   });
 
   test("every page of the register is the register built from the journal lines", () => {
-    seedChart("/books");
+    seedChart();
     payOffice(130);
 
     // The bank's lines, oldest day first, each with the balance after it.
@@ -127,7 +133,7 @@ test("account", () => {
   });
 
   test("entries of one day keep one order, and the balance follows it", () => {
-    seedChart("/books");
+    seedChart();
 
     for (const cents of [100, 20, 3]) {
       post({
@@ -150,26 +156,28 @@ test("account", () => {
   });
 
   test("the second page links to the first and the third page, and a transaction comes back to it", () => {
-    seedChart("/books");
+    seedChart();
     payOffice(250);
 
-    const data = load(request({ page: "2" }, { code: "6400" }), RESPONSE);
-    const page = new Account({ data }).toHtml();
+    const data = load(request({ page: "2" }, { code: "6400" }, "/served/accounts/6400?page=2"), RESPONSE);
+    const page = new Account({ data, links: LINKS }).toHtml();
 
-    equal(data.here, "/books/accounts/6400?page=2");
+    equal(data.here, "/served/accounts/6400?page=2");
     equal(data.page, 2);
     equal(data.pageSize, 100);
     equal(data.rows.length, 100);
     equal(data.entries, 250);
-    equal(registerUrl("6400", 1, "/ledger"), "/ledger/accounts/6400");
+    equal(registerQuery(1), "?");
+    equal(registerQuery(3), "?page=3");
     assert(page.includes("250 entries"), "the count is not of the whole account");
     assert(page.includes("$313.75"), "the balance is not of the whole account");
     assert(page.includes("$113.25"), "the balance after the first entry of the page is wrong");
     assert(page.includes("Showing 101 to 200 of 250"), "the page does not say which entries it shows");
-    assert(page.includes("href='/books/accounts/6400#accounting-ledger-account-list'"), "no link to the first page");
-    assert(page.includes("href='/books/accounts/6400?page=3#accounting-ledger-account-list'"), "no link to the third page");
+    assert(page.includes("href='?#accounting-ledger-account-list'"), "no link to the first page");
+    assert(page.includes("href='?page=3#accounting-ledger-account-list'"), "no link to the third page");
     assert(page.includes("id='accounting-ledger-account-list'"), "the list the page links name is not on the page");
-    assert(page.includes("back=%2Fbooks%2Faccounts%2F6400%3Fpage%3D2"), "a transaction does not come back to the page");
+    assert(page.includes("back=%2Fserved%2Faccounts%2F6400%3Fpage%3D2"), "a transaction does not come back to the page");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
     assert(!page.includes("Office payment 250<"), "an entry of the first page is on the second");
 
     const past = load(request({ page: "9" }, { code: "6400" }), RESPONSE);
@@ -179,7 +187,7 @@ test("account", () => {
   });
 
   test("a draft is not in the register, its count or its balance", () => {
-    seedChart("/books");
+    seedChart();
     payOffice(3);
     writeDraft("2026-01-02", "Draft never counted", "6400", "1000", 99999900);
 
@@ -192,7 +200,7 @@ test("account", () => {
   });
 
   test("the balance chart covers the year that ends on the last entry, with the balance before it", () => {
-    seedChart("/books");
+    seedChart();
 
     const office = findAccount("6400");
 

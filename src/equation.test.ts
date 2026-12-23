@@ -7,7 +7,7 @@ import {
   equationDifferenceCents,
   equationRows,
   equationTotals,
-  equationUrl,
+  equationQuery,
   equityCents,
   kindsOfPart,
   parseEquationFilter,
@@ -20,6 +20,7 @@ import { closeBooks, findTransaction, journalWindow, post, reverse } from "./ser
 import { parseFilter } from "./filter";
 import { BOOKS, lockBooks, openLedger } from "./test-books";
 import { RESPONSE, request, writeDraft } from "./test-chart";
+import { LINKS, hrefsOf, strayLinks } from "./test-links";
 
 /* The accounting equation worksheet. Other test files commit transfers
    between asset accounts while this one runs. A transfer leaves every part
@@ -305,23 +306,24 @@ test("equation", () => {
 
     equal(filter, { from: "2026-03-01", to: "2026-03-31", account: "1010", search: "rent & more", view: "expanded", page: 3 });
     equal(
-      equationUrl(filter, "/books"),
-      "/books/equation?from=2026-03-01&to=2026-03-31&account=1010&q=rent%20%26%20more&view=expanded&page=3",
+      equationQuery(filter),
+      "?from=2026-03-01&to=2026-03-31&account=1010&q=rent%20%26%20more&view=expanded&page=3",
     );
-    equal(equationUrl(open, "/books"), "/books/equation?from=2026-01-01&to=2026-12-15");
+    equal(equationQuery(open), "?from=2026-01-01&to=2026-12-15");
   });
 
   test("the page states the equation, lists each transaction with its accounts and balances, and links to what is behind them", () => {
     openLedger(CHART);
     postMarch();
 
-    const data = load(request({ from: "2026-03-01", to: "2026-03-31", q: MEMO }), RESPONSE);
-    const page = new Equation({ data }).toHtml();
+    const asked = `/served/equation?from=2026-03-01&to=2026-03-31&q=${MEMO}`;
+    const data = load(request({ from: "2026-03-01", to: "2026-03-31", q: MEMO }, {}, asked), RESPONSE);
+    const page = new Equation({ data, links: LINKS }).toHtml();
     const sale = journalWindow(parseFilter({ q: `${MEMO} cash sale` })).lines[0].reference;
 
     equal(data.title, "Equation");
     equal(data.sheet.total, 7);
-    equal(data.here, `/ledger/equation?from=2026-03-01&to=2026-03-31&q=${MEMO}`);
+    equal(data.here, asked);
     equal(findTransaction(sale).memo, `${MEMO} cash sale`);
     assert(page.includes("Opening balance, Feb 28, 2026"), "the opening balance is not named");
     assert(page.includes("Closing balance, Mar 31, 2026"), "the closing balance is not named");
@@ -330,16 +332,29 @@ test("equation", () => {
     assert(page.includes("Capital + Revenue − Expenses"), "the basic form does not say what equity is made of");
     assert(page.includes("$50,000.00"), "the capital contribution is not printed");
     assert(page.includes("($300.00)"), "the rent is not printed as a decrease");
-    assert(page.includes(`/ledger/transactions/${sale}?back=`), "a reference does not open its transaction");
-    assert(page.includes("/ledger/journal?kinds=asset&amp;to=2026-03-04") || page.includes("/ledger/journal?kinds=asset&to=2026-03-04"), "a balance does not open the entries behind it");
+    assert(
+      page.includes(`${LINKS.transaction(sale)}?back=%2Fserved%2Fequation`),
+      "a reference does not open its transaction with the way back",
+    );
+    assert(
+      hrefsOf(page).some((href) => href.startsWith(`${LINKS.journal}?kinds=asset&to=2026-03-04&back=`)),
+      "a balance does not open the entries behind it",
+    );
     assert(!page.includes("999,999"), "a draft is counted");
+    equal(strayLinks(page), [], "every link of the page comes from its links");
 
-    const expanded = new Equation({ data: load(request({ from: "2026-03-01", to: "2026-03-31", q: MEMO, view: "expanded" }), RESPONSE) }).toHtml();
+    const expanded = new Equation({
+      data: load(request({ from: "2026-03-01", to: "2026-03-31", q: MEMO, view: "expanded" }), RESPONSE),
+      links: LINKS,
+    }).toHtml();
 
     assert(expanded.includes(">Capital<") && expanded.includes(">Revenue<") && expanded.includes(">Expenses<"), "the expanded form has no column for each part of equity");
     assert(expanded.includes("view=expanded"), "the links of the expanded form lose the form");
 
-    const none = new Equation({ data: load(request({ q: "no-such-transaction-anywhere" }), RESPONSE) }).toHtml();
+    const none = new Equation({
+      data: load(request({ q: "no-such-transaction-anywhere" }), RESPONSE),
+      links: LINKS,
+    }).toHtml();
 
     assert(none.includes("No transactions match"), "a search with no match is not named");
   });

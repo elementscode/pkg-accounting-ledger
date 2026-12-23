@@ -1,9 +1,9 @@
 import { Request, Response } from "@elements/app";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { authorize } from "../../configure";
 import { AccountingLedgerAction } from "../../models";
 import { VerifyReport, verify } from "../../verify";
 
-/** What the books check page shows. path is where the app routes the ledger's pages. */
+/** What the books check page shows. The page links nowhere, so its template takes no links. */
 export interface BooksCheckData {
   /**
    * The page's title, which the template writes as its h1 and the app
@@ -11,7 +11,6 @@ export interface BooksCheckData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
   report: VerifyReport;
 }
 
@@ -27,7 +26,6 @@ export default function load(req: Request, res: Response): BooksCheckData {
 
   return {
     title: "Books check",
-    path: accountingLedgerOptions().path,
     report: verify(),
   };
 }

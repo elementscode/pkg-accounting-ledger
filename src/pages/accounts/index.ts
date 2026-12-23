@@ -1,13 +1,19 @@
 import { Request, Response } from "@elements/app";
 import { AccountGroup, chartFromBalances } from "../../accounts";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { authorize } from "../../configure";
 import { AccountingLedgerAction } from "../../models";
 import { accountBalances } from "../../services";
 
 /**
- * What the chart of accounts page shows. path is where the app routes the
- * ledger's pages.
+ * The addresses the chart of accounts page links to. The app's page passes
+ * them to `<Accounts>` as `links`, so the app's routes decide every one.
  */
+export interface AccountsLinks {
+  /** The page of one account, by its code, such as "1000". */
+  account: (code: string) => string;
+}
+
+/** What the chart of accounts page shows. */
 export interface AccountsData {
   /**
    * The page's title, which the template writes as its h1 and the app
@@ -15,7 +21,6 @@ export interface AccountsData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
 
   /**
    * Every account under its kind, with the number of its posted entries and
@@ -35,7 +40,6 @@ export default function load(req: Request, res: Response): AccountsData {
 
   return {
     title: "Accounts",
-    path: accountingLedgerOptions().path,
     groups: chartFromBalances(accountBalances()),
   };
 }

@@ -3,21 +3,30 @@ import {
   Comparison,
   balanceComparisonOf,
   cashComparisonOf,
-  compareUrl,
+  compareQuery,
   comparedPeriods,
   incomeComparisonOf,
   parseCompareSpan,
 } from "../../comparison";
-import { authorize, accountingLedgerOptions } from "../../configure";
+import { authorize } from "../../configure";
+import { addressOf, backTo } from "../../filter";
 import { CompareChoice, AccountingLedgerAction } from "../../models";
 import { accountSumsByMonth, postedSpan } from "../../reports";
 import { listAccounts } from "../../services";
 import { rangeLabel } from "../../statement-rows";
 
 /**
+ * The addresses the compare page links to. The app's page passes them to
+ * `<Compare>` as `links`, so the app's routes decide every one.
+ */
+export interface CompareLinks {
+  /** The journal page. */
+  journal: string;
+}
+
+/**
  * What the compare page shows, worked out on the server: each statement
- * with a column for each period. path is where the app routes the ledger's
- * pages.
+ * with a column for each period.
  */
 export interface CompareData {
   /**
@@ -26,13 +35,12 @@ export interface CompareData {
    * sets it on the data it passes to the template.
    */
   title: string;
-  path: string;
   view: CompareChoice;
 
   /** The first and the last day with a posted transaction, in words. */
   periodLabel: string;
 
-  /** The address of the page with a column for each month, and for each quarter. */
+  /** The query of the page with a column for each month, and for each quarter. */
   spans: Record<CompareChoice["span"], string>;
   income: Comparison;
   balance: Comparison;
@@ -49,20 +57,18 @@ export interface CompareData {
 export default function load(req: Request, res: Response): CompareData {
   authorize(AccountingLedgerAction.Read);
 
-  const path = accountingLedgerOptions().path;
   const span = parseCompareSpan(req.query.span);
-  const here = compareUrl(span, path);
+  const here = addressOf(req);
   const whole = postedSpan().period;
   const compared = comparedPeriods(listAccounts(), accountSumsByMonth(), whole, span);
 
   return {
     title: "Compare periods",
-    path,
     view: { span },
     periodLabel: rangeLabel(whole ?? undefined),
-    spans: { month: compareUrl("month", path), quarter: compareUrl("quarter", path) },
-    income: incomeComparisonOf(compared, `${here}#income-title`, path),
-    balance: balanceComparisonOf(compared, `${here}#balance-title`, path),
-    cash: cashComparisonOf(compared, `${here}#cash-title`, path),
+    spans: { month: compareQuery("month"), quarter: compareQuery("quarter") },
+    income: incomeComparisonOf(compared, backTo(here, "Compare periods", "income-title")),
+    balance: balanceComparisonOf(compared, backTo(here, "Compare periods", "balance-title")),
+    cash: cashComparisonOf(compared, backTo(here, "Compare periods", "cash-title")),
   };
 }

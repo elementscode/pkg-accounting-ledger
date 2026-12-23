@@ -27,13 +27,14 @@ function totalClass(total: boolean): string {
   title: string,
   movements: CashMovement[],
   use: boolean,
+  journal: string,
 )>
   <section class="stack is-md" aria-label={title}>
     <p class="eyebrow">{title}</p>
 
     <ul class="accounting-ledger-cash-sources-list">
       <li e:for={movement of movements}>
-        <a class="accounting-ledger-cash-sources-item" href={movement.href}>
+        <a class="accounting-ledger-cash-sources-item" href={journal + movement.query}>
           <span class="accounting-ledger-cash-sources-name">{movement.label}</span>
           <span class="accounting-ledger-cash-sources-amount">{movement.amount}</span>
           <span class="accounting-ledger-cash-sources-track">
@@ -52,14 +53,17 @@ function totalClass(total: boolean): string {
 
 /**
  * Where cash came from and where it went, as two lists of bars and a sum.
- * cash is what sourcesAndUses returns.
+ * cash is what sourcesAndUses returns. Each bar links to the journal
+ * entries of its account. journal is the address of the journal page,
+ * which whoever places the template passes.
  */
 <CashSources (
   cash: SourcesAndUses,
+  journal: string,
 )>
   <div class="accounting-ledger-cash-sources">
-    <MovementList title="Sources" movements={cash.sources} use={false} />
-    <MovementList title="Uses" movements={cash.uses} use={true} />
+    <MovementList title="Sources" movements={cash.sources} use={false} {journal} />
+    <MovementList title="Uses" movements={cash.uses} use={true} {journal} />
 
     <table class="accounting-ledger-cash-sources-sum" aria-label="Change in cash">
       <tbody>
