@@ -1,7 +1,14 @@
 import "./style.css";
+import "../../errors.css";
+import "../../list.css";
 import type { RulesData } from "./index";
-import { redirect } from "@elements/app";
-import { Alert } from "@elements/ui/alert";
+import { flush, redirect } from "@elements/app";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
 import { Button, ButtonLink } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
 import { Field } from "@elements/ui/field";
@@ -14,21 +21,42 @@ import { TableFrame } from "@elements/ui/table-frame";
 import { deleteRule, saveRule } from "../../imports";
 import { Account, Rule, RuleKind } from "../../models";
 
-/** A rule as the page edits it, with the refusal of its last save if any. */
+/**
+ * A rule as the page edits it, with the refusal of its last save if any.
+ * busy is true while the server is asked to save or delete it, so a second
+ * press does nothing.
+ */
 interface RuleRow {
   id: string;
   rule: Rule;
   error: string;
   saved: boolean;
+  busy: boolean;
 }
 
-/** The rule being added. */
+/** The rule being added. busy is true while the server is asked to add it. */
 interface RuleForm {
   pattern: string;
   kind: string;
   accountId: string;
   error: string;
+  busy: boolean;
 }
+
+/**
+ * The rule a person asked to delete, while the page asks whether they mean
+ * it. focus is the selector of the control that takes the focus when the
+ * question closes, or "" for the button that asked.
+ */
+interface Asking {
+  open: boolean;
+  row: RuleRow | null;
+  focus: string;
+}
+
+/* The id of the list of rules, which the address of a page of it names, so
+   the list is in view when that page opens. */
+const LIST = "accounting-ledger-rules-list";
 
 const KIND_OPTIONS = [
   { value: RuleKind.Contains, label: "Contains" },
@@ -36,11 +64,11 @@ const KIND_OPTIONS = [
 ];
 
 function toRow(rule: Rule): RuleRow {
-  return { id: rule.id, rule, error: "", saved: false };
+  return { id: rule.id, rule, error: "", saved: false, busy: false };
 }
 
 function blankForm(): RuleForm {
-  return { pattern: "", kind: RuleKind.Contains, accountId: "", error: "" };
+  return { pattern: "", kind: RuleKind.Contains, accountId: "", error: "", busy: false };
 }
 
 function accountOptions(accounts: Account[]): { value: string; label: string }[] {
@@ -62,13 +90,14 @@ function ruleCount(total: number): string {
   return `${total.toLocaleString("en-US")} rules`;
 }
 
-/* The address of a page of the rules. The first page has no query. */
+/* The address of a page of the rules, at the list. The first page has no
+   query. */
 function rulesUrl(path: string, page: number): string {
   if (page <= 1) {
-    return `${path}/rules`;
+    return `${path}/rules#${LIST}`;
   }
 
-  return `${path}/rules?page=${page}`;
+  return `${path}/rules?page=${page}#${LIST}`;
 }
 
 function saveLabel(row: RuleRow): string {
@@ -80,6 +109,11 @@ function saveLabel(row: RuleRow): string {
 }
 
 function save(row: RuleRow): void {
+  if (row.busy) {
+    return;
+  }
+
+  row.busy = true;
   row.error = "";
 
   try {
@@ -88,20 +122,67 @@ function save(row: RuleRow): void {
   } catch (e) {
     row.error = (e as Error).message;
   }
+
+  row.busy = false;
 }
 
-/* Deletes a rule. When the last rule of this page is deleted and more are
-   saved, the server sends the rules that now make up this page. */
-function remove(data: RulesData, rows: RuleRow[], row: RuleRow): void {
+/* Asks whether to delete a rule. */
+function askRemove(asking: Asking, row: RuleRow): void {
+  asking.row = row;
+  asking.focus = "";
+  asking.open = true;
+}
+
+function askTitle(asking: Asking): string {
+  return `Delete the rule for "${asking.row?.rule.pattern ?? ""}"?`;
+}
+
+/* The Delete button of a rule. */
+function deleteButton(row: RuleRow): string {
+  return `[data-rule-delete="${row.id}"]`;
+}
+
+/* What takes the focus when the question closes: the Delete button of the
+   rule after the deleted one, else of the one before it, else the first
+   field of the form that adds a rule. With no rule deleted, the button that
+   asked. */
+function focusAfter(asking: Asking): HTMLElement | boolean {
+  if (asking.focus === "") {
+    return true;
+  }
+
+  return document.querySelector<HTMLElement>(asking.focus) ?? true;
+}
+
+/* Deletes the rule the page asked about. When the last rule of this page is
+   deleted and more are saved, the server sends the rules that now make up
+   this page. */
+function remove(data: RulesData, rows: RuleRow[], asking: Asking): void {
+  const row = asking.row;
+
+  if (row === null || row.busy || !rows.includes(row)) {
+    return;
+  }
+
+  const at = rows.indexOf(row);
+
+  row.busy = true;
+
   try {
     deleteRule(row.id);
-    rows.splice(rows.indexOf(row), 1);
+    rows.splice(at, 1);
     data.total -= 1;
   } catch (e) {
     row.error = (e as Error).message;
+    row.busy = false;
 
     return;
   }
+
+  const next = rows[at] ?? rows[at - 1];
+
+  asking.focus = next ? deleteButton(next) : ".accounting-ledger-rules-add select[name=kind]";
+  flush();
 
   if (rows.length === 0 && data.total > 0) {
     redirect(rulesUrl(data.path, data.page));
@@ -109,12 +190,20 @@ function remove(data: RulesData, rows: RuleRow[], row: RuleRow): void {
 }
 
 /* Adds the rule of the form. A pattern that is already a rule takes the
-   new account, so its row is replaced. */
+   new account, so its row is replaced where it is. A second submit while
+   the server is asked does nothing. */
 function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
+  if (form.busy) {
+    return;
+  }
+
   if (form.accountId === "") {
     form.error = "Pick an account.";
     return;
   }
+
+  form.busy = true;
+  form.error = "";
 
   try {
     const rule = saveRule({
@@ -126,16 +215,18 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
     const at = rows.findIndex((row) => row.id === rule.id);
 
     if (at !== -1) {
-      rows.splice(at, 1);
+      rows[at] = toRow(rule);
     } else {
+      rows.push(toRow(rule));
       data.total += 1;
     }
 
-    rows.push(toRow(rule));
     Object.assign(form, blankForm());
   } catch (e) {
     form.error = (e as Error).message;
   }
+
+  form.busy = false;
 }
 
 /**
@@ -147,6 +238,7 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
   data: RulesData,
   private rows: RuleRow[] = data.rules.map(toRow),
   private form: RuleForm = blankForm(),
+  private asking: Asking = { open: false, row: null, focus: "" },
 )>
   <div class="accounting-ledger-rules stack is-xl">
     <PageHeader label="Imports" title={data.title} description={ruleCount(data.total)}>
@@ -155,7 +247,7 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
 
     <Card>
       <CardContent>
-        <form onsubmit={() => add(data, rows, form)}>
+        <form class="accounting-ledger-rules-add" onsubmit={() => add(data, rows, form)}>
           <FormSection
             title="Add a rule"
             description="An imported transaction whose description matches posts to the account without asking."
@@ -174,7 +266,7 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
               <NativeSelect name="accountId" value={form.accountId} options={accountOptions(data.accounts)} />
             </Field>
 
-            <Alert e:if={form.error !== ""} variant="danger" description={form.error} />
+            <p class="accounting-ledger-form-error" role="alert">{form.error}</p>
           </FormSection>
 
           <FormFooter>
@@ -185,6 +277,8 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
     </Card>
 
     <TableFrame
+      id={LIST}
+      class="accounting-ledger-list accounting-ledger-row-errors"
       page={data.page}
       pageSize={data.pageSize}
       total={data.total}
@@ -194,13 +288,13 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
       emptyDescription="Approving an import with a different account saves one."
     >
       <Table label="Rules">
-        <table>
+        <table class="accounting-ledger-rules-table">
           <thead>
             <tr>
-              <TableHead>Description</TableHead>
+              <TableHead class="accounting-ledger-rules-kind">Description</TableHead>
               <TableHead>Pattern</TableHead>
-              <TableHead>Account</TableHead>
-              <TableHead align="end">
+              <TableHead class="accounting-ledger-rules-account">Account</TableHead>
+              <TableHead align="end" class="accounting-ledger-rules-actions">
                 <span class="sr-only">Save or delete</span>
               </TableHead>
             </tr>
@@ -211,25 +305,27 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
                 <NativeSelect
                   value={row.rule.kind}
                   options={KIND_OPTIONS}
+                  block
                   aria-label="How the pattern matches"
                   onchange={() => row.saved = false}
                 />
               </TableCell>
               <TableCell>
-                <div class="stack is-sm">
+                <div class="accounting-ledger-row-field">
                   <Input
                     value={row.rule.pattern}
                     aria-label="Pattern"
                     oninput={() => row.saved = false}
                   />
 
-                  <Alert e:if={row.error !== ""} variant="danger" description={row.error} />
+                  <p class="accounting-ledger-row-error" role="alert" title={row.error}>{row.error}</p>
                 </div>
               </TableCell>
               <TableCell>
                 <NativeSelect
                   value={row.rule.accountId}
                   options={accountOptions(data.accounts)}
+                  block
                   aria-label="Account"
                   onchange={() => row.saved = false}
                 />
@@ -239,7 +335,14 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
                   <Button variant="outline" size="sm" class="accounting-ledger-rules-save" onclick={() => save(row)}>
                     {saveLabel(row)}
                   </Button>
-                  <Button variant="ghost" size="sm" onclick={() => remove(data, rows, row)}>Delete</Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-rule-delete={row.id}
+                    onclick={() => askRemove(asking, row)}
+                  >
+                    Delete
+                  </Button>
                 </div>
               </TableCell>
             </tr>
@@ -247,5 +350,17 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
         </table>
       </Table>
     </TableFrame>
+
+    <AlertDialog
+      open={asking.open}
+      title={askTitle(asking)}
+      description="The rule is deleted. Transactions it already posted stay as they are."
+      finalFocus={() => focusAfter(asking)}
+    >
+      <AlertDialogFooter>
+        <AlertDialogCancel>Keep the rule</AlertDialogCancel>
+        <AlertDialogAction variant="danger" onclick={() => remove(data, rows, asking)}>Delete rule</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialog>
   </div>
 </Rules>

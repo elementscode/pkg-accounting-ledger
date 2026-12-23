@@ -6,4 +6,30 @@
   .accounting-ledger-rules-save {
     min-width: 4.5rem;
   }
+
+  /* Each column has a width of its own, so a rule added, deleted or refused
+     changes no column: the pattern takes what the others leave. A window
+     too narrow for the four scrolls the table sideways. */
+  .accounting-ledger-rules-table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 48rem;
+  }
+
+  .accounting-ledger-rules-kind {
+    width: 10rem;
+  }
+
+  .accounting-ledger-rules-account {
+    width: 18rem;
+  }
+
+  /* Wide enough for Save and Delete side by side. */
+  .accounting-ledger-rules-actions {
+    width: 13.5rem;
+  }
+
+  .accounting-ledger-rules-table .cluster {
+    flex-wrap: nowrap;
+  }
 }
