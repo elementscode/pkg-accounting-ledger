@@ -59,31 +59,31 @@ function purge(): void {
     db.query`set local session_replication_role = replica`;
 
     db.query`
-      delete from ledger.imports
+      delete from accountingLedger.imports
       where source = 'race'
     `;
 
     db.query`
-      delete from ledger.rules
+      delete from accountingLedger.rules
       where pattern like 'race-%'
     `;
 
     db.query`
-      delete from ledger.entries
+      delete from accountingLedger.entries
       where transactionId in (
         select id
-        from ledger.transactions
+        from accountingLedger.transactions
         where memo like 'race%'
       )
     `;
 
     db.query`
-      delete from ledger.transactions
+      delete from accountingLedger.transactions
       where memo like 'race%'
     `;
 
     db.query`
-      delete from ledger.accounts
+      delete from accountingLedger.accounts
       where code in (${FIRST}, ${SECOND})
     `;
   });
@@ -137,7 +137,7 @@ function transfer(cents: number, memo: string, source?: string, sourceId?: strin
 function postedWith(memo: string): number {
   return db.query<{ count: number }>`
     select count(*)::int as count
-    from ledger.transactions
+    from accountingLedger.transactions
     where memo = ${memo}
       and status = 'posted'
   `.firstOrThrow().count;
@@ -314,7 +314,7 @@ test("concurrency", () => {
 
     equal(db.query<{ count: number }>`
       select count(*)::int as count
-      from ledger.rules
+      from accountingLedger.rules
       where lower(pattern) = 'race-pattern'
     `.firstOrThrow().count, 1);
 
@@ -435,7 +435,7 @@ test("concurrency", () => {
     // An edit that takes the draft out of balance, held open at the gate.
     const editing = db.txAsync(async () => {
       await db.queryAsync`
-        update ledger.entries
+        update accountingLedger.entries
         set debitCents = 4100
         where id = ${debit.id}
       `;
@@ -459,7 +459,7 @@ test("concurrency", () => {
 
     // The other way round: the posting is under way, and the edit waits and is refused.
     db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set debitCents = 4000
       where id = ${debit.id}
     `;
@@ -474,7 +474,7 @@ test("concurrency", () => {
     await pause(150);
 
     const edit = outcomeOf(async () => db.queryAsync`
-      update ledger.entries
+      update accountingLedger.entries
       set debitCents = 1
       where id = ${debit.id}
     `);
@@ -497,7 +497,7 @@ test("concurrency", () => {
     const before = findTransaction(createTransaction(DAY));
 
     db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set memo = 'race numbered'
       where id = ${before.id}
     `;
@@ -522,10 +522,10 @@ test("concurrency", () => {
 
     const left = db.query<{ transactions: number; entries: number; rules: number; imports: number }>`
       select
-        (select count(*) from ledger.transactions where memo like 'race rolled back%' or memo like 'race-rolled-back%')::int as transactions,
-        (select count(*) from ledger.entries e join ledger.accounts a on a.id = e.accountId where a.code in (${FIRST}, ${SECOND}))::int as entries,
-        (select count(*) from ledger.rules where pattern = 'race-rolled-back')::int as rules,
-        (select count(*) from ledger.imports where source = 'race')::int as imports
+        (select count(*) from accountingLedger.transactions where memo like 'race rolled back%' or memo like 'race-rolled-back%')::int as transactions,
+        (select count(*) from accountingLedger.entries e join accountingLedger.accounts a on a.id = e.accountId where a.code in (${FIRST}, ${SECOND}))::int as entries,
+        (select count(*) from accountingLedger.rules where pattern = 'race-rolled-back')::int as rules,
+        (select count(*) from accountingLedger.imports where source = 'race')::int as imports
     `.firstOrThrow();
 
     equal(left, { transactions: 0, entries: 0, rules: 0, imports: 0 });
@@ -535,7 +535,7 @@ test("concurrency", () => {
     const id = transfer(2500, "race after rollback", "race", "rolled-back");
     const after = db.query<{ reference: string }>`
       select reference
-      from ledger.transactions
+      from accountingLedger.transactions
       where id = ${id}
     `.firstOrThrow();
 
@@ -549,11 +549,11 @@ test("concurrency", () => {
 
     const outcome = await outcomeOf(() => db.tx(() => {
       // Switching a trigger off is undone with the rest when the commit fails.
-      db.query`alter table ledger.transactions disable trigger transactions_guard`;
-      db.query`alter table ledger.entries disable trigger entries_guard`;
+      db.query`alter table accountingLedger.transactions disable trigger transactions_guard`;
+      db.query`alter table accountingLedger.entries disable trigger entries_guard`;
 
       const id = db.query<{ id: string }>`
-        insert into ledger.transactions (
+        insert into accountingLedger.transactions (
           postedOn,
           memo,
           status
@@ -566,7 +566,7 @@ test("concurrency", () => {
       `.firstOrThrow().id;
 
       db.query`
-        insert into ledger.entries (
+        insert into accountingLedger.entries (
           transactionId,
           accountId,
           debitCents,
@@ -591,7 +591,7 @@ test("concurrency", () => {
     // A draft with an entry on the first account, held open at the gate.
     const writing = db.txAsync(async () => {
       const draft = (await db.queryAsync<{ id: string }>`
-        insert into ledger.transactions (
+        insert into accountingLedger.transactions (
           postedOn,
           memo,
           status
@@ -604,13 +604,13 @@ test("concurrency", () => {
       `).firstOrThrow();
 
       await db.queryAsync`
-        insert into ledger.entries (
+        insert into accountingLedger.entries (
           transactionId,
           accountId,
           debitCents
         ) values (
           ${draft.id},
-          (select id from ledger.accounts where code = ${FIRST}),
+          (select id from accountingLedger.accounts where code = ${FIRST}),
           100
         )
       `;
@@ -621,7 +621,7 @@ test("concurrency", () => {
     await pause(150);
 
     const changing = outcomeOf(async () => db.queryAsync`
-      update ledger.accounts
+      update accountingLedger.accounts
       set kind = 'liability'
       where code = ${FIRST}
     `);
@@ -635,7 +635,7 @@ test("concurrency", () => {
 
     equal(db.query<{ kind: string }>`
       select kind
-      from ledger.accounts
+      from accountingLedger.accounts
       where code = ${FIRST}
     `.firstOrThrow().kind, AccountKind.Asset);
 
@@ -649,7 +649,7 @@ test("concurrency", () => {
 
     // The switch is undone when this database transaction is rolled back.
     await outcomeOf(() => db.tx(() => {
-      db.query`alter table ledger.entries disable trigger entries_guard`;
+      db.query`alter table accountingLedger.entries disable trigger entries_guard`;
 
       found = verify().checks.find((check) => check.id === "guards")?.ids ?? [];
 
@@ -668,7 +668,7 @@ test("concurrency", () => {
     // The transactions table has the same trigger. Truncating it means
     // locking three tables in turn, which could deadlock with a test file
     // running beside this one, so only its presence is checked, by verify().
-    const entries = await outcomeOf(() => db.query`truncate ledger.entries`);
+    const entries = await outcomeOf(() => db.query`truncate accountingLedger.entries`);
 
     assert(String(entries.error).includes("cannot be truncated"), `got ${entries.error}`);
     equal(postedWith("race truncate"), 1);

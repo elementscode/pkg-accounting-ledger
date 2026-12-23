@@ -1,7 +1,7 @@
 import { Request, Response } from "@elements/app";
 import { SourcesAndUses } from "../../cash-sources";
-import { authorize, ledgerOptions } from "../../configure";
-import { LedgerAction } from "../../models";
+import { authorize, accountingLedgerOptions } from "../../configure";
+import { AccountingLedgerAction } from "../../models";
 import { wholeAccountingDollars } from "../../money";
 import { RecentTransaction, recentRows, transactionsLabel } from "../../overview";
 import { cashOnDays, cashSources, latestTransactions, postedSpan, statements } from "../../reports";
@@ -48,9 +48,9 @@ export interface OverviewData {
  * @server
  */
 export default function load(req: Request, res: Response): OverviewData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
-  const path = ledgerOptions().path;
+  const path = accountingLedgerOptions().path;
   const posted = postedSpan();
   const all = statements();
 

@@ -1,7 +1,7 @@
 import { Request, Response } from "@elements/app";
-import { authorize, ledgerOptions } from "../../configure";
+import { authorize, accountingLedgerOptions } from "../../configure";
 import { REVIEW_PAGE, listPendingImportsPage } from "../../imports";
-import { Account, LedgerAction, PendingImport } from "../../models";
+import { Account, AccountingLedgerAction, PendingImport } from "../../models";
 import { listAccounts } from "../../services";
 
 /** What the review page shows. path is where the app routes the ledger's pages. */
@@ -36,13 +36,13 @@ export interface ReviewData {
  * @server
  */
 export default function load(req: Request, res: Response): ReviewData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
   const waiting = listPendingImportsPage(Number(req.query.page ?? 1));
 
   return {
     title: "Review",
-    path: ledgerOptions().path,
+    path: accountingLedgerOptions().path,
     accounts: listAccounts(),
     imports: waiting.imports,
     waiting: waiting.waiting,

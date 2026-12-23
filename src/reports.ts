@@ -84,10 +84,10 @@ function sumsAround(range: DateRange): { before: AccountSums; during: AccountSum
       a.kind,
       coalesce(sum(e.debitCents - e.creditCents) filter (where t.postedOn < ${range.from}::date), 0)::float8 as beforeCents,
       coalesce(sum(e.debitCents - e.creditCents) filter (where t.postedOn >= ${range.from}::date), 0)::float8 as duringCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn <= ${range.to}::date
     group by a.id
     order by
@@ -131,10 +131,10 @@ export function accountSums(range: Partial<DateRange> = {}): AccountSums {
       a.id,
       a.kind,
       sum(e.debitCents - e.creditCents)::float8 as netCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
     group by a.id
@@ -165,10 +165,10 @@ export function accountSumsByMonth(range: Partial<DateRange> = {}): MonthOfSums[
       a.id,
       a.kind,
       sum(e.debitCents - e.creditCents)::float8 as netCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
     group by
@@ -262,8 +262,8 @@ export function postedSpan(): PostedSpan {
       min(postedOn)::text as firstDay,
       max(postedOn)::text as lastDay,
       count(*)::int as transactions
-    from ledger.transactions
-    where status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.transactions
+    where status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
   `.firstOrThrow();
 
   if (found.firstDay === null || found.lastDay === null) {
@@ -278,9 +278,9 @@ export function postedSpan(): PostedSpan {
 function netBefore(accountIds: string[], day: string): number {
   return db.query<{ netCents: number }>`
     select coalesce(sum(e.debitCents - e.creditCents), 0)::float8 as netCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn < ${day}::date
       and e.accountId = any(${accountIds}::uuid[])
   `.firstOrThrow().netCents;
@@ -320,9 +320,9 @@ export function cashOnDays(range: Partial<DateRange> = {}): CashOnDay[] {
     select
       t.postedOn::text as day,
       coalesce(sum(e.debitCents - e.creditCents) filter (where e.accountId = any(${cash}::uuid[])), 0)::float8 as netCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
     group by t.postedOn
@@ -358,15 +358,15 @@ export function cashSources(range: DateRange | undefined, back: string, path: st
       e.accountId,
       coalesce(sum(e.creditCents - e.debitCents) filter (where e.creditCents > e.debitCents), 0)::float8 as sourceCents,
       coalesce(sum(e.debitCents - e.creditCents) filter (where e.debitCents > e.creditCents), 0)::float8 as useCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
       and e.accountId <> all(${cash}::uuid[])
       and exists (
         select 1
-        from ledger.entries c
+        from accountingLedger.entries c
         where c.transactionId = e.transactionId
           and c.accountId = any(${cash}::uuid[])
       )
@@ -407,9 +407,9 @@ export function latestTransactions(count: number): TransactionSize[] {
       t.memo,
       t.postedOn::text as postedOn,
       sum(e.debitCents)::float8 as cents
-    from ledger.transactions t
-    join ledger.entries e on e.transactionId = t.id
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.transactions t
+    join accountingLedger.entries e on e.transactionId = t.id
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
     group by t.id
     order by
       t.postedOn desc,
@@ -445,10 +445,10 @@ export function accountRegister(account: Account, page: number = 1): RegisterWin
       count(*)::int as entries,
       coalesce(sum(e.debitCents - e.creditCents), 0)::float8 as netCents,
       max(t.postedOn)::text as lastDay
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
-      and t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
   `.firstOrThrow();
 
   const pages = Math.max(1, Math.ceil(totals.entries / REGISTER_PAGE));
@@ -468,10 +468,10 @@ export function accountRegister(account: Account, page: number = 1): RegisterWin
           e.transactionId,
           e.id
       ))::float8 as runningCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
-      and t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
     order by
       t.postedOn desc,
       e.transactionId desc,
@@ -514,10 +514,10 @@ export function accountBalanceOnDays(account: Account, range: Partial<DateRange>
     select
       t.postedOn::text as day,
       sum(e.debitCents - e.creditCents)::float8 as netCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
-      and t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
     group by t.postedOn
@@ -539,8 +539,8 @@ export function accountBalanceOnDays(account: Account, range: Partial<DateRange>
 export function firstEntryOn(): string | null {
   return db.query<{ day: string | null }>`
     select min(postedOn)::text as day
-    from ledger.transactions
-    where status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.transactions
+    where status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
   `.firstOrThrow().day;
 }
 
@@ -572,12 +572,12 @@ export function cashAccounts(): Account[] {
 export function cashOn(day: string): number {
   return db.query<{ cents: number }>`
     select coalesce(sum(e.debitCents - e.creditCents), 0)::float8 as cents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn <= ${checkedDay(day)}::date
-      and a.kind = ${AccountKind.Asset}::ledger.accountKind
+      and a.kind = ${AccountKind.Asset}::accountingLedger.accountKind
       and a.code < '1100'
   `.firstOrThrow().cents;
 }
@@ -604,12 +604,12 @@ export function cashByMonth(range: Partial<DateRange> = {}): MonthOfCash[] {
 
   const opening = db.query<{ cents: number }>`
     select coalesce(sum(e.debitCents - e.creditCents), 0)::float8 as cents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn < ${days.from}::date
-      and a.kind = ${AccountKind.Asset}::ledger.accountKind
+      and a.kind = ${AccountKind.Asset}::accountingLedger.accountKind
       and a.code < '1100'
   `.firstOrThrow().cents;
 
@@ -623,13 +623,13 @@ export function cashByMonth(range: Partial<DateRange> = {}): MonthOfCash[] {
         t.id,
         t.postedOn,
         sum(e.debitCents - e.creditCents) as netCents
-      from ledger.entries e
-      join ledger.transactions t on t.id = e.transactionId
-      join ledger.accounts a on a.id = e.accountId
-      where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      from accountingLedger.entries e
+      join accountingLedger.transactions t on t.id = e.transactionId
+      join accountingLedger.accounts a on a.id = e.accountId
+      where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
         and t.postedOn >= ${days.from}::date
         and t.postedOn <= ${days.to}::date
-        and a.kind = ${AccountKind.Asset}::ledger.accountKind
+        and a.kind = ${AccountKind.Asset}::accountingLedger.accountKind
         and a.code < '1100'
       group by t.id
     ) moved

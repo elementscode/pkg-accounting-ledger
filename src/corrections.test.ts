@@ -47,8 +47,8 @@ function posted(transactionId: string): Posted {
       t.memo,
       t.source,
       original.reference as reverses
-    from ledger.transactions t
-    left join ledger.transactions original on original.id = t.reversesId
+    from accountingLedger.transactions t
+    left join accountingLedger.transactions original on original.id = t.reversesId
     where t.id = ${transactionId}
   `.firstOrThrow();
 }
@@ -102,7 +102,7 @@ test("corrections", () => {
     // The first transaction is as it was, and a reversal names it.
     const reversal = db.query<{ id: string }>`
       select id
-      from ledger.transactions
+      from accountingLedger.transactions
       where reversesId = ${first}
     `.firstOrThrow().id;
 
@@ -142,7 +142,7 @@ test("corrections", () => {
 
     const reversal = db.query<{ id: string }>`
       select id
-      from ledger.transactions
+      from accountingLedger.transactions
       where reversesId = ${first}
     `.firstOrThrow().id;
 
@@ -223,7 +223,7 @@ test("corrections", () => {
 
     // Not reversed yet: no new amount, no new transaction, no withdrawal.
     const byHand = () => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set
         amountCents = -130000,
         transactionId = ${other}
@@ -235,7 +235,7 @@ test("corrections", () => {
     assert(err.message.includes("is posted and cannot be changed"), `got ${err}`);
 
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set
         status = 'withdrawn',
         transactionId = null
@@ -247,13 +247,13 @@ test("corrections", () => {
     withdrawImport("bank", "c8");
 
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set status = 'review'
       where id = ${importId}
     `);
 
     throws(() => db.query`
-      delete from ledger.imports
+      delete from accountingLedger.imports
       where id = ${importId}
     `);
   });

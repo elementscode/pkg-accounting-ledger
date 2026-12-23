@@ -1,7 +1,7 @@
 import { Request, Response } from "@elements/app";
 import { SourcesAndUses } from "../../cash-sources";
-import { authorize, ledgerOptions } from "../../configure";
-import { LedgerAction, StatementsChoice } from "../../models";
+import { authorize, accountingLedgerOptions } from "../../configure";
+import { AccountingLedgerAction, StatementsChoice } from "../../models";
 import { accountSumsByMonth, cashOnDays, cashSources, postedSpan, statements } from "../../reports";
 import { listAccounts } from "../../services";
 import {
@@ -76,9 +76,9 @@ export interface StatementsData {
  * @server
  */
 export default function load(req: Request, res: Response): StatementsData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
-  const path = ledgerOptions().path;
+  const path = accountingLedgerOptions().path;
   const span = parseSpan(req.query.span);
   const whole = postedSpan().period;
   const chosen = chosenPeriodWithin(whole, span, String(req.query.period ?? ""));

@@ -1,6 +1,6 @@
 import { Request, Response } from "@elements/app";
-import { authorize, ledgerOptions } from "../../configure";
-import { LedgerAction } from "../../models";
+import { authorize, accountingLedgerOptions } from "../../configure";
+import { AccountingLedgerAction } from "../../models";
 import { VerifyReport, verify } from "../../verify";
 
 /** What the books check page shows. path is where the app routes the ledger's pages. */
@@ -23,11 +23,11 @@ export interface BooksCheckData {
  * @server
  */
 export default function load(req: Request, res: Response): BooksCheckData {
-  authorize(LedgerAction.Verify);
+  authorize(AccountingLedgerAction.Verify);
 
   return {
     title: "Books check",
-    path: ledgerOptions().path,
+    path: accountingLedgerOptions().path,
     report: verify(),
   };
 }

@@ -1,7 +1,7 @@
 import { Request, Response } from "@elements/app";
-import { authorize, ledgerOptions } from "../../configure";
+import { authorize, accountingLedgerOptions } from "../../configure";
 import { RULES_PAGE, listRulesPage } from "../../imports";
-import { Account, LedgerAction, Rule } from "../../models";
+import { Account, AccountingLedgerAction, Rule } from "../../models";
 import { listAccounts } from "../../services";
 
 /** What the rules page shows. path is where the app routes the ledger's pages. */
@@ -36,13 +36,13 @@ export interface RulesData {
  * @server
  */
 export default function load(req: Request, res: Response): RulesData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
   const saved = listRulesPage(Number(req.query.page ?? 1));
 
   return {
     title: "Rules",
-    path: ledgerOptions().path,
+    path: accountingLedgerOptions().path,
     accounts: listAccounts(),
     rules: saved.rules,
     total: saved.total,

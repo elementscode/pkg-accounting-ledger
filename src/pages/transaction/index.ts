@@ -1,7 +1,7 @@
 import { LiveView, Request, Response } from "@elements/app";
-import { authorize, ledgerOptions } from "../../configure";
+import { authorize, accountingLedgerOptions } from "../../configure";
 import { ownPage } from "../../filter";
-import { Account, JournalLine, LedgerAction, Transaction, TransactionStatus } from "../../models";
+import { Account, JournalLine, AccountingLedgerAction, Transaction, TransactionStatus } from "../../models";
 import { findTransaction, journal, listAccounts } from "../../services";
 
 /** What the page of one transaction shows. path is where the app routes the ledger's pages. */
@@ -46,9 +46,9 @@ function cameFrom(value: unknown, path: string): string {
  * @server
  */
 export default function load(req: Request, res: Response): TransactionData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
-  const path = ledgerOptions().path;
+  const path = accountingLedgerOptions().path;
   const transaction = findTransaction(req.params.reference);
 
   return {

@@ -1,7 +1,7 @@
 import type { LiveView } from "@elements/app";
 
 /** What a person can do in the ledger. The app's authorize hook is given one. */
-export enum LedgerAction {
+export enum AccountingLedgerAction {
   /** Open the ledger's pages and read the accounts, the journal, the statements, the imports and the rules. */
   Read,
 
@@ -26,7 +26,7 @@ export enum LedgerAction {
 
 /**
  * What kind of account it is. The values are the labels of the Postgres type
- * ledger.accountKind. Cogs is the cost of delivering the product, kept apart
+ * accountingLedger.accountKind. Cogs is the cost of delivering the product, kept apart
  * from operating expenses so gross margin can be read from the ledger.
  */
 export enum AccountKind {
@@ -80,7 +80,7 @@ export const ACCOUNT_KINDS: AccountKind[] = [
 
 /**
  * Where a transaction stands. The values are the labels of the Postgres type
- * ledger.transactionStatus. A draft is a transaction a person is still
+ * accountingLedger.transactionStatus. A draft is a transaction a person is still
  * writing, one line at a time: its entries may be out of balance, it can be
  * changed and deleted, and no balance or statement counts it. A posted
  * transaction has entries that balance, and the database refuses every
@@ -93,7 +93,7 @@ export enum TransactionStatus {
 
 /**
  * How a rule compares its pattern with a description. The values are the
- * labels of the Postgres type ledger.ruleKind. Contains matches the pattern
+ * labels of the Postgres type accountingLedger.ruleKind. Contains matches the pattern
  * anywhere in a description. Exact matches a description that is the
  * pattern.
  */
@@ -104,7 +104,7 @@ export enum RuleKind {
 
 /**
  * Where an imported transaction stands. The values are the labels of the
- * Postgres type ledger.importStatus. Pending is stored and not yet
+ * Postgres type accountingLedger.importStatus. Pending is stored and not yet
  * classified. Review waits for a person. Posted has a ledger transaction.
  * Withdrawn is an import its source took back: the row stays, and nothing
  * of it is in the books.

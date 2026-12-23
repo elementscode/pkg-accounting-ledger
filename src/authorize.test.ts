@@ -1,7 +1,7 @@
 import { ForbiddenError, Request, Response, test, assert, equal, throws } from "@elements/app";
 import { configure } from "./configure";
 import { approveAtOrAbove, approveImport, approveImports, deleteRule, saveRule } from "./imports";
-import { AccountKind, JournalLine, LedgerAction, Transaction, TransactionStatus } from "./models";
+import { AccountKind, JournalLine, AccountingLedgerAction, Transaction, TransactionStatus } from "./models";
 import accountLoad from "./pages/account";
 import accountsLoad from "./pages/accounts";
 import booksCheckLoad from "./pages/books-check";
@@ -64,19 +64,19 @@ const LINE: JournalLine = {
 };
 
 const ACTIONS = [
-  LedgerAction.Read,
-  LedgerAction.Post,
-  LedgerAction.ManageAccounts,
-  LedgerAction.Approve,
-  LedgerAction.ManageRules,
-  LedgerAction.Verify,
-  LedgerAction.Close,
+  AccountingLedgerAction.Read,
+  AccountingLedgerAction.Post,
+  AccountingLedgerAction.ManageAccounts,
+  AccountingLedgerAction.Approve,
+  AccountingLedgerAction.ManageRules,
+  AccountingLedgerAction.Verify,
+  AccountingLedgerAction.Close,
 ];
 
 /* Every function a browser can reach, under the action it passes to the
    authorize hook. */
-const GUARDED: Record<LedgerAction, Record<string, () => unknown>> = {
-  [LedgerAction.Read]: {
+const GUARDED: Record<AccountingLedgerAction, Record<string, () => unknown>> = {
+  [AccountingLedgerAction.Read]: {
     "overview load": () => overviewLoad(REQUEST, RESPONSE),
     "journal load": () => journalLoad(REQUEST, RESPONSE),
     "transaction load": () => transactionLoad(REQUEST, RESPONSE),
@@ -90,7 +90,7 @@ const GUARDED: Record<LedgerAction, Record<string, () => unknown>> = {
     moreJournal: () => moreJournal(noFilter(), ""),
   },
 
-  [LedgerAction.Post]: {
+  [AccountingLedgerAction.Post]: {
     createTransaction: () => createTransaction(),
     saveTransaction: () => saveTransaction(TRANSACTION),
     postTransaction: () => postTransaction(NO_ID),
@@ -102,51 +102,51 @@ const GUARDED: Record<LedgerAction, Record<string, () => unknown>> = {
     "journal delete": () => journal.view({ status: TransactionStatus.Draft }).delete(LINE),
   },
 
-  [LedgerAction.ManageAccounts]: {
+  [AccountingLedgerAction.ManageAccounts]: {
     saveAccount: () => saveAccount({ code: "6120", name: "Cloud Hosting", kind: AccountKind.Expense }),
     saveChart: () => saveChart([]),
   },
 
-  [LedgerAction.Approve]: {
+  [AccountingLedgerAction.Approve]: {
     approveImport: () => approveImport(NO_ID),
     approveImports: () => approveImports([]),
     approveAtOrAbove: () => approveAtOrAbove(0.9),
   },
 
-  [LedgerAction.ManageRules]: {
+  [AccountingLedgerAction.ManageRules]: {
     saveRule: () => saveRule({ pattern: "AWS", accountId: NO_ID }),
     deleteRule: () => deleteRule(NO_ID),
   },
 
-  [LedgerAction.Verify]: {
+  [AccountingLedgerAction.Verify]: {
     "books check load": () => booksCheckLoad(REQUEST, RESPONSE),
     checkBooks: () => checkBooks(),
   },
 
-  [LedgerAction.Close]: {
+  [AccountingLedgerAction.Close]: {
     closeBooksThrough: () => closeBooksThrough("2020-01-31"),
     reopenBooksThrough: () => reopenBooksThrough("2020-01-31"),
   },
 };
 
 /* One call of each action that returns when the hook allows it. */
-const ALLOWED: Record<LedgerAction, () => unknown> = {
-  [LedgerAction.Read]: () => rulesLoad(REQUEST, RESPONSE),
-  [LedgerAction.Post]: () => createTransaction(),
-  [LedgerAction.ManageAccounts]: () => saveChart([]),
-  [LedgerAction.Approve]: () => approveImports([]),
-  [LedgerAction.ManageRules]: () => deleteRule(NO_ID),
-  [LedgerAction.Verify]: () => checkBooks(),
-  [LedgerAction.Close]: () => reopenBooksThrough("2020-01-31"),
+const ALLOWED: Record<AccountingLedgerAction, () => unknown> = {
+  [AccountingLedgerAction.Read]: () => rulesLoad(REQUEST, RESPONSE),
+  [AccountingLedgerAction.Post]: () => createTransaction(),
+  [AccountingLedgerAction.ManageAccounts]: () => saveChart([]),
+  [AccountingLedgerAction.Approve]: () => approveImports([]),
+  [AccountingLedgerAction.ManageRules]: () => deleteRule(NO_ID),
+  [AccountingLedgerAction.Verify]: () => checkBooks(),
+  [AccountingLedgerAction.Close]: () => reopenBooksThrough("2020-01-31"),
 };
 
 /* Configures the ledger with a hook that refuses one action and allows the
    others. */
-function refuse(refused: LedgerAction): void {
+function refuse(refused: AccountingLedgerAction): void {
   configure({}, {
     authorize: (action) => {
       if (action === refused) {
-        throw new ForbiddenError(`refused ${LedgerAction[action]}`);
+        throw new ForbiddenError(`refused ${AccountingLedgerAction[action]}`);
       }
 
       return true;
@@ -156,14 +156,14 @@ function refuse(refused: LedgerAction): void {
 
 /* Checks that a hook which refuses one action refuses every function of
    that action, and no function of another action. */
-function refusesOnly(refused: LedgerAction): void {
+function refusesOnly(refused: AccountingLedgerAction): void {
   refuse(refused);
 
   for (const [name, call] of Object.entries(GUARDED[refused])) {
     const err = throws(call);
 
     assert(err instanceof ForbiddenError, `${name} threw ${err}`);
-    equal(err.message, `refused ${LedgerAction[refused]}`);
+    equal(err.message, `refused ${AccountingLedgerAction[refused]}`);
   }
 
   for (const action of ACTIONS) {
@@ -179,31 +179,31 @@ test("authorize", () => {
   joinTests();
 
   test("a hook that refuses Read refuses every page's load function and nothing else", () => {
-    refusesOnly(LedgerAction.Read);
+    refusesOnly(AccountingLedgerAction.Read);
   });
 
   test("a hook that refuses Post refuses the transaction rpcs and the journal writes and nothing else", () => {
-    refusesOnly(LedgerAction.Post);
+    refusesOnly(AccountingLedgerAction.Post);
   });
 
   test("a hook that refuses ManageAccounts refuses saveAccount and saveChart and nothing else", () => {
-    refusesOnly(LedgerAction.ManageAccounts);
+    refusesOnly(AccountingLedgerAction.ManageAccounts);
   });
 
   test("a hook that refuses Approve refuses the three approve rpcs and nothing else", () => {
-    refusesOnly(LedgerAction.Approve);
+    refusesOnly(AccountingLedgerAction.Approve);
   });
 
   test("a hook that refuses ManageRules refuses saveRule and deleteRule and nothing else", () => {
-    refusesOnly(LedgerAction.ManageRules);
+    refusesOnly(AccountingLedgerAction.ManageRules);
   });
 
   test("a hook that refuses Verify refuses the books check page and its rpc and nothing else", () => {
-    refusesOnly(LedgerAction.Verify);
+    refusesOnly(AccountingLedgerAction.Verify);
   });
 
   test("a hook that refuses Close refuses closing and reopening the books and nothing else", () => {
-    refusesOnly(LedgerAction.Close);
+    refusesOnly(AccountingLedgerAction.Close);
   });
 
   test("with no hook, every function of every action refuses", () => {
@@ -298,7 +298,7 @@ test("authorize", () => {
       authorize: async (action) => {
         await Promise.resolve();
 
-        throw new ForbiddenError(`refused ${LedgerAction[action]} after a wait`);
+        throw new ForbiddenError(`refused ${AccountingLedgerAction[action]} after a wait`);
       },
     });
 
@@ -312,7 +312,7 @@ test("authorize", () => {
           message = (error as Error).message;
         }
 
-        assert(message === `refused ${LedgerAction[action]} after a wait`, `${name} was not refused: "${message}"`);
+        assert(message === `refused ${AccountingLedgerAction[action]} after a wait`, `${name} was not refused: "${message}"`);
       }
     }
 

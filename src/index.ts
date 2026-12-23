@@ -1,4 +1,4 @@
-export { configure, LedgerHooks, LedgerOptions } from "./configure";
+export { configure, AccountingLedgerHooks, AccountingLedgerOptions } from "./configure";
 export * from "./models";
 export * from "./accounts";
 export * from "./filter";

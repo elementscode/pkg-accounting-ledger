@@ -1,7 +1,7 @@
 import { Request, Response } from "@elements/app";
 import { AccountGroup, chartFromBalances } from "../../accounts";
-import { authorize, ledgerOptions } from "../../configure";
-import { LedgerAction } from "../../models";
+import { authorize, accountingLedgerOptions } from "../../configure";
+import { AccountingLedgerAction } from "../../models";
 import { accountBalances } from "../../services";
 
 /**
@@ -31,11 +31,11 @@ export interface AccountsData {
  * @server
  */
 export default function load(req: Request, res: Response): AccountsData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
   return {
     title: "Accounts",
-    path: ledgerOptions().path,
+    path: accountingLedgerOptions().path,
     groups: chartFromBalances(accountBalances()),
   };
 }

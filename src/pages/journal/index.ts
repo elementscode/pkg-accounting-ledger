@@ -1,5 +1,5 @@
 import { LiveView, Request, Response } from "@elements/app";
-import { authorize, ledgerOptions } from "../../configure";
+import { authorize, accountingLedgerOptions } from "../../configure";
 import { parseFilter } from "../../filter";
 import {
   Account,
@@ -7,7 +7,7 @@ import {
   JournalLine,
   JournalTotals,
   JournalWindow,
-  LedgerAction,
+  AccountingLedgerAction,
   TransactionStatus,
 } from "../../models";
 import { journal, journalTotals, journalWindow, listAccounts } from "../../services";
@@ -44,13 +44,13 @@ export interface JournalData {
  * @server
  */
 export default function load(req: Request, res: Response): JournalData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
   const filter = parseFilter(req.query);
 
   return {
     title: "Journal",
-    path: ledgerOptions().path,
+    path: accountingLedgerOptions().path,
     accounts: listAccounts(),
     drafts: journal.view({ status: TransactionStatus.Draft }),
     posted: journalWindow(filter),

@@ -26,7 +26,7 @@ function sale(cents: number, postedOn: string = "2026-12-02"): string {
 function referenceOf(transactionId: string): string {
   return db.query<{ reference: string }>`
     select reference
-    from ledger.transactions
+    from accountingLedger.transactions
     where id = ${transactionId}
   `.firstOrThrow().reference;
 }
@@ -80,7 +80,7 @@ test("verify", async () => {
     const id = sale(5000);
 
     await byForce(() => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set debitCents = 5001
       where transactionId = ${id}
         and debitCents > 0
@@ -101,7 +101,7 @@ test("verify", async () => {
     const id = sale(5000);
 
     await byForce(() => db.query`
-      delete from ledger.entries
+      delete from accountingLedger.entries
       where transactionId = ${id}
         and creditCents > 0
     `);
@@ -116,7 +116,7 @@ test("verify", async () => {
 
     // The check constraint refuses both sides even by force, so the entry is emptied.
     await byForce(() => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set
         debitCents = 0,
         creditCents = 0
@@ -134,7 +134,7 @@ test("verify", async () => {
     sale(5000);
 
     await byForce(() => db.query`
-      delete from ledger.accounts
+      delete from accountingLedger.accounts
       where code = '4000'
     `);
 
@@ -147,7 +147,7 @@ test("verify", async () => {
     openLedger(BOOKS);
 
     const reference = db.query<{ reference: string }>`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         memo,
         status,
         source,
@@ -171,7 +171,7 @@ test("verify", async () => {
     const reversalId = reverse(id);
 
     await byForce(() => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set debitCents = 4000
       where transactionId = ${reversalId}
         and debitCents > 0
@@ -197,7 +197,7 @@ test("verify", async () => {
     const unrelated = sale(5000);
 
     await byForce(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set
         status = 'posted',
         accountId = ${idOf("6000")},
@@ -220,7 +220,7 @@ test("verify", async () => {
 
     // By force, a transaction is moved into the closed period and stamped later than the close.
     await byForce(() => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set
         postedOn = '2026-11-15',
         updatedAt = clock_timestamp() + interval '1 second'
@@ -241,7 +241,7 @@ test("verify", async () => {
     assert(clean.includes("No period is closed"), "the closed period is not shown");
 
     await byForce(() => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set debitCents = 5001
       where transactionId = ${id}
         and debitCents > 0
@@ -260,7 +260,7 @@ test("verify", async () => {
     // Written with set based SQL through every trigger: drafts, their
     // entries, then one update that posts them all.
     db.query`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         postedOn,
         memo,
         status
@@ -273,7 +273,7 @@ test("verify", async () => {
     `;
 
     db.query`
-      insert into ledger.entries (
+      insert into accountingLedger.entries (
         transactionId,
         accountId,
         debitCents,
@@ -284,13 +284,13 @@ test("verify", async () => {
         case when side.debit then ${idOf("1010")}::uuid else ${idOf("4000")}::uuid end,
         case when side.debit then 100 + length(t.memo) else 0 end,
         case when side.debit then 0 else 100 + length(t.memo) end
-      from ledger.transactions t
+      from accountingLedger.transactions t
       cross join (values (true), (false)) as side (debit)
       where t.memo like 'generated %'
     `;
 
     db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set status = 'posted'
       where memo like 'generated %'
     `;
@@ -298,8 +298,8 @@ test("verify", async () => {
     // Postgres plans a query from what it knows of each table's size, and
     // learns that in the background after a commit. These rows are not
     // committed, so the test tells it, as a bulk load into real books would.
-    db.query`analyze ledger.transactions`;
-    db.query`analyze ledger.entries`;
+    db.query`analyze accountingLedger.transactions`;
+    db.query`analyze accountingLedger.entries`;
 
     const started = Date.now();
     const report = verify();

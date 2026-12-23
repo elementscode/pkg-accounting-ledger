@@ -515,7 +515,7 @@ function recordReversal(episode: Episode, transactionId: string): void {
 
   const reversalId = db.query<{ id: string }>`
     select id
-    from ledger.transactions
+    from accountingLedger.transactions
     where reversesId = ${transactionId}
   `.firstOrThrow("a corrected import's transaction was not reversed").id;
 
@@ -722,7 +722,7 @@ async function tamper(episode: Episode): Promise<void> {
     switch (choice) {
       case 0:
         db.query`
-          update ledger.entries
+          update accountingLedger.entries
           set debitCents = debitCents + 100
           where transactionId = ${target.id}
             and debitCents > 0
@@ -731,21 +731,21 @@ async function tamper(episode: Episode): Promise<void> {
 
       case 1:
         db.query`
-          delete from ledger.entries
+          delete from accountingLedger.entries
           where transactionId = ${target.id}
         `;
         break;
 
       case 2:
         db.query`
-          delete from ledger.transactions
+          delete from accountingLedger.transactions
           where id = ${target.id}
         `;
         break;
 
       case 3:
         db.query`
-          update ledger.transactions
+          update accountingLedger.transactions
           set postedOn = postedOn + 40
           where id = ${target.id}
         `;
@@ -753,7 +753,7 @@ async function tamper(episode: Episode): Promise<void> {
 
       case 4:
         db.query`
-          insert into ledger.entries (
+          insert into accountingLedger.entries (
             transactionId,
             accountId,
             debitCents
@@ -767,7 +767,7 @@ async function tamper(episode: Episode): Promise<void> {
 
       case 5:
         db.query`
-          update ledger.entries
+          update accountingLedger.entries
           set accountId = ${idOf(random.pick(episode.codes()))}
           where transactionId = ${target.id}
         `;
@@ -775,7 +775,7 @@ async function tamper(episode: Episode): Promise<void> {
 
       case 6:
         db.query`
-          update ledger.transactions
+          update accountingLedger.transactions
           set status = 'draft'
           where id = ${target.id}
         `;
@@ -783,8 +783,8 @@ async function tamper(episode: Episode): Promise<void> {
 
       default:
         db.query`
-          update ledger.accounts
-          set kind = (case when kind = 'asset' then 'liability' else 'asset' end)::ledger.accountKind
+          update accountingLedger.accounts
+          set kind = (case when kind = 'asset' then 'liability' else 'asset' end)::accountingLedger.accountKind
           where code = ${target.entries[0].code}
         `;
     }
@@ -837,8 +837,8 @@ async function failingHook(episode: Episode): Promise<void> {
 
   const left = db.query<{ rules: number; imports: number }>`
     select
-      (select count(*) from ledger.rules where pattern = 'hook')::int as rules,
-      (select count(*) from ledger.imports where source = 'fuzzbank' and sourceId = 'hook')::int as imports
+      (select count(*) from accountingLedger.rules where pattern = 'hook')::int as rules,
+      (select count(*) from accountingLedger.imports where source = 'fuzzbank' and sourceId = 'hook')::int as imports
   `.firstOrThrow();
 
   episode.same(left.rules, 0, "a rule the hook saved stayed");
@@ -949,9 +949,9 @@ function compareStatements(episode: Episode, withVerify: boolean): void {
       coalesce(sum(e.creditCents), 0)::float8 as credits,
       coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind = 'asset'), 0)::float8 as assets,
       coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind <> 'asset'), 0)::float8 as claims
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
     where t.status = 'posted'
   `.firstOrThrow();
 
@@ -1035,12 +1035,12 @@ async function runEpisode(seed: number, steps: number): Promise<number> {
 function clearRolledBack(): void {
   using other = checkoutDb();
 
-  other.query`vacuum (analyze) ledger.entries`;
-  other.query`vacuum (analyze) ledger.transactions`;
-  other.query`vacuum (analyze) ledger.imports`;
-  other.query`vacuum (analyze) ledger.accounts`;
-  other.query`vacuum (analyze) ledger.rules`;
-  other.query`vacuum (analyze) ledger.books`;
+  other.query`vacuum (analyze) accountingLedger.entries`;
+  other.query`vacuum (analyze) accountingLedger.transactions`;
+  other.query`vacuum (analyze) accountingLedger.imports`;
+  other.query`vacuum (analyze) accountingLedger.accounts`;
+  other.query`vacuum (analyze) accountingLedger.rules`;
+  other.query`vacuum (analyze) accountingLedger.books`;
 }
 
 test("fuzz", () => {

@@ -31,7 +31,7 @@ export function joinTests(): void {
 /**
  * Runs the rest of the test alone: takes the lock of the tests for itself.
  * A test that closes or reopens the books calls it as its first statement.
- * Closing writes the one row of ledger.books that every posting reads under
+ * Closing writes the one row of accountingLedger.books that every posting reads under
  * a share lock, so two tests that post and close beside each other could
  * each wait on the other. Alone, a test waits on nobody. It must come
  * before joinTests in the test, since a test that holds the shared lock
@@ -117,9 +117,9 @@ export function storedSums(prefix: string, from: string = "0001-01-01", to: stri
       count(t.id)::int as entries,
       coalesce(sum(e.debitCents) filter (where t.id is not null), 0)::float8 as debitCents,
       coalesce(sum(e.creditCents) filter (where t.id is not null), 0)::float8 as creditCents
-    from ledger.accounts a
-    left join ledger.entries e on e.accountId = a.id
-    left join ledger.transactions t on t.id = e.transactionId
+    from accountingLedger.accounts a
+    left join accountingLedger.entries e on e.accountId = a.id
+    left join accountingLedger.transactions t on t.id = e.transactionId
       and t.status = 'posted'
       and t.postedOn >= ${from}::date
       and t.postedOn <= ${to}::date
@@ -157,7 +157,7 @@ export const BOOKS: NewAccount[] = [
 export function idOf(code: string): string {
   return db.query<{ id: string }>`
     select id
-    from ledger.accounts
+    from accountingLedger.accounts
     where code = ${code}
   `.firstOrThrow().id;
 }
@@ -171,21 +171,21 @@ export function idOf(code: string): string {
  */
 export function rawDraft(postedOn: string, entries: [string, number, number][]): string {
   const draft = db.query<{ id: string }>`
-    insert into ledger.transactions (
+    insert into accountingLedger.transactions (
       postedOn,
       memo,
       status
     ) values (
       ${postedOn}::date,
       'written by hand',
-      ${TransactionStatus.Draft}::ledger.transactionStatus
+      ${TransactionStatus.Draft}::accountingLedger.transactionStatus
     )
     returning id
   `.firstOrThrow();
 
   for (const [code, debitCents, creditCents] of entries) {
     db.query`
-      insert into ledger.entries (
+      insert into accountingLedger.entries (
         transactionId,
         accountId,
         debitCents,

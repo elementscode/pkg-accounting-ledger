@@ -76,7 +76,7 @@ function sale(cents: number): string {
 function statusOf(transactionId: string): TransactionStatus {
   return db.query<{ status: TransactionStatus }>`
     select status
-    from ledger.transactions
+    from accountingLedger.transactions
     where id = ${transactionId}
   `.firstOrThrow().status;
 }
@@ -134,7 +134,7 @@ test("schema", () => {
     addAccounts(CHART);
 
     throws(() => db.query`
-      insert into ledger.accounts (
+      insert into accountingLedger.accounts (
         code,
         name,
         kind
@@ -158,7 +158,7 @@ test("schema", () => {
     throws(() => saveRule({ pattern: "github", kind: "prefix" as RuleKind, accountId: account.id }));
 
     const err = throws(() => db.query`
-      update ledger.rules
+      update accountingLedger.rules
       set kind = 'prefix'
     `);
 
@@ -173,7 +173,7 @@ test("schema", () => {
     saveRule({ pattern: "aws", accountId: account.id });
 
     throws(() => db.query`
-      delete from ledger.accounts
+      delete from accountingLedger.accounts
       where id = ${account.id}
     `);
   });
@@ -194,7 +194,7 @@ test("schema", () => {
 
     const posted = db.query<{ status: ImportStatus }>`
       select status
-      from ledger.imports
+      from accountingLedger.imports
       where id = ${stored.importId ?? ""}
     `.firstOrThrow();
 
@@ -202,7 +202,7 @@ test("schema", () => {
     equal(listPendingImports().length, 0);
 
     const err = throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set status = 'archived'
     `);
 
@@ -250,7 +250,7 @@ test("schema", () => {
     importTransaction(bank("TX1", { cashAccountCode: "1010" }));
 
     throws(() => db.query`
-      delete from ledger.accounts
+      delete from accountingLedger.accounts
       where code = '1010'
     `);
   });
@@ -268,12 +268,12 @@ test("schema", () => {
     equal(listPendingImports()[0].newAccount, { code: "6300", name: "Professional Fees", kind: AccountKind.Expense });
 
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set newAccountName = null
     `);
 
     const err = throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set newAccountKind = 'other'
     `);
 
@@ -287,28 +287,28 @@ test("schema", () => {
     const transactionId = sale(5000);
 
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set amountCents = 0
     `);
 
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set confidence = 1.5
     `);
 
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set status = 'posted'
     `);
 
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set transactionId = ${transactionId}
     `);
 
     // Posted with a transaction and no account.
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set
         status = 'posted',
         transactionId = ${transactionId}
@@ -324,7 +324,7 @@ test("schema", () => {
     const approved = approveImport(waiting.importId ?? "", { accountId: findAccount("6120").id, pattern: "" });
 
     throws(() => db.query`
-      delete from ledger.transactions
+      delete from accountingLedger.transactions
       where id = ${approved.transactionId}
     `);
   });
@@ -336,7 +336,7 @@ test("schema", () => {
     equal(findTransaction(createTransaction()).status, TransactionStatus.Draft);
 
     const err = throws(() => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set status = 'void'
     `);
 
@@ -347,7 +347,7 @@ test("schema", () => {
     setUp();
 
     const err = throws(() => db.query`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         memo,
         status
       ) values (
@@ -365,7 +365,7 @@ test("schema", () => {
     const draft = findTransaction(createTransaction());
 
     db.query`
-      insert into ledger.entries (
+      insert into accountingLedger.entries (
         transactionId,
         accountId,
         debitCents
@@ -379,7 +379,7 @@ test("schema", () => {
     commitChecks();
 
     const err = throws(() => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set status = 'posted'
       where id = ${draft.id}
     `);
@@ -397,7 +397,7 @@ test("schema", () => {
     journal.view({ status: TransactionStatus.Draft }).insert(line(transactionId, "1010", 5000, 0));
 
     throws(() => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set
         debitCents = 5000,
         creditCents = 5000
@@ -405,13 +405,13 @@ test("schema", () => {
     `);
 
     throws(() => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set debitCents = -1
       where transactionId = ${transactionId}
     `);
 
     throws(() => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set creditCents = -1
       where transactionId = ${transactionId}
     `);
@@ -422,7 +422,7 @@ test("schema", () => {
     sale(5000);
 
     throws(() => db.query`
-      delete from ledger.accounts
+      delete from accountingLedger.accounts
       where code = '4000'
     `);
   });
@@ -515,7 +515,7 @@ test("schema", () => {
       select
         source,
         sourceId
-      from ledger.transactions
+      from accountingLedger.transactions
       where id = ${second}
     `.firstOrThrow();
 
@@ -523,13 +523,13 @@ test("schema", () => {
     equal(stored.sourceId, null);
 
     throws(() => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set source = 'bank'
       where id = ${second}
     `);
 
     throws(() => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set
         source = '',
         sourceId = ''

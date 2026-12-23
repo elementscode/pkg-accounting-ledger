@@ -1,7 +1,7 @@
 import { Request, Response } from "@elements/app";
 import { BalanceOnDay, RegisterEntry, registerUrl } from "../../accounts";
-import { authorize, ledgerOptions } from "../../configure";
-import { Account, LedgerAction } from "../../models";
+import { authorize, accountingLedgerOptions } from "../../configure";
+import { Account, AccountingLedgerAction } from "../../models";
 import { REGISTER_PAGE, accountBalanceOnDays, accountRegister } from "../../reports";
 import { findAccount } from "../../services";
 import { yearEndingOn } from "../../statements";
@@ -52,9 +52,9 @@ export interface AccountData {
  * @server
  */
 export default function load(req: Request, res: Response): AccountData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
-  const path = ledgerOptions().path;
+  const path = accountingLedgerOptions().path;
   const account = findAccount(req.params.code);
   const register = accountRegister(account, Number(req.query.page ?? 1));
 

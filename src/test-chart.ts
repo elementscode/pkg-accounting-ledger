@@ -97,13 +97,13 @@ export function writeDraft(postedOn: string, memo: string, debit: string, credit
   const draft = findTransaction(reference);
 
   db.query`
-    update ledger.transactions
+    update accountingLedger.transactions
     set memo = ${memo}
     where id = ${draft.id}
   `;
 
   db.query`
-    insert into ledger.entries (
+    insert into accountingLedger.entries (
       transactionId,
       accountId,
       debitCents,

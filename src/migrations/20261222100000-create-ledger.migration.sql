@@ -1,13 +1,13 @@
 -- create ledger
 --
--- A double-entry general ledger in its own schema. ledger.accounts is the
--- chart of accounts. A row of ledger.transactions is one dated event, and its
--- ledger.entries are the lines it posts. The entries of a posted transaction
+-- A double-entry general ledger in its own schema. accountingLedger.accounts is the
+-- chart of accounts. A row of accountingLedger.transactions is one dated event, and its
+-- accountingLedger.entries are the lines it posts. The entries of a posted transaction
 -- balance, and a trigger refuses a commit that would leave one out of
 -- balance. A posted transaction and its entries never change: a correction
--- is a second transaction that reverses the first. ledger.books holds the
--- day the books are closed through. ledger.imports holds each transaction
--- that came from a bank or a payment processor, and ledger.rules maps a
+-- is a second transaction that reverses the first. accountingLedger.books holds the
+-- day the books are closed through. accountingLedger.imports holds each transaction
+-- that came from a bank or a payment processor, and accountingLedger.rules maps a
 -- description pattern to an account. Money is whole cents.
 --
 -- The triggers named guard... refuse a write that would break the books,
@@ -17,13 +17,13 @@
 -- Every statement can run twice without error, and names only the ledger
 -- schema.
 
-create schema if not exists ledger;
+create schema if not exists accountingLedger;
 
 -- cogs is the cost of delivering the product, kept apart from operating
 -- expenses so gross margin can be read from the ledger.
 do $$
 begin
-  create type ledger.accountKind as enum ('asset', 'liability', 'equity', 'income', 'cogs', 'expense');
+  create type accountingLedger.accountKind as enum ('asset', 'liability', 'equity', 'income', 'cogs', 'expense');
 exception
   when duplicate_object then null;
 end;
@@ -34,7 +34,7 @@ $$;
 -- posted is a transaction whose entries balance.
 do $$
 begin
-  create type ledger.transactionStatus as enum ('draft', 'posted');
+  create type accountingLedger.transactionStatus as enum ('draft', 'posted');
 exception
   when duplicate_object then null;
 end;
@@ -44,7 +44,7 @@ $$;
 -- matches a description that is the pattern.
 do $$
 begin
-  create type ledger.ruleKind as enum ('contains', 'exact');
+  create type accountingLedger.ruleKind as enum ('contains', 'exact');
 exception
   when duplicate_object then null;
 end;
@@ -55,16 +55,16 @@ $$;
 -- back: the row stays, and nothing of it is in the books.
 do $$
 begin
-  create type ledger.importStatus as enum ('pending', 'review', 'posted', 'withdrawn');
+  create type accountingLedger.importStatus as enum ('pending', 'review', 'posted', 'withdrawn');
 exception
   when duplicate_object then null;
 end;
 $$;
 
 -- A type made by an earlier form of this file takes the new label too.
-alter type ledger.importStatus add value if not exists 'withdrawn';
+alter type accountingLedger.importStatus add value if not exists 'withdrawn';
 
-create or replace function ledger.touchUpdatedAt()
+create or replace function accountingLedger.touchUpdatedAt()
 returns trigger
 language plpgsql
 as $$
@@ -74,13 +74,13 @@ begin
 end;
 $$;
 
-create table if not exists ledger.accounts (
+create table if not exists accountingLedger.accounts (
   id uuid primary key default uuidGenerateV7(),
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
   code text not null,
   name text not null check (name <> ''),
-  kind ledger.accountKind not null,
+  kind accountingLedger.accountKind not null,
 
   constraint accountsCode unique (code),
 
@@ -91,8 +91,8 @@ create table if not exists ledger.accounts (
 );
 
 create or replace trigger accountsTouchUpdatedAt
-  before update on ledger.accounts
-  for each row execute function ledger.touchUpdatedAt();
+  before update on accountingLedger.accounts
+  for each row execute function accountingLedger.touchUpdatedAt();
 
 -- Refuses a change to what an account is once it has entries: its kind, and
 -- whether its code makes it cash (below 1100) or a long-term asset (1500 and
@@ -100,7 +100,7 @@ create or replace trigger accountsTouchUpdatedAt
 -- another line of the statements. The row is locked first, so an entry being
 -- written to the account by another session is seen before the change is
 -- allowed.
-create or replace function ledger.guardAccount()
+create or replace function accountingLedger.guardAccount()
 returns trigger
 language plpgsql
 as $$
@@ -112,11 +112,11 @@ begin
   end if;
 
   perform 1
-  from ledger.accounts
+  from accountingLedger.accounts
   where id = old.id
   for update;
 
-  if exists (select 1 from ledger.entries where accountId = old.id) then
+  if exists (select 1 from accountingLedger.entries where accountId = old.id) then
     raise exception 'Account % has entries, so its kind and its place in the statements cannot change.', old.code
       using errcode = 'check_violation';
   end if;
@@ -126,14 +126,14 @@ end;
 $$;
 
 create or replace trigger accountsGuard
-  before update on ledger.accounts
-  for each row execute function ledger.guardAccount();
+  before update on accountingLedger.accounts
+  for each row execute function accountingLedger.guardAccount();
 
 -- The day the books are closed through. No transaction dated on or before
 -- it can be posted, and since a posted transaction never changes, nothing
 -- in a closed period changes. The table has one row. closedThroughOn is null
 -- while no period is closed.
-create table if not exists ledger.books (
+create table if not exists accountingLedger.books (
   id boolean primary key default true,
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
@@ -149,14 +149,14 @@ create table if not exists ledger.books (
 -- Stamps the moment the closing day changes. The row is locked first, which
 -- waits for every transaction that is being posted, so the stamp is later
 -- than each of them.
-create or replace function ledger.guardBooks()
+create or replace function accountingLedger.guardBooks()
 returns trigger
 language plpgsql
 as $$
 begin
   if new.closedThroughOn is distinct from old.closedThroughOn then
     perform 1
-    from ledger.books
+    from accountingLedger.books
     for update;
 
     new.closedAt := clock_timestamp();
@@ -167,43 +167,43 @@ end;
 $$;
 
 create or replace trigger booksGuard
-  before update on ledger.books
-  for each row execute function ledger.guardBooks();
+  before update on accountingLedger.books
+  for each row execute function accountingLedger.guardBooks();
 
-insert into ledger.books (id)
+insert into accountingLedger.books (id)
 values (true)
 on conflict (id) do nothing;
 
 create or replace trigger booksTouchUpdatedAt
-  before update on ledger.books
-  for each row execute function ledger.touchUpdatedAt();
+  before update on accountingLedger.books
+  for each row execute function accountingLedger.touchUpdatedAt();
 
--- The row of ledger.books stays. Without it no day would be closed.
-create or replace function ledger.keepBooks()
+-- The row of accountingLedger.books stays. Without it no day would be closed.
+create or replace function accountingLedger.keepBooks()
 returns trigger
 language plpgsql
 as $$
 begin
-  raise exception 'The row of ledger.books cannot be deleted.'
+  raise exception 'The row of accountingLedger.books cannot be deleted.'
     using errcode = 'check_violation';
 end;
 $$;
 
 create or replace trigger booksKept
-  before delete on ledger.books
-  for each row execute function ledger.keepBooks();
+  before delete on accountingLedger.books
+  for each row execute function accountingLedger.keepBooks();
 
 create or replace trigger booksNotTruncated
-  before truncate on ledger.books
-  for each statement execute function ledger.keepBooks();
+  before truncate on accountingLedger.books
+  for each statement execute function accountingLedger.keepBooks();
 
-create sequence if not exists ledger.transactionNumbers;
+create sequence if not exists accountingLedger.transactionNumbers;
 
 -- The reference of the transaction with a number: TX-0007, TX-0123, and
 -- from ten thousand on the number as it is, TX-10080. lpad alone would cut
 -- a longer number down to four digits, and two transactions would be given
 -- one reference.
-create or replace function ledger.referenceOf(number bigint)
+create or replace function accountingLedger.referenceOf(number bigint)
 returns text
 language sql
 immutable
@@ -214,17 +214,17 @@ as $$
   end;
 $$;
 
-create table if not exists ledger.transactions (
+create table if not exists accountingLedger.transactions (
   id uuid primary key default uuidGenerateV7(),
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
   postedOn date not null default current_date,
   reference text not null
-    default ledger.referenceOf(nextval('ledger.transactionNumbers')),
+    default accountingLedger.referenceOf(nextval('accountingLedger.transactionNumbers')),
 
   -- An empty memo is a transaction nobody has described yet.
   memo text not null,
-  status ledger.transactionStatus not null,
+  status accountingLedger.transactionStatus not null,
 
   -- The record in another package the transaction was posted from. source is
   -- the app's name for the kind of record, such as 'payment' or 'bank', and
@@ -237,7 +237,7 @@ create table if not exists ledger.transactions (
 
   -- The posted transaction this one reverses: the same entries with each
   -- debit and credit swapped. Null for every other transaction.
-  reversesId uuid references ledger.transactions (id) on delete restrict,
+  reversesId uuid references accountingLedger.transactions (id) on delete restrict,
 
   constraint transactionsReference unique (reference),
   constraint transactionsNotOwnReversal check (reversesId <> id),
@@ -247,26 +247,26 @@ create table if not exists ledger.transactions (
 );
 
 -- A table made by an earlier form of this file takes the default too.
-alter table ledger.transactions
-  alter column reference set default ledger.referenceOf(nextval('ledger.transactionNumbers'));
+alter table accountingLedger.transactions
+  alter column reference set default accountingLedger.referenceOf(nextval('accountingLedger.transactionNumbers'));
 
-create index if not exists transactionsPostedOn on ledger.transactions (postedOn);
+create index if not exists transactionsPostedOn on accountingLedger.transactions (postedOn);
 
-create index if not exists transactionsStatus on ledger.transactions (status);
+create index if not exists transactionsStatus on accountingLedger.transactions (status);
 
 -- A transaction is reversed once at most.
-create unique index if not exists transactionsReversesId on ledger.transactions (reversesId);
+create unique index if not exists transactionsReversesId on accountingLedger.transactions (reversesId);
 
 create or replace trigger transactionsTouchUpdatedAt
-  before update on ledger.transactions
-  for each row execute function ledger.touchUpdatedAt();
+  before update on accountingLedger.transactions
+  for each row execute function accountingLedger.touchUpdatedAt();
 
-create table if not exists ledger.entries (
+create table if not exists accountingLedger.entries (
   id uuid primary key default uuidGenerateV7(),
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
-  transactionId uuid not null references ledger.transactions (id) on delete cascade,
-  accountId uuid not null references ledger.accounts (id) on delete restrict,
+  transactionId uuid not null references accountingLedger.transactions (id) on delete cascade,
+  accountId uuid not null references accountingLedger.accounts (id) on delete restrict,
 
   -- bigint, because an integer of cents stops at about $21 million.
   debitCents bigint not null default 0,
@@ -279,22 +279,22 @@ create table if not exists ledger.entries (
   constraint entriesOneSide check (debitCents = 0 or creditCents = 0)
 );
 
-create index if not exists entriesTransactionId on ledger.entries (transactionId);
+create index if not exists entriesTransactionId on accountingLedger.entries (transactionId);
 
-create index if not exists entriesAccountId on ledger.entries (accountId);
+create index if not exists entriesAccountId on accountingLedger.entries (accountId);
 
-create index if not exists entriesCreatedAt on ledger.entries (createdAt);
+create index if not exists entriesCreatedAt on accountingLedger.entries (createdAt);
 
 create or replace trigger entriesTouchUpdatedAt
-  before update on ledger.entries
-  for each row execute function ledger.touchUpdatedAt();
+  before update on accountingLedger.entries
+  for each row execute function accountingLedger.touchUpdatedAt();
 
 -- Holds the life of a transaction. It starts as a draft. A draft becomes
 -- posted once, when its entries balance and its day is after the day the
 -- books are closed through. A posted transaction is never changed and never
 -- deleted. A transaction that reverses another has that one's entries with
 -- each debit and credit swapped.
-create or replace function ledger.guardTransaction()
+create or replace function accountingLedger.guardTransaction()
 returns trigger
 language plpgsql
 as $$
@@ -323,7 +323,7 @@ begin
     -- database transaction ends.
     if new.reversesId is not null and not exists (
       select 1
-      from ledger.transactions t
+      from accountingLedger.transactions t
       where t.id = new.reversesId
         and t.status = 'posted'
         and t.reversesId is null
@@ -352,12 +352,12 @@ begin
     return new;
   end if;
 
-  -- The draft is being posted. The share lock on the row of ledger.books
+  -- The draft is being posted. The share lock on the row of accountingLedger.books
   -- makes a close of the books wait for this database transaction, and this
   -- one wait for a close that has not committed yet.
   select b.closedThroughOn
   into closed
-  from ledger.books b
+  from accountingLedger.books b
   for share;
 
   if new.postedOn <= closed then
@@ -370,7 +370,7 @@ begin
     coalesce(sum(e.creditCents), 0),
     count(*) filter (where e.debitCents = 0 and e.creditCents = 0)
   into debits, credits, blank
-  from ledger.entries e
+  from accountingLedger.entries e
   where e.transactionId = new.id;
 
   if debits <> credits or debits = 0 then
@@ -386,20 +386,20 @@ begin
   if new.reversesId is not null and (
     exists (
       select e.accountId, e.debitCents, e.creditCents
-      from ledger.entries e
+      from accountingLedger.entries e
       where e.transactionId = new.id
       except all
       select e.accountId, e.creditCents, e.debitCents
-      from ledger.entries e
+      from accountingLedger.entries e
       where e.transactionId = new.reversesId
     )
     or exists (
       select e.accountId, e.creditCents, e.debitCents
-      from ledger.entries e
+      from accountingLedger.entries e
       where e.transactionId = new.reversesId
       except all
       select e.accountId, e.debitCents, e.creditCents
-      from ledger.entries e
+      from accountingLedger.entries e
       where e.transactionId = new.id
     )
   ) then
@@ -412,22 +412,22 @@ end;
 $$;
 
 create or replace trigger transactionsGuard
-  before insert or update or delete on ledger.transactions
-  for each row execute function ledger.guardTransaction();
+  before insert or update or delete on accountingLedger.transactions
+  for each row execute function accountingLedger.guardTransaction();
 
 -- Entries are written only while their transaction is a draft, and an entry
 -- stays in the transaction it was written to. The share lock on the
 -- transaction makes a posting of it wait for this write, and this write wait
 -- for a posting that has not committed yet. A delete finds no transaction
 -- when the draft itself is being deleted, and is allowed.
-create or replace function ledger.guardEntry()
+create or replace function accountingLedger.guardEntry()
 returns trigger
 language plpgsql
 as $$
 declare
   parentId uuid;
   postedReference text;
-  parentStatus ledger.transactionStatus;
+  parentStatus accountingLedger.transactionStatus;
 begin
   if tg_op = 'UPDATE' and (new.transactionId <> old.transactionId or new.id <> old.id) then
     raise exception 'An entry stays in its transaction and keeps its id.'
@@ -446,7 +446,7 @@ begin
   into
     postedReference,
     parentStatus
-  from ledger.transactions t
+  from accountingLedger.transactions t
   where t.id = parentId
   for share;
 
@@ -464,11 +464,11 @@ end;
 $$;
 
 create or replace trigger entriesGuard
-  before insert or update or delete on ledger.entries
-  for each row execute function ledger.guardEntry();
+  before insert or update or delete on accountingLedger.entries
+  for each row execute function accountingLedger.guardEntry();
 
 -- truncate skips the row triggers above, so it is refused.
-create or replace function ledger.refuseTruncate()
+create or replace function accountingLedger.refuseTruncate()
 returns trigger
 language plpgsql
 as $$
@@ -479,17 +479,17 @@ end;
 $$;
 
 create or replace trigger transactionsNotTruncated
-  before truncate on ledger.transactions
-  for each statement execute function ledger.refuseTruncate();
+  before truncate on accountingLedger.transactions
+  for each statement execute function accountingLedger.refuseTruncate();
 
 create or replace trigger entriesNotTruncated
-  before truncate on ledger.entries
-  for each statement execute function ledger.refuseTruncate();
+  before truncate on accountingLedger.entries
+  for each statement execute function accountingLedger.refuseTruncate();
 
 -- Refuses a posted transaction whose debits and credits differ, or that has
 -- no amount. It runs for each written entry and for each transaction whose
 -- status was written, and looks at the transaction as it is at commit.
-create or replace function ledger.checkBalanced()
+create or replace function accountingLedger.checkBalanced()
 returns trigger
 language plpgsql
 as $$
@@ -509,12 +509,12 @@ begin
 
   select t.reference
   into unbalanced
-  from ledger.transactions t
+  from accountingLedger.transactions t
   where t.id = any(checked)
     and t.status = 'posted'
     and not exists (
       select 1
-      from ledger.entries e
+      from accountingLedger.entries e
       where e.transactionId = t.id
       having sum(e.debitCents) = sum(e.creditCents)
         and sum(e.debitCents) > 0
@@ -537,9 +537,9 @@ $$;
 do $$
 begin
   create constraint trigger entriesBalanced
-    after insert or update or delete on ledger.entries
+    after insert or update or delete on accountingLedger.entries
     deferrable initially deferred
-    for each row execute function ledger.checkBalanced();
+    for each row execute function accountingLedger.checkBalanced();
 exception
   when duplicate_object then null;
 end;
@@ -548,34 +548,34 @@ $$;
 do $$
 begin
   create constraint trigger transactionsBalanced
-    after insert or update of status on ledger.transactions
+    after insert or update of status on accountingLedger.transactions
     deferrable initially deferred
-    for each row execute function ledger.checkBalanced();
+    for each row execute function accountingLedger.checkBalanced();
 exception
   when duplicate_object then null;
 end;
 $$;
 
-create table if not exists ledger.rules (
+create table if not exists accountingLedger.rules (
   id uuid primary key default uuidGenerateV7(),
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
 
   -- The text looked for in a description, compared without regard to case.
   pattern text not null check (pattern <> ''),
-  kind ledger.ruleKind not null default 'contains',
-  accountId uuid not null references ledger.accounts (id) on delete restrict
+  kind accountingLedger.ruleKind not null default 'contains',
+  accountId uuid not null references accountingLedger.accounts (id) on delete restrict
 );
 
-create unique index if not exists rulesPattern on ledger.rules (lower(pattern));
+create unique index if not exists rulesPattern on accountingLedger.rules (lower(pattern));
 
-create index if not exists rulesAccountId on ledger.rules (accountId);
+create index if not exists rulesAccountId on accountingLedger.rules (accountId);
 
 create or replace trigger rulesTouchUpdatedAt
-  before update on ledger.rules
-  for each row execute function ledger.touchUpdatedAt();
+  before update on accountingLedger.rules
+  for each row execute function accountingLedger.touchUpdatedAt();
 
-create table if not exists ledger.imports (
+create table if not exists accountingLedger.imports (
   id uuid primary key default uuidGenerateV7(),
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
@@ -596,12 +596,12 @@ create table if not exists ledger.imports (
   amountCents bigint not null check (amountCents <> 0),
 
   -- The ledger account of the bank account the money left or arrived in.
-  cashAccountId uuid not null references ledger.accounts (id) on delete restrict,
-  status ledger.importStatus not null default 'pending',
+  cashAccountId uuid not null references accountingLedger.accounts (id) on delete restrict,
+  status accountingLedger.importStatus not null default 'pending',
 
   -- The suggested account while the import waits, and the account it was
   -- posted to after that.
-  accountId uuid references ledger.accounts (id) on delete restrict,
+  accountId uuid references accountingLedger.accounts (id) on delete restrict,
 
   -- How sure the classify hook was, from 0 to 1, and why. Both are null when
   -- the hook gave none.
@@ -612,8 +612,8 @@ create table if not exists ledger.imports (
   -- approves it.
   newAccountCode text check (newAccountCode <> ''),
   newAccountName text check (newAccountName <> ''),
-  newAccountKind ledger.accountKind,
-  transactionId uuid references ledger.transactions (id) on delete restrict,
+  newAccountKind accountingLedger.accountKind,
+  transactionId uuid references accountingLedger.transactions (id) on delete restrict,
 
   constraint importsSource unique (source, sourceId),
 
@@ -628,18 +628,18 @@ create table if not exists ledger.imports (
   constraint importsPostedAccount check (status <> 'posted' or accountId is not null)
 );
 
-create index if not exists importsWaiting on ledger.imports (status, postedOn, createdAt);
+create index if not exists importsWaiting on accountingLedger.imports (status, postedOn, createdAt);
 
-create index if not exists importsCashAccountId on ledger.imports (cashAccountId);
+create index if not exists importsCashAccountId on accountingLedger.imports (cashAccountId);
 
-create index if not exists importsAccountId on ledger.imports (accountId);
+create index if not exists importsAccountId on accountingLedger.imports (accountId);
 
 -- A ledger transaction is the posting of one import at most.
-create unique index if not exists importsTransactionId on ledger.imports (transactionId);
+create unique index if not exists importsTransactionId on accountingLedger.imports (transactionId);
 
 create or replace trigger importsTouchUpdatedAt
-  before update on ledger.imports
-  for each row execute function ledger.touchUpdatedAt();
+  before update on accountingLedger.imports
+  for each row execute function accountingLedger.touchUpdatedAt();
 
 -- Holds the life of an import. Its source, sourceId and cash account never
 -- change. An import is marked posted only with a posted transaction that
@@ -649,7 +649,7 @@ create or replace trigger importsTouchUpdatedAt
 -- corrected day and amount with a new transaction, or is withdrawn. A
 -- posted import is never deleted, and a withdrawn one is never changed or
 -- deleted.
-create or replace function ledger.guardImport()
+create or replace function accountingLedger.guardImport()
 returns trigger
 language plpgsql
 as $$
@@ -679,7 +679,7 @@ begin
     new.transactionId is not distinct from old.transactionId
     or not exists (
       select 1
-      from ledger.transactions reversal
+      from accountingLedger.transactions reversal
       where reversal.reversesId = old.transactionId
         and reversal.status = 'posted'
     )
@@ -700,8 +700,8 @@ begin
 
   if new.status = 'posted' and not exists (
     select 1
-    from ledger.transactions t
-    join ledger.entries e on e.transactionId = t.id
+    from accountingLedger.transactions t
+    join accountingLedger.entries e on e.transactionId = t.id
     where t.id = new.transactionId
       and t.status = 'posted'
       and (
@@ -710,7 +710,7 @@ begin
       )
       and not exists (
         select 1
-        from ledger.transactions reversal
+        from accountingLedger.transactions reversal
         where reversal.reversesId = t.id
       )
       and e.accountId = new.cashAccountId
@@ -726,5 +726,5 @@ end;
 $$;
 
 create or replace trigger importsGuard
-  before insert or update or delete on ledger.imports
-  for each row execute function ledger.guardImport();
+  before insert or update or delete on accountingLedger.imports
+  for each row execute function accountingLedger.guardImport();

@@ -1,5 +1,5 @@
 import { Sql, ValidationError, db, sql } from "@elements/app";
-import { authorize, ledgerHooks } from "./configure";
+import { authorize, accountingLedgerHooks } from "./configure";
 import {
   ACCOUNT_KINDS,
   Account,
@@ -12,7 +12,7 @@ import {
   ImportState,
   ImportStatus,
   ImportedTransaction,
-  LedgerAction,
+  AccountingLedgerAction,
   NewAccount,
   PendingImport,
   Rule,
@@ -62,8 +62,8 @@ function importRows(filter: Sql): Sql {
         )
       end as newAccount,
       i.transactionId
-    from ledger.imports i
-    join ledger.accounts cash on cash.id = i.cashAccountId
+    from accountingLedger.imports i
+    join accountingLedger.accounts cash on cash.id = i.cashAccountId
     ${filter}
   `;
 }
@@ -80,7 +80,7 @@ export function listRules(): Rule[] {
       pattern,
       kind,
       accountId
-    from ledger.rules
+    from accountingLedger.rules
     order by
       lower(pattern),
       id
@@ -120,7 +120,7 @@ function shownPage(page: number, total: number, pageSize: number): number {
 export function listRulesPage(page: number = 1): RulePage {
   const total = db.query<{ count: number }>`
     select count(*)::int as count
-    from ledger.rules
+    from accountingLedger.rules
   `.firstOrThrow().count;
 
   const shown = shownPage(page, total, RULES_PAGE);
@@ -131,7 +131,7 @@ export function listRulesPage(page: number = 1): RulePage {
       pattern,
       kind,
       accountId
-    from ledger.rules
+    from accountingLedger.rules
     order by
       lower(pattern),
       id
@@ -156,9 +156,9 @@ export function matchRule(description: string): Rule | undefined {
       pattern,
       kind,
       accountId
-    from ledger.rules
-    where (kind = ${RuleKind.Contains}::ledger.ruleKind and position(lower(pattern) in lower(${description})) > 0)
-      or (kind = ${RuleKind.Exact}::ledger.ruleKind and lower(pattern) = lower(${description}))
+    from accountingLedger.rules
+    where (kind = ${RuleKind.Contains}::accountingLedger.ruleKind and position(lower(pattern) in lower(${description})) > 0)
+      or (kind = ${RuleKind.Exact}::accountingLedger.ruleKind and lower(pattern) = lower(${description}))
     order by
       length(pattern) desc,
       createdAt,
@@ -183,10 +183,10 @@ function writeRule(rule: SavedRule): Rule {
 
   if (rule.id) {
     return db.query<Rule>`
-      update ledger.rules
+      update accountingLedger.rules
       set
         pattern = ${pattern},
-        kind = ${kind}::ledger.ruleKind,
+        kind = ${kind}::accountingLedger.ruleKind,
         accountId = ${rule.accountId}
       where id = ${rule.id}
       returning
@@ -198,13 +198,13 @@ function writeRule(rule: SavedRule): Rule {
   }
 
   return db.query<Rule>`
-    insert into ledger.rules (
+    insert into accountingLedger.rules (
       pattern,
       kind,
       accountId
     ) values (
       ${pattern},
-      ${kind}::ledger.ruleKind,
+      ${kind}::accountingLedger.ruleKind,
       ${rule.accountId}
     )
     on conflict (lower(pattern)) do update
@@ -264,7 +264,7 @@ export function addRules(rules: NewRule[]): number {
  * @rpc
  */
 export function saveRule(rule: SavedRule): Rule {
-  authorize(LedgerAction.ManageRules);
+  authorize(AccountingLedgerAction.ManageRules);
 
   return writeRule(rule);
 }
@@ -275,10 +275,10 @@ export function saveRule(rule: SavedRule): Rule {
  * @rpc
  */
 export function deleteRule(id: string): void {
-  authorize(LedgerAction.ManageRules);
+  authorize(AccountingLedgerAction.ManageRules);
 
   db.query`
-    delete from ledger.rules
+    delete from accountingLedger.rules
     where id = ${id}
   `;
 }
@@ -322,7 +322,7 @@ function store(transaction: ImportedTransaction): ImportRow | undefined {
   const cash = checkImported(transaction);
 
   const stored = db.query<{ id: string }>`
-    insert into ledger.imports (
+    insert into accountingLedger.imports (
       source,
       sourceId,
       postedOn,
@@ -391,9 +391,9 @@ function postImport(row: ImportRow, account: Account, correctionOf: string = "")
   });
 
   db.query`
-    update ledger.imports
+    update accountingLedger.imports
     set
-      status = ${ImportStatus.Posted}::ledger.importStatus,
+      status = ${ImportStatus.Posted}::accountingLedger.importStatus,
       postedOn = ${row.postedOn}::date,
       description = ${row.description},
       amountCents = ${row.amountCents},
@@ -453,7 +453,7 @@ export function findImport(source: string, sourceId: string): ImportState | unde
 function referenceOf(transactionId: string): string {
   return db.query<{ reference: string }>`
     select reference
-    from ledger.transactions
+    from accountingLedger.transactions
     where id = ${transactionId}
   `.firstOrThrow().reference;
 }
@@ -502,7 +502,7 @@ export function correctImport(source: string, sourceId: string, change: ImportCh
 
     if (row.status !== ImportStatus.Posted || row.transactionId === null) {
       db.query`
-        update ledger.imports
+        update accountingLedger.imports
         set
           postedOn = ${corrected.postedOn}::date,
           description = ${corrected.description},
@@ -553,9 +553,9 @@ export function withdrawImport(source: string, sourceId: string): ImportState {
     }
 
     db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set
-        status = ${ImportStatus.Withdrawn}::ledger.importStatus,
+        status = ${ImportStatus.Withdrawn}::accountingLedger.importStatus,
         transactionId = null
       where id = ${row.id}
     `;
@@ -602,10 +602,10 @@ export async function askClassifyAsync(
   transaction: ImportedTransaction,
   accounts: Account[],
 ): Promise<Classification> {
-  const classify = ledgerHooks().classify;
+  const classify = accountingLedgerHooks().classify;
 
   if (!classify) {
-    throw new Error("No classify hook was passed to ledger.configure().");
+    throw new Error("No classify hook was passed to accountingLedger.configure().");
   }
 
   return await classify(transaction, accounts);
@@ -652,7 +652,7 @@ function classifyStored(row: StoredImport & { id: string }, accounts: Account[])
   let reason: string | null = null;
   let newAccount: NewAccount | null = null;
 
-  if (ledgerHooks().classify) {
+  if (accountingLedgerHooks().classify) {
     try {
       const transaction: ImportedTransaction = {
         source: row.source,
@@ -679,17 +679,17 @@ function classifyStored(row: StoredImport & { id: string }, accounts: Account[])
   }
 
   db.query`
-    update ledger.imports
+    update accountingLedger.imports
     set
-      status = ${ImportStatus.Review}::ledger.importStatus,
+      status = ${ImportStatus.Review}::accountingLedger.importStatus,
       accountId = ${accountId},
       confidence = ${confidence},
       reason = ${reason},
       newAccountCode = ${newAccount?.code ?? null},
       newAccountName = ${newAccount?.name ?? null},
-      newAccountKind = ${newAccount?.kind ?? null}::ledger.accountKind
+      newAccountKind = ${newAccount?.kind ?? null}::accountingLedger.accountKind
     where id = ${row.id}
-      and status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
+      and status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
   `;
 }
 
@@ -766,7 +766,7 @@ export function importTransactions(
  */
 export function classifyPending(limit: number = 50): number {
   const pending = importRows(sql`
-    where i.status = ${ImportStatus.Pending}::ledger.importStatus
+    where i.status = ${ImportStatus.Pending}::accountingLedger.importStatus
     order by
       i.createdAt,
       i.id
@@ -811,7 +811,7 @@ export function classifyPending(limit: number = 50): number {
 export function listPendingImports(limit?: number, offset: number = 0): PendingImport[] {
   // With no limit given, every row is returned: "limit null" is no limit.
   const waiting = importRows(sql`
-    where i.status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
+    where i.status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
     order by
       i.postedOn,
       i.createdAt,
@@ -862,8 +862,8 @@ export function listPendingImportsPage(page: number = 1): PendingImportPage {
 export function countPendingImports(): number {
   return db.query<{ count: number }>`
     select count(*)::int as count
-    from ledger.imports
-    where status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
+    from accountingLedger.imports
+    where status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
   `.firstOrThrow().count;
 }
 
@@ -879,8 +879,8 @@ export function countPendingImports(): number {
 export function unpostedImportCents(): number {
   return db.query<{ cents: number }>`
     select coalesce(sum(amountCents), 0)::float8 as cents
-    from ledger.imports
-    where status in (${ImportStatus.Pending}::ledger.importStatus, ${ImportStatus.Review}::ledger.importStatus)
+    from accountingLedger.imports
+    where status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
   `.firstOrThrow().cents;
 }
 
@@ -965,7 +965,7 @@ function approve(importId: string, approval: Approval): Approved {
  * @rpc
  */
 export function approveImport(importId: string, approval: Approval = {}): Approved {
-  authorize(LedgerAction.Approve);
+  authorize(AccountingLedgerAction.Approve);
 
   return approve(importId, approval);
 }
@@ -985,7 +985,7 @@ function approveSuggested(rows: { id: string }[]): Approved[] {
  * @rpc
  */
 export function approveImports(importIds: string[]): Approved[] {
-  authorize(LedgerAction.Approve);
+  authorize(AccountingLedgerAction.Approve);
 
   if (importIds.length === 0) {
     return [];
@@ -993,9 +993,9 @@ export function approveImports(importIds: string[]): Approved[] {
 
   const rows = db.query<{ id: string }>`
     select id
-    from ledger.imports
+    from accountingLedger.imports
     where id = any(${importIds}::uuid[])
-      and status = ${ImportStatus.Review}::ledger.importStatus
+      and status = ${ImportStatus.Review}::accountingLedger.importStatus
       and accountId is not null
       and newAccountCode is null
     order by
@@ -1015,12 +1015,12 @@ export function approveImports(importIds: string[]): Approved[] {
  * @rpc
  */
 export function approveAtOrAbove(confidence: number): Approved[] {
-  authorize(LedgerAction.Approve);
+  authorize(AccountingLedgerAction.Approve);
 
   const rows = db.query<{ id: string }>`
     select id
-    from ledger.imports
-    where status = ${ImportStatus.Review}::ledger.importStatus
+    from accountingLedger.imports
+    where status = ${ImportStatus.Review}::accountingLedger.importStatus
       and accountId is not null
       and newAccountCode is null
       and confidence >= ${confidence}

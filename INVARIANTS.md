@@ -188,8 +188,8 @@ Every transaction has its own reference, the reference never changes, and
 a number that a rolled back or deleted transaction drew is not given again.
 
 - Database: the unique constraint `transactionsReference`, the sequence
-  `ledger.transactionNumbers` (a sequence does not roll back),
-  `ledger.referenceOf`, and `transactionsGuard`.
+  `accountingLedger.transactionNumbers` (a sequence does not roll back),
+  `accountingLedger.referenceOf`, and `transactionsGuard`.
 - Tests: `integrity.test.ts` "9: a reference is unique, cannot change, and
   is not given again after a rollback or a deleted draft", "9: references
   stay distinct past ten thousand transactions". `verify()`: `references`.
@@ -219,7 +219,7 @@ the error as its reason.
   source, two reversals of one transaction and two imports of one record.
   `entriesGuard` takes a share lock on the transaction, so a posting and an
   edit of the same draft wait for each other. `transactionsGuard` takes a
-  share lock on the row of `ledger.books`, so a posting and a close of the
+  share lock on the row of `accountingLedger.books`, so a posting and a close of the
   books wait for each other. `accountsGuard` locks the account row.
 - Code: `approveImport`, `classifyPending`, `correctImport` and
   `withdrawImport` read the import `for update`.
@@ -231,7 +231,7 @@ the error as its reason.
 
 ## 12. Nothing changes in a closed period
 
-`ledger.books` has one row with `closedThroughOn`. No transaction dated on
+`accountingLedger.books` has one row with `closedThroughOn`. No transaction dated on
 or before that day can be posted, and a posted transaction never changes
 (invariant 3), so the balances and statements of a closed period stay as
 they are. The day moves forward with `closeBooks` and back only with
@@ -273,7 +273,7 @@ runs.
 
 - `transactionsGuard` runs once for the insert of the draft (no query) and
   once when the draft is marked posted: one read of the row of
-  `ledger.books` with a share lock, and one sum over the draft's entries by
+  `accountingLedger.books` with a share lock, and one sum over the draft's entries by
   the index `entriesTransactionId`. A reversal adds two comparisons of its
   entries with the entries of the transaction it names.
 - `entriesGuard` runs once for each entry written: one read of the entry's
@@ -301,7 +301,7 @@ statement sums, the first day of a period counted twice, `<` for `<=` in
 `post`, the sign of an import flipped, a reversal that copies the wrong
 side, the posted transaction trigger made to allow updates, `authorize`
 made not to wait for its hook, the row lock taken out of an approval, out
-of the entry trigger, out of the posting's read of `ledger.books` and out
+of the entry trigger, out of the posting's read of `accountingLedger.books` and out
 of the account trigger, the old filter that dropped a bad line put back in
 `post`, references cut to four digits, the account trigger and the import trigger
 made to refuse nothing, the commit check made to raise nothing, a journal

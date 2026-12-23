@@ -53,7 +53,7 @@ test("journal", () => {
 
     const count = db.query<{ count: number }>`
       select count(*)
-      from ledger.transactions
+      from accountingLedger.transactions
       where id = ${transactionId}
     `.firstOrThrow().count;
 
@@ -116,7 +116,7 @@ test("journal", () => {
       select
         memo,
         postedOn::text as postedOn
-      from ledger.transactions
+      from accountingLedger.transactions
       where id = ${transactionId}
     `.firstOrThrow();
 
@@ -135,7 +135,7 @@ test("journal", () => {
 
     const kept = db.query<{ reference: string }>`
       select reference
-      from ledger.transactions
+      from accountingLedger.transactions
       where id = ${transactionId}
     `.firstOrThrow();
 

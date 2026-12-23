@@ -9,7 +9,7 @@ import {
   JournalLine,
   JournalTotals,
   JournalWindow,
-  LedgerAction,
+  AccountingLedgerAction,
   NewAccount,
   PostedLine,
   Posting,
@@ -30,7 +30,7 @@ export function listAccounts(): Account[] {
       code,
       name,
       kind
-    from ledger.accounts
+    from accountingLedger.accounts
     order by code
   `.all();
 }
@@ -47,7 +47,7 @@ export function findAccount(code: string): Account {
       code,
       name,
       kind
-    from ledger.accounts
+    from accountingLedger.accounts
     where code = ${code}
   `.firstOrThrow(`No account has the code ${code}.`);
 }
@@ -64,7 +64,7 @@ export function findAccountById(id: string): Account {
       code,
       name,
       kind
-    from ledger.accounts
+    from accountingLedger.accounts
     where id = ${id}
   `.firstOrThrow("No account has that id.");
 }
@@ -80,14 +80,14 @@ export function addAccounts(accounts: NewAccount[]): void {
   db.tx(() => {
     for (const account of accounts) {
       db.query`
-        insert into ledger.accounts (
+        insert into accountingLedger.accounts (
           code,
           name,
           kind
         ) values (
           ${account.code},
           ${account.name},
-          ${account.kind}::ledger.accountKind
+          ${account.kind}::accountingLedger.accountKind
         )
         on conflict (code) do update
         set
@@ -122,7 +122,7 @@ function accountIdsByCode(codes: string[]): Map<string, string> {
     select
       id,
       code
-    from ledger.accounts
+    from accountingLedger.accounts
     where code = any(${codes}::text[])
   `.all();
 
@@ -145,7 +145,7 @@ interface NewEntry extends Sides {
 /* Writes the entries of a draft in one statement. */
 function writeEntries(transactionId: string, entries: NewEntry[]): void {
   db.query`
-    insert into ledger.entries (
+    insert into accountingLedger.entries (
       transactionId,
       accountId,
       debitCents,
@@ -169,10 +169,10 @@ function writeEntries(transactionId: string, entries: NewEntry[]): void {
    transaction is not a draft. */
 function markPosted(transactionId: string): boolean {
   const posted = db.query<{ id: string }>`
-    update ledger.transactions
-    set status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    update accountingLedger.transactions
+    set status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
     where id = ${transactionId}
-      and status = ${TransactionStatus.Draft}::ledger.transactionStatus
+      and status = ${TransactionStatus.Draft}::accountingLedger.transactionStatus
     returning id
   `.first();
 
@@ -221,7 +221,7 @@ export function post(posting: Posting): string {
     // The unique source and sourceId decide which of two requests posts.
     // The other waits here until the first commits, and then inserts no row.
     const draft = db.query<{ id: string }>`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         postedOn,
         memo,
         status,
@@ -230,7 +230,7 @@ export function post(posting: Posting): string {
       ) values (
         ${checkedDay(posting.postedOn)}::date,
         ${posting.memo ?? ""},
-        ${TransactionStatus.Draft}::ledger.transactionStatus,
+        ${TransactionStatus.Draft}::accountingLedger.transactionStatus,
         ${source},
         ${sourceId}
       )
@@ -241,7 +241,7 @@ export function post(posting: Posting): string {
     if (!draft) {
       return db.query<{ id: string }>`
         select id
-        from ledger.transactions
+        from accountingLedger.transactions
         where source = ${source}
           and sourceId = ${sourceId}
       `.firstOrThrow("The source was posted by another request that has not finished. Post it again.").id;
@@ -283,16 +283,16 @@ export function accountBalances(): AccountBalance[] {
       count(e.id)::int as entries,
       coalesce(sum(e.debitCents), 0)::float8 as debitCents,
       coalesce(sum(e.creditCents), 0)::float8 as creditCents
-    from ledger.accounts a
+    from accountingLedger.accounts a
     left join (
       select
         posted.id,
         posted.accountId,
         posted.debitCents,
         posted.creditCents
-      from ledger.entries posted
-      join ledger.transactions t on t.id = posted.transactionId
-      where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      from accountingLedger.entries posted
+      join accountingLedger.transactions t on t.id = posted.transactionId
+      where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
     ) e on e.accountId = a.id
     group by a.id
     order by a.code
@@ -337,10 +337,10 @@ export function ledgerBalance(code: string, asOf: string): number {
     select
       coalesce(sum(e.debitCents), 0)::float8 as debitCents,
       coalesce(sum(e.creditCents), 0)::float8 as creditCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
-      and t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn <= ${checkedDay(asOf)}::date
   `.firstOrThrow();
 
@@ -362,9 +362,9 @@ function journalLines(filter: Sql): Sql {
       e.debitCents::float8 as debitCents,
       e.creditCents::float8 as creditCents,
       e.createdAt
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
     ${filter}
     order by
       e.createdAt,
@@ -392,7 +392,7 @@ export function journalEntries(range: Partial<DateRange> = {}): JournalLine[] {
   const to = range.to ? checkedDay(range.to) : "9999-12-31";
 
   const lines = journalLines(sql`
-    where t.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
       and t.postedOn >= ${from}::date
       and t.postedOn <= ${to}::date
   `);
@@ -411,7 +411,7 @@ function containing(text: string): string {
 
 /* The where clause of the posted lines a filter shows, over e, t and a. */
 function postedMatching(filter: JournalFilter): Sql {
-  const conditions = [sql`t.status = ${TransactionStatus.Posted}::ledger.transactionStatus`];
+  const conditions = [sql`t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus`];
 
   if (filter.from !== "") {
     conditions.push(sql`t.postedOn >= ${checkedDay(filter.from)}::date`);
@@ -429,7 +429,7 @@ function postedMatching(filter: JournalFilter): Sql {
 
     conditions.push(sql`(
       a.kind::text = any(${filter.kinds}::text[])
-      or (${cash}::boolean and a.kind = ${AccountKind.Asset}::ledger.accountKind and a.code < '1100')
+      or (${cash}::boolean and a.kind = ${AccountKind.Asset}::accountingLedger.accountKind and a.code < '1100')
     )`);
   }
 
@@ -478,9 +478,9 @@ export function journalWindow(filter: JournalFilter, after: string = ""): Journa
       e.debitCents::float8 as debitCents,
       e.creditCents::float8 as creditCents,
       e.createdAt
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
     ${matching}
     order by
       t.postedOn desc,
@@ -511,9 +511,9 @@ export function journalTotals(filter: JournalFilter): JournalTotals {
       count(distinct e.transactionId)::int as transactions,
       coalesce(sum(e.debitCents), 0)::float8 as debitCents,
       coalesce(sum(e.creditCents), 0)::float8 as creditCents
-    from ledger.entries e
-    join ledger.transactions t on t.id = e.transactionId
-    join ledger.accounts a on a.id = e.accountId
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
     ${postedMatching(filter)}
   `.firstOrThrow();
 }
@@ -530,7 +530,7 @@ export interface JournalPage extends JournalWindow {
  * @rpc
  */
 export function searchJournal(filter: JournalFilter): JournalPage {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
   return { ...journalWindow(filter), totals: journalTotals(filter) };
 }
@@ -542,7 +542,7 @@ export function searchJournal(filter: JournalFilter): JournalPage {
  * @rpc
  */
 export function moreJournal(filter: JournalFilter, after: string): JournalWindow {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
   return journalWindow(filter, after);
 }
@@ -571,10 +571,10 @@ function transactions(filter: Sql): Sql {
       t.status,
       original.reference as reverses,
       reversal.reference as reversedBy
-    from ledger.transactions t
-    left join ledger.transactions original on original.id = t.reversesId
-    left join ledger.transactions reversal on reversal.reversesId = t.id
-      and reversal.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    from accountingLedger.transactions t
+    left join accountingLedger.transactions original on original.id = t.reversesId
+    left join accountingLedger.transactions reversal on reversal.reversesId = t.id
+      and reversal.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
     ${filter}
   `;
 }
@@ -594,30 +594,30 @@ function transactionById(id: string): Transaction {
  * @rpc
  */
 export function createTransaction(postedOn?: string): string {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   if (postedOn === undefined) {
     return db.query<{ reference: string }>`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         memo,
         status
       ) values (
         '',
-        ${TransactionStatus.Draft}::ledger.transactionStatus
+        ${TransactionStatus.Draft}::accountingLedger.transactionStatus
       )
       returning reference
     `.firstOrThrow().reference;
   }
 
   return db.query<{ reference: string }>`
-    insert into ledger.transactions (
+    insert into accountingLedger.transactions (
       postedOn,
       memo,
       status
     ) values (
       ${checkedDay(postedOn)}::date,
       '',
-      ${TransactionStatus.Draft}::ledger.transactionStatus
+      ${TransactionStatus.Draft}::accountingLedger.transactionStatus
     )
     returning reference
   `.firstOrThrow().reference;
@@ -631,19 +631,19 @@ const POSTED = "A posted transaction cannot be changed. Reverse it instead.";
  * @rpc
  */
 export function saveTransaction(transaction: Transaction): void {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   if (!DAY.test(transaction.postedOn)) {
     throw new ValidationError("Pick a date.");
   }
 
   const saved = db.query<{ id: string }>`
-    update ledger.transactions
+    update accountingLedger.transactions
     set
       postedOn = ${transaction.postedOn}::date,
       memo = ${transaction.memo}
     where id = ${transaction.id}
-      and status = ${TransactionStatus.Draft}::ledger.transactionStatus
+      and status = ${TransactionStatus.Draft}::accountingLedger.transactionStatus
     returning id
   `.first();
 
@@ -657,11 +657,11 @@ export function saveTransaction(transaction: Transaction): void {
 function postDraft(transactionId: string): Transaction {
   return db.tx(() => {
     db.query`
-      delete from ledger.entries e
-      using ledger.transactions t
+      delete from accountingLedger.entries e
+      using accountingLedger.transactions t
       where t.id = e.transactionId
         and t.id = ${transactionId}
-        and t.status = ${TransactionStatus.Draft}::ledger.transactionStatus
+        and t.status = ${TransactionStatus.Draft}::accountingLedger.transactionStatus
         and e.debitCents = 0
         and e.creditCents = 0
     `;
@@ -670,7 +670,7 @@ function postDraft(transactionId: string): Transaction {
       select
         coalesce(sum(debitCents), 0)::float8 as debitCents,
         coalesce(sum(creditCents), 0)::float8 as creditCents
-      from ledger.entries
+      from accountingLedger.entries
       where transactionId = ${transactionId}
     `.firstOrThrow();
 
@@ -701,7 +701,7 @@ function postDraft(transactionId: string): Transaction {
  * @rpc
  */
 export function postTransaction(transactionId: string): Transaction {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   return postDraft(transactionId);
 }
@@ -713,11 +713,11 @@ export function postTransaction(transactionId: string): Transaction {
  * @rpc
  */
 export function discardTransaction(transactionId: string): void {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   const status = db.query<{ status: TransactionStatus }>`
     select status
-    from ledger.transactions
+    from accountingLedger.transactions
     where id = ${transactionId}
   `.first();
 
@@ -726,7 +726,7 @@ export function discardTransaction(transactionId: string): void {
   }
 
   db.query`
-    delete from ledger.transactions
+    delete from accountingLedger.transactions
     where id = ${transactionId}
   `;
 }
@@ -752,7 +752,7 @@ export interface ReverseOptions {
 export function openDay(day: string): string {
   return db.query<{ day: string }>`
     select greatest(${day}::date, coalesce(closedThroughOn + 1, ${day}::date))::text as day
-    from ledger.books
+    from accountingLedger.books
   `.firstOrThrow().day;
 }
 
@@ -784,7 +784,7 @@ export function reverse(transactionId: string, options: ReverseOptions = {}): st
     // The unique reversesId decides which of two requests reverses. The
     // other waits here until the first commits, and then inserts no row.
     const draft = db.query<{ id: string }>`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         postedOn,
         memo,
         status,
@@ -792,7 +792,7 @@ export function reverse(transactionId: string, options: ReverseOptions = {}): st
       ) values (
         ${postedOn}::date,
         ${memo},
-        ${TransactionStatus.Draft}::ledger.transactionStatus,
+        ${TransactionStatus.Draft}::accountingLedger.transactionStatus,
         ${original.id}
       )
       on conflict (reversesId) do nothing
@@ -802,13 +802,13 @@ export function reverse(transactionId: string, options: ReverseOptions = {}): st
     if (!draft) {
       return db.query<{ id: string }>`
         select id
-        from ledger.transactions
+        from accountingLedger.transactions
         where reversesId = ${original.id}
       `.firstOrThrow("The transaction is being reversed by another request. Try again.").id;
     }
 
     db.query`
-      insert into ledger.entries (
+      insert into accountingLedger.entries (
         transactionId,
         accountId,
         debitCents,
@@ -819,7 +819,7 @@ export function reverse(transactionId: string, options: ReverseOptions = {}): st
         e.accountId,
         e.creditCents,
         e.debitCents
-      from ledger.entries e
+      from accountingLedger.entries e
       where e.transactionId = ${original.id}
       order by e.id
     `;
@@ -836,7 +836,7 @@ export function reverse(transactionId: string, options: ReverseOptions = {}): st
  * @rpc
  */
 export function reverseTransaction(transactionId: string): string {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   return transactionById(reverse(transactionId)).reference;
 }
@@ -850,7 +850,7 @@ export function reverseTransaction(transactionId: string): string {
  * @rpc
  */
 export function reenterTransaction(transactionId: string): string {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   return db.tx(() => {
     reverse(transactionId);
@@ -858,14 +858,14 @@ export function reenterTransaction(transactionId: string): string {
     const original = transactionById(transactionId);
 
     const draft = db.query<{ id: string; reference: string }>`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         postedOn,
         memo,
         status
       ) values (
         ${openDay(original.postedOn)}::date,
         ${original.memo},
-        ${TransactionStatus.Draft}::ledger.transactionStatus
+        ${TransactionStatus.Draft}::accountingLedger.transactionStatus
       )
       returning
         id,
@@ -873,7 +873,7 @@ export function reenterTransaction(transactionId: string): string {
     `.firstOrThrow();
 
     db.query`
-      insert into ledger.entries (
+      insert into accountingLedger.entries (
         transactionId,
         accountId,
         debitCents,
@@ -884,7 +884,7 @@ export function reenterTransaction(transactionId: string): string {
         e.accountId,
         e.debitCents,
         e.creditCents
-      from ledger.entries e
+      from accountingLedger.entries e
       where e.transactionId = ${original.id}
       order by e.id
     `;
@@ -902,7 +902,7 @@ export function reenterTransaction(transactionId: string): string {
 export function closedThrough(): string | null {
   return db.query<{ day: string | null }>`
     select closedThroughOn::text as day
-    from ledger.books
+    from accountingLedger.books
   `.firstOrThrow().day;
 }
 
@@ -916,7 +916,7 @@ export function closedThrough(): string | null {
  */
 export function closeBooks(through: string): string {
   db.query`
-    update ledger.books
+    update accountingLedger.books
     set closedThroughOn = ${checkedDay(through)}::date
     where closedThroughOn is null
       or closedThroughOn < ${through}::date
@@ -935,7 +935,7 @@ export function closeBooks(through: string): string {
 export function reopenBooks(through?: string): string | null {
   if (through === undefined) {
     db.query`
-      update ledger.books
+      update accountingLedger.books
       set closedThroughOn = null
     `;
 
@@ -943,7 +943,7 @@ export function reopenBooks(through?: string): string | null {
   }
 
   db.query`
-    update ledger.books
+    update accountingLedger.books
     set closedThroughOn = ${checkedDay(through)}::date
     where closedThroughOn > ${through}::date
   `;
@@ -957,7 +957,7 @@ export function reopenBooks(through?: string): string | null {
  * @rpc
  */
 export function closeBooksThrough(through: string): string {
-  authorize(LedgerAction.Close);
+  authorize(AccountingLedgerAction.Close);
 
   return closeBooks(through);
 }
@@ -968,7 +968,7 @@ export function closeBooksThrough(through: string): string {
  * @rpc
  */
 export function reopenBooksThrough(through?: string): string | null {
-  authorize(LedgerAction.Close);
+  authorize(AccountingLedgerAction.Close);
 
   return reopenBooks(through);
 }
@@ -987,7 +987,7 @@ export interface SavedAccount extends NewAccount {
  * @rpc
  */
 export function saveChart(accounts: NewAccount[]): Account[] {
-  authorize(LedgerAction.ManageAccounts);
+  authorize(AccountingLedgerAction.ManageAccounts);
 
   const codes = new Set<string>();
 
@@ -1028,7 +1028,7 @@ export function saveChart(accounts: NewAccount[]): Account[] {
  * @rpc
  */
 export function saveAccount(account: SavedAccount): Account {
-  authorize(LedgerAction.ManageAccounts);
+  authorize(AccountingLedgerAction.ManageAccounts);
 
   const code = String(account.code ?? "").trim();
   const name = String(account.name ?? "").trim();
@@ -1047,7 +1047,7 @@ export function saveAccount(account: SavedAccount): Account {
 
   const taken = db.query<{ id: string }>`
     select id
-    from ledger.accounts
+    from accountingLedger.accounts
     where code = ${code}
   `.first();
 
@@ -1057,11 +1057,11 @@ export function saveAccount(account: SavedAccount): Account {
 
   if (account.id) {
     return db.query<Account>`
-      update ledger.accounts
+      update accountingLedger.accounts
       set
         code = ${code},
         name = ${name},
-        kind = ${account.kind}::ledger.accountKind
+        kind = ${account.kind}::accountingLedger.accountKind
       where id = ${account.id}
       returning
         id,
@@ -1072,14 +1072,14 @@ export function saveAccount(account: SavedAccount): Account {
   }
 
   return db.query<Account>`
-    insert into ledger.accounts (
+    insert into accountingLedger.accounts (
       code,
       name,
       kind
     ) values (
       ${code},
       ${name},
-      ${account.kind}::ledger.accountKind
+      ${account.kind}::accountingLedger.accountKind
     )
     returning
       id,
@@ -1105,7 +1105,7 @@ function checkedSides(line: Sides): Sides {
 function refusePosted(transactionId: string): void {
   const found = db.query<{ status: TransactionStatus }>`
     select status
-    from ledger.transactions
+    from accountingLedger.transactions
     where id = ${transactionId}
   `.first();
 
@@ -1115,7 +1115,7 @@ function refusePosted(transactionId: string): void {
 }
 
 function insertLine(item: Partial<JournalLine>): JournalLine {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   const line = item as JournalLine;
   const sides = checkedSides(line);
@@ -1127,7 +1127,7 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
     // returns no row for one that exists, so no number is drawn from the
     // sequence for it.
     db.query`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         id,
         postedOn,
         memo,
@@ -1137,16 +1137,16 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
         ${line.transactionId}::uuid,
         ${toDay(line.postedOn)}::date,
         ${line.memo ?? ""},
-        ${TransactionStatus.Draft}::ledger.transactionStatus
+        ${TransactionStatus.Draft}::accountingLedger.transactionStatus
       where not exists (
         select 1
-        from ledger.transactions
+        from accountingLedger.transactions
         where id = ${line.transactionId}
       )
     `;
 
     db.query`
-      insert into ledger.entries (
+      insert into accountingLedger.entries (
         id,
         transactionId,
         accountId,
@@ -1166,7 +1166,7 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
 }
 
 function updateLine(line: JournalLine): JournalLine {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   return db.tx(() => {
     const sides = checkedSides(line);
@@ -1175,14 +1175,14 @@ function updateLine(line: JournalLine): JournalLine {
     // sent.
     const stored = db.query<{ transactionId: string }>`
       select transactionId
-      from ledger.entries
+      from accountingLedger.entries
       where id = ${line.id}
     `.firstOrThrow("No such journal line.");
 
     refusePosted(stored.transactionId);
 
     db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set
         accountId = ${line.accountId},
         debitCents = ${sides.debitCents},
@@ -1191,7 +1191,7 @@ function updateLine(line: JournalLine): JournalLine {
     `;
 
     db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set
         postedOn = ${toDay(line.postedOn)}::date,
         memo = ${line.memo ?? ""}
@@ -1205,12 +1205,12 @@ function updateLine(line: JournalLine): JournalLine {
 /* The draft stays when its last line goes, so it keeps its reference while
    it is being built. */
 function deleteLine(line: JournalLine): void {
-  authorize(LedgerAction.Post);
+  authorize(AccountingLedgerAction.Post);
 
   db.tx(() => {
     const stored = db.query<{ transactionId: string }>`
       select transactionId
-      from ledger.entries
+      from accountingLedger.entries
       where id = ${line.id}
     `.first();
 
@@ -1221,7 +1221,7 @@ function deleteLine(line: JournalLine): void {
     refusePosted(stored.transactionId);
 
     db.query`
-      delete from ledger.entries
+      delete from accountingLedger.entries
       where id = ${line.id}
     `;
   });
@@ -1237,7 +1237,7 @@ function deleteLine(line: JournalLine): void {
  * A page reads posted lines with journalWindow, a page at a time.
  */
 export const journal: LiveTable<JournalLine> = new LiveTable<JournalLine>({
-  table: "ledger.entries",
+  table: "accountingLedger.entries",
 
   select: ({ transactionId, status }) => {
     if (transactionId) {
@@ -1245,7 +1245,7 @@ export const journal: LiveTable<JournalLine> = new LiveTable<JournalLine>({
     }
 
     if (status) {
-      return journalLines(sql`where t.status = ${status}::ledger.transactionStatus`);
+      return journalLines(sql`where t.status = ${status}::accountingLedger.transactionStatus`);
     }
 
     return journalLines(sql``);

@@ -7,19 +7,19 @@ transactions into journal entries. Money is stored as an integer number of cents
 
 ## Tables
 
-The tables are in the `ledger` Postgres schema. The build applies the
+The tables are in the `accountingLedger` Postgres schema. The build applies the
 migrations in `src/migrations/` when the app installs the package.
 
 Every table has `id`, `createdAt` and `updatedAt`.
 
 | Table | Columns |
 |---|---|
-| `ledger.accounts` | The chart of accounts: `code` (four digits, unique), `name`, `kind` (`ledger.accountKind`). |
-| `ledger.books` | One row: `closedThroughOn`, the day the books are closed through, and `closedAt`, when that day was last set. |
-| `ledger.transactions` | One dated event: `postedOn`, `reference` (`TX-0001`, unique), `memo`, `status` (`ledger.transactionStatus`), `source` with `sourceId`, which are both null or both set and unique together, and `reversesId`, the posted transaction this one reverses. |
-| `ledger.entries` | The lines of a transaction: `transactionId` (deleted with a draft), `accountId`, `debitCents`, `creditCents`. An entry is a debit or a credit, and neither is negative. |
-| `ledger.rules` | A description `pattern` (unique without regard to case), its `kind` (`ledger.ruleKind`) and the `accountId` it maps to. |
-| `ledger.imports` | Each imported transaction: `source` and `sourceId` (unique together), `postedOn`, `description`, `amountCents`, `cashAccountId`, `status` (`ledger.importStatus`), the suggested `accountId`, `confidence` and `reason`, the proposed account in `newAccountCode`, `newAccountName` and `newAccountKind` (`ledger.accountKind`), and `transactionId`. |
+| `accountingLedger.accounts` | The chart of accounts: `code` (four digits, unique), `name`, `kind` (`accountingLedger.accountKind`). |
+| `accountingLedger.books` | One row: `closedThroughOn`, the day the books are closed through, and `closedAt`, when that day was last set. |
+| `accountingLedger.transactions` | One dated event: `postedOn`, `reference` (`TX-0001`, unique), `memo`, `status` (`accountingLedger.transactionStatus`), `source` with `sourceId`, which are both null or both set and unique together, and `reversesId`, the posted transaction this one reverses. |
+| `accountingLedger.entries` | The lines of a transaction: `transactionId` (deleted with a draft), `accountId`, `debitCents`, `creditCents`. An entry is a debit or a credit, and neither is negative. |
+| `accountingLedger.rules` | A description `pattern` (unique without regard to case), its `kind` (`accountingLedger.ruleKind`) and the `accountId` it maps to. |
+| `accountingLedger.imports` | Each imported transaction: `source` and `sourceId` (unique together), `postedOn`, `description`, `amountCents`, `cashAccountId`, `status` (`accountingLedger.importStatus`), the suggested `accountId`, `confidence` and `reason`, the proposed account in `newAccountCode`, `newAccountName` and `newAccountKind` (`accountingLedger.accountKind`), and `transactionId`. |
 
 Every reference to an account or a transaction is a foreign key to its `id`.
 An account that has an entry, a rule or an import cannot be deleted, and
@@ -34,10 +34,10 @@ returns the `enum` member, such as `AccountKind.Asset`.
 
 | Postgres type | TypeScript `enum` | Values |
 |---|---|---|
-| `ledger.accountKind` | `AccountKind` | `asset`, `liability`, `equity`, `income`, `cogs`, `expense` |
-| `ledger.transactionStatus` | `TransactionStatus` | `draft`, `posted` |
-| `ledger.ruleKind` | `RuleKind` | `contains`, `exact` |
-| `ledger.importStatus` | `ImportStatus` | `pending`, `review`, `posted`, `withdrawn` |
+| `accountingLedger.accountKind` | `AccountKind` | `asset`, `liability`, `equity`, `income`, `cogs`, `expense` |
+| `accountingLedger.transactionStatus` | `TransactionStatus` | `draft`, `posted` |
+| `accountingLedger.ruleKind` | `RuleKind` | `contains`, `exact` |
+| `accountingLedger.importStatus` | `ImportStatus` | `pending`, `review`, `posted`, `withdrawn` |
 
 `ImportOutcome` (`posted`, `review`, `duplicate`) is the `status` of an
 `ImportResult`. It is not a column.
@@ -151,7 +151,7 @@ the first twenty `ids` that fail, and `milliseconds`. `verify` writes
 nothing. Each check is one query over the posted entries, so the time grows
 in step with the number of entries: 3,000 transactions with 6,000 entries
 take 30 to 80 milliseconds on a development machine. After a bulk load, run
-`analyze` on `ledger.transactions` and `ledger.entries` first, so Postgres
+`analyze` on `accountingLedger.transactions` and `accountingLedger.entries` first, so Postgres
 plans the queries for the size the tables now have.
 
 An app runs it from a daily job and tells a person when a check fails:
@@ -200,15 +200,15 @@ worker and tests. The routes go in `index.ts`, one for each page the app adds (s
 ```ts
 import * as ledger from "@elements/accounting-ledger";
 
-ledger.configure(config.ledger, {
+ledger.configure(config.accountingLedger, {
   authorize: (action) => {
     switch (action) {
-      case ledger.LedgerAction.Read:
+      case ledger.AccountingLedgerAction.Read:
         requireStaff();
         break;
 
-      case ledger.LedgerAction.Post:
-      case ledger.LedgerAction.Approve:
+      case ledger.AccountingLedgerAction.Post:
+      case ledger.AccountingLedgerAction.Approve:
         requireBookkeeper();
         break;
 
@@ -227,7 +227,7 @@ ledger.configure(config.ledger, {
 ```
 
 ```jsoc config.jsoc
-ledger: {
+accountingLedger: {
   path: "/ledger",
 },
 ```
@@ -235,14 +235,14 @@ ledger: {
 ## configure
 
 ```ts
-function configure(opts?: LedgerOptions, hooks?: LedgerHooks): void;
+function configure(opts?: AccountingLedgerOptions, hooks?: AccountingLedgerHooks): void;
 
-interface LedgerOptions {
+interface AccountingLedgerOptions {
   path?: string; // the path the app routes the ledger's pages under, "/ledger" by default
 }
 
-interface LedgerHooks {
-  authorize?: (action: LedgerAction) => boolean | Promise<boolean>;
+interface AccountingLedgerHooks {
+  authorize?: (action: AccountingLedgerAction) => boolean | Promise<boolean>;
 
   classify?: (
     transaction: ImportedTransaction,
@@ -258,17 +258,17 @@ interface LedgerHooks {
   unchanged, so a hook can throw `AuthError` to send a signed-out person to
   sign in. `authorize` may return a promise, and the ledger waits for it.
   Every page function, every `@rpc` function and every write to the
-  `journal` LiveTable calls `authorize` first, with the `LedgerAction` it
+  `journal` LiveTable calls `authorize` first, with the `AccountingLedgerAction` it
   performs. The `switch` in the example above gives each action its own
   check. A hook written with no parameter applies one check to every action.
 - `classify` returns the account an imported transaction belongs to. The
   ledger calls `classify` only for a transaction that no saved rule matches.
   `classify` may return a promise.
 
-`LedgerAction` is an enum exported from `@elements/accounting-ledger` and
+`AccountingLedgerAction` is an enum exported from `@elements/accounting-ledger` and
 `@elements/accounting-ledger/models`.
 
-| `LedgerAction` | Allows | Functions that pass it to `authorize` |
+| `AccountingLedgerAction` | Allows | Functions that pass it to `authorize` |
 |---|---|---|
 | `Read` | Opening the ledger's pages, which read the accounts, the journal, the statements, the imports and the rules. | The `load` function of every page but the books check, `searchJournal`, `moreJournal` |
 | `Post` | Starting a draft, changing it, posting it or deleting it, and reversing a posted transaction. | `createTransaction`, `saveTransaction`, `postTransaction`, `discardTransaction`, `reverseTransaction`, `reenterTransaction`, and the `insert`, `update` and `delete` of the `journal` LiveTable |
@@ -285,7 +285,7 @@ branch for both.
 A browser receives the rows of `journal` only through a view that a page
 function opened with `journal.view({ status })` or
 `journal.view({ transactionId })`, after the page function called
-`authorize(LedgerAction.Read)`. App code that opens a view in its
+`authorize(AccountingLedgerAction.Read)`. App code that opens a view in its
 own route or `@rpc` function checks access in that route or function first.
 The server functions without the `@rpc` build tag, such as `post` and
 `importTransaction`, do not call `authorize`. Browser code cannot call them,
@@ -320,7 +320,7 @@ import that is waiting.
 
 The package has no router and no `<html>` page. Each page is a folder under
 `src/pages` with two files. `index.ts` exports the page's data type and a
-default `load(req, res)` function, which calls `authorize(LedgerAction.Read)`,
+default `load(req, res)` function, which calls `authorize(AccountingLedgerAction.Read)`,
 reads the request and returns the data. `template.ehtml` exports one template
 that takes the data as its `data` attribute and renders the content of the
 page. The app adds a page of its own for each ledger page it uses, with its
@@ -453,7 +453,7 @@ Smaller templates an app can use in its own page:
   `searchJournal` and `moreJournal` are the `@rpc` forms the journal page
   calls.
 - `journal` is the `LiveTable<JournalLine>` the pages write drafts through.
-  Its `insert`, `update` and `delete` call `authorize(LedgerAction.Post)` and
+  Its `insert`, `update` and `delete` call `authorize(AccountingLedgerAction.Post)` and
   refuse a line of a posted transaction.
   `journal.view({ status: TransactionStatus.Draft })` is the lines of the
   drafts and `journal.view({ transactionId })` the lines of one transaction.

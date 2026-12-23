@@ -60,8 +60,8 @@ function stored(transactionId: string): Stored {
       coalesce(sum(e.debitCents), 0)::float8 as debits,
       coalesce(sum(e.creditCents), 0)::float8 as credits,
       count(e.id)::int as entries
-    from ledger.transactions t
-    left join ledger.entries e on e.transactionId = t.id
+    from accountingLedger.transactions t
+    left join accountingLedger.entries e on e.transactionId = t.id
     where t.id = ${transactionId}
     group by t.id
   `.firstOrThrow();
@@ -70,7 +70,7 @@ function stored(transactionId: string): Stored {
 function exists(transactionId: string): boolean {
   return !db.query`
     select 1
-    from ledger.transactions
+    from accountingLedger.transactions
     where id = ${transactionId}
   `.empty();
 }
@@ -78,7 +78,7 @@ function exists(transactionId: string): boolean {
 /* Marks a draft posted by plain SQL. */
 function rawPost(transactionId: string): void {
   db.query`
-    update ledger.transactions
+    update accountingLedger.transactions
     set status = 'posted'
     where id = ${transactionId}
   `;
@@ -135,7 +135,7 @@ test("integrity", () => {
     openLedger(BOOKS);
 
     refusedWith("A new transaction is a draft", () => db.query`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         memo,
         status
       ) values (
@@ -151,7 +151,7 @@ test("integrity", () => {
     const draft = rawDraft("2026-12-02", [["1010", 5000, 0], ["4000", 0, 100]]);
 
     db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set creditCents = 5000
       where transactionId = ${draft}
         and creditCents > 0
@@ -198,7 +198,7 @@ test("integrity", () => {
     const draft = rawDraft("2026-12-02", [["1010", 5000, 0], ["4000", 0, 5000]]);
 
     refusedWith("entries_one_side", () => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set
         debitCents = 5000,
         creditCents = 5000
@@ -206,14 +206,14 @@ test("integrity", () => {
     `);
 
     refusedWith("entries_debit", () => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set debitCents = -1
       where transactionId = ${draft}
         and debitCents > 0
     `);
 
     refusedWith("entries_credit", () => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set creditCents = -1
       where transactionId = ${draft}
         and creditCents > 0
@@ -283,25 +283,25 @@ test("integrity", () => {
     const before = stored(id);
 
     refusedWith("posted and cannot be changed", () => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set postedOn = '2026-11-02'
       where id = ${id}
     `);
 
     refusedWith("posted and cannot be changed", () => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set memo = 'renamed'
       where id = ${id}
     `);
 
     refusedWith("posted and cannot be changed", () => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set status = 'draft'
       where id = ${id}
     `);
 
     refusedWith("posted and cannot be changed", () => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set
         source = 'bank',
         sourceId = 'x'
@@ -317,7 +317,7 @@ test("integrity", () => {
     const id = sale(5000);
 
     refusedWith("posted and cannot be deleted", () => db.query`
-      delete from ledger.transactions
+      delete from accountingLedger.transactions
       where id = ${id}
     `);
 
@@ -332,26 +332,26 @@ test("integrity", () => {
     const other = rawDraft("2026-12-02", []);
 
     refusedWith("entries cannot be added", () => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set debitCents = debitCents + 1
       where transactionId = ${id}
         and debitCents > 0
     `);
 
     refusedWith("entries cannot be added", () => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set accountId = ${idOf("1020")}
       where transactionId = ${id}
         and debitCents > 0
     `);
 
     refusedWith("entries cannot be added", () => db.query`
-      delete from ledger.entries
+      delete from accountingLedger.entries
       where transactionId = ${id}
     `);
 
     refusedWith("entries cannot be added", () => db.query`
-      insert into ledger.entries (
+      insert into accountingLedger.entries (
         transactionId,
         accountId,
         debitCents
@@ -363,7 +363,7 @@ test("integrity", () => {
     `);
 
     refusedWith("stays in its transaction", () => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set transactionId = ${other}
       where transactionId = ${id}
     `);
@@ -380,7 +380,7 @@ test("integrity", () => {
     const draft = rawDraft("2026-12-02", [["1010", 100, 0]]);
 
     throws(() => db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set transactionId = ${id}
       where transactionId = ${draft}
     `);
@@ -394,7 +394,7 @@ test("integrity", () => {
     const draft = rawDraft("2026-12-02", [["1010", 100, 0], ["4000", 0, 70]]);
 
     db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set
         postedOn = '2026-12-05',
         memo = 'renamed'
@@ -402,7 +402,7 @@ test("integrity", () => {
     `;
 
     db.query`
-      update ledger.entries
+      update accountingLedger.entries
       set creditCents = 100
       where transactionId = ${draft}
         and creditCents > 0
@@ -412,7 +412,7 @@ test("integrity", () => {
     equal(stored(draft).credits, 100);
 
     db.query`
-      delete from ledger.transactions
+      delete from accountingLedger.transactions
       where id = ${draft}
     `;
 
@@ -420,7 +420,7 @@ test("integrity", () => {
 
     equal(db.query`
       select 1
-      from ledger.entries
+      from accountingLedger.entries
       where transactionId = ${draft}
     `.empty(), true);
   });
@@ -470,7 +470,7 @@ test("integrity", () => {
     const id = sale(5000);
 
     const wrong = db.query<{ id: string }>`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         postedOn,
         memo,
         status,
@@ -485,7 +485,7 @@ test("integrity", () => {
     `.firstOrThrow().id;
 
     db.query`
-      insert into ledger.entries (
+      insert into accountingLedger.entries (
         transactionId,
         accountId,
         debitCents,
@@ -499,7 +499,7 @@ test("integrity", () => {
 
     // Naming another transaction afterwards is refused too.
     refusedWith("never change", () => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set reversesId = null
       where id = ${wrong}
     `);
@@ -513,7 +513,7 @@ test("integrity", () => {
     const draft = rawDraft("2026-12-02", []);
 
     const reversing = (target: string) => () => db.query`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         memo,
         status,
         reversesId
@@ -550,7 +550,7 @@ test("integrity", () => {
     sale(5000);
 
     throws(() => db.query`
-      delete from ledger.accounts
+      delete from accountingLedger.accounts
       where code = '4000'
     `);
 
@@ -558,7 +558,7 @@ test("integrity", () => {
     rawDraft("2026-12-02", [["6000", 100, 0]]);
 
     throws(() => db.query`
-      delete from ledger.accounts
+      delete from accountingLedger.accounts
       where code = '6000'
     `);
   });
@@ -568,20 +568,20 @@ test("integrity", () => {
     sale(5000);
 
     refusedWith("has entries", () => db.query`
-      update ledger.accounts
+      update accountingLedger.accounts
       set kind = 'liability'
       where code = '1010'
     `);
 
     // 1010 is cash. A code of 1100 or more would make it something else.
     refusedWith("has entries", () => db.query`
-      update ledger.accounts
+      update accountingLedger.accounts
       set code = '1150'
       where code = '1010'
     `);
 
     refusedWith("has entries", () => db.query`
-      update ledger.accounts
+      update accountingLedger.accounts
       set code = '1600'
       where code = '1010'
     `);
@@ -601,7 +601,7 @@ test("integrity", () => {
 
     equal(db.query<{ kind: string }>`
       select kind
-      from ledger.accounts
+      from accountingLedger.accounts
       where code = '2000'
     `.firstOrThrow().kind, AccountKind.Equity);
   });
@@ -636,7 +636,7 @@ test("integrity", () => {
     equal(ledgerBalance("4000", "2026-12-31"), 5000);
 
     refusedWith("transactions_source", () => db.query`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         memo,
         status,
         source,
@@ -650,7 +650,7 @@ test("integrity", () => {
     `);
 
     refusedWith("transactions_source_pair", () => db.query`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         memo,
         status,
         source
@@ -678,20 +678,20 @@ test("integrity", () => {
     const unrelated = sale(5000);
 
     throws(() => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set status = 'posted'
       where id = ${importId}
     `);
 
     refusedWith("imports_posted", () => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set transactionId = ${unrelated}
       where id = ${importId}
     `);
 
     // A posted transaction that is not the import's own is refused.
     refusedWith("posted only with the posted transaction of its source", () => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set
         status = 'posted',
         accountId = ${idOf("6000")},
@@ -712,7 +712,7 @@ test("integrity", () => {
     });
 
     refusedWith("posted only with the posted transaction of its source", () => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set
         status = 'posted',
         accountId = ${idOf("6000")},
@@ -736,19 +736,19 @@ test("integrity", () => {
     const importId = waiting.importId ?? "";
 
     refusedWith("never change", () => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set source = 'other'
       where id = ${importId}
     `);
 
     refusedWith("never change", () => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set cashAccountId = ${idOf("1020")}
       where id = ${importId}
     `);
 
     refusedWith("never change", () => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set sourceId = 'b3'
       where id = ${importId}
     `);
@@ -758,7 +758,7 @@ test("integrity", () => {
     equal(ledgerBalance("6000", "2026-12-31"), 120000);
 
     refusedWith("is posted and cannot be changed", () => db.query`
-      update ledger.imports
+      update accountingLedger.imports
       set
         status = 'review',
         transactionId = null
@@ -766,7 +766,7 @@ test("integrity", () => {
     `);
 
     refusedWith("is posted and cannot be changed", () => db.query`
-      delete from ledger.imports
+      delete from accountingLedger.imports
       where id = ${importId}
     `);
 
@@ -819,7 +819,7 @@ test("integrity", () => {
       select
         status,
         accountId
-      from ledger.imports
+      from accountingLedger.imports
       where id = ${importId}
     `.firstOrThrow();
 
@@ -850,7 +850,7 @@ test("integrity", () => {
 
     equal(db.query<{ name: string }>`
       select name
-      from ledger.accounts
+      from accountingLedger.accounts
       where code = '6210'
     `.firstOrThrow().name, "Travel");
   });
@@ -912,13 +912,13 @@ test("integrity", () => {
     assert(number(third.reference) > number(second.reference), `${third.reference} reuses ${second.reference}`);
 
     refusedWith("never change", () => db.query`
-      update ledger.transactions
+      update accountingLedger.transactions
       set reference = 'TX-0000'
       where id = ${third.id}
     `);
 
     refusedWith("transactions_reference", () => db.query`
-      insert into ledger.transactions (
+      insert into accountingLedger.transactions (
         memo,
         status,
         reference
@@ -932,7 +932,7 @@ test("integrity", () => {
 
   test("9: references stay distinct past ten thousand transactions", () => {
     const references = db.query<{ reference: string }>`
-      select ledger.referenceOf(number) as reference
+      select accountingLedger.referenceOf(number) as reference
       from unnest(array[7, 123, 9999, 10000, 10080, 10081, 10089, 100800, 1234567]::bigint[]) as number
     `.all().map((row) => row.reference);
 
@@ -961,7 +961,7 @@ test("integrity", () => {
 
     // The closed transaction cannot be changed or deleted, like every posted one.
     throws(() => db.query`
-      delete from ledger.transactions
+      delete from accountingLedger.transactions
       where id = ${before}
     `);
 
@@ -1032,10 +1032,10 @@ test("integrity", () => {
   test("12: the books have one row, and it cannot be deleted", () => {
     lockBooks();
 
-    refusedWith("cannot be deleted", () => db.query`delete from ledger.books`);
+    refusedWith("cannot be deleted", () => db.query`delete from accountingLedger.books`);
 
     throws(() => db.query`
-      insert into ledger.books (
+      insert into accountingLedger.books (
         id
       ) values (
         true
@@ -1043,7 +1043,7 @@ test("integrity", () => {
     `);
 
     throws(() => db.query`
-      insert into ledger.books (
+      insert into accountingLedger.books (
         id
       ) values (
         false

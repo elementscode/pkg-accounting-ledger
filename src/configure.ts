@@ -1,10 +1,10 @@
 import { ForbiddenError } from "@elements/app";
-import { Account, Classification, ImportedTransaction, LedgerAction } from "./models";
+import { Account, Classification, ImportedTransaction, AccountingLedgerAction } from "./models";
 
 /**
- * Plain values from the app's config.jsoc, passed as `config.ledger`.
+ * Plain values from the app's config.jsoc, passed as `config.accountingLedger`.
  */
-export interface LedgerOptions {
+export interface AccountingLedgerOptions {
   /** The path the app routes the ledger's pages under. Links in the pages start with it. */
   path?: string;
 }
@@ -13,7 +13,7 @@ export interface LedgerOptions {
  * Functions the app passes to the ledger. A name starting with `on` is an
  * event the ledger reports. A plain verb is a function the app supplies.
  */
-export interface LedgerHooks {
+export interface AccountingLedgerHooks {
   /**
    * Decides whether the current session may take an action in the ledger.
    * It returns true to allow. Anything else refuses: false, no return
@@ -22,7 +22,7 @@ export interface LedgerHooks {
    * with the action it performs. A hook that takes no argument allows or
    * refuses every action alike. It may return a promise.
    */
-  authorize?: (action: LedgerAction) => boolean | Promise<boolean>;
+  authorize?: (action: AccountingLedgerAction) => boolean | Promise<boolean>;
 
   /**
    * Suggests the account an imported transaction belongs to, from the
@@ -37,13 +37,13 @@ export interface LedgerHooks {
   ) => Classification | Promise<Classification>;
 }
 
-const DEFAULTS: Required<LedgerOptions> = {
+const DEFAULTS: Required<AccountingLedgerOptions> = {
   path: "/ledger",
 };
 
-let options: Required<LedgerOptions> = DEFAULTS;
+let options: Required<AccountingLedgerOptions> = DEFAULTS;
 
-let hooks: LedgerHooks = {};
+let hooks: AccountingLedgerHooks = {};
 
 /**
  * Sets the ledger's options and hooks. Call it in the app's setup/packages.ts, which the web
@@ -51,13 +51,13 @@ let hooks: LedgerHooks = {};
  *
  * @server
  */
-export function configure(opts?: LedgerOptions, fns?: LedgerHooks): void {
+export function configure(opts?: AccountingLedgerOptions, fns?: AccountingLedgerHooks): void {
   options = { ...DEFAULTS, ...opts };
   hooks = { ...fns };
 }
 
 /** @server */
-export function ledgerOptions(): Required<LedgerOptions> {
+export function accountingLedgerOptions(): Required<AccountingLedgerOptions> {
   return options;
 }
 
@@ -72,7 +72,7 @@ export function ledgerOptions(): Required<LedgerOptions> {
  * @server
  * @redirect to=authorizeAsync
  */
-export function authorize(action: LedgerAction): void {
+export function authorize(action: AccountingLedgerAction): void {
   throw new Error("@elements/accounting-ledger: authorize() is called through authorizeAsync().");
 }
 
@@ -81,10 +81,10 @@ export function authorize(action: LedgerAction): void {
  *
  * @server
  */
-export async function authorizeAsync(action: LedgerAction): Promise<void> {
+export async function authorizeAsync(action: AccountingLedgerAction): Promise<void> {
   // The one message kept says what an app with no hook has to do.
   if (!hooks.authorize) {
-    throw new ForbiddenError("@elements/accounting-ledger: pass an authorize function to ledger.configure() to allow access.");
+    throw new ForbiddenError("@elements/accounting-ledger: pass an authorize function to accountingLedger.configure() to allow access.");
   }
 
   if ((await hooks.authorize(action)) !== true) {
@@ -93,6 +93,6 @@ export async function authorizeAsync(action: LedgerAction): Promise<void> {
 }
 
 /** @server */
-export function ledgerHooks(): LedgerHooks {
+export function accountingLedgerHooks(): AccountingLedgerHooks {
   return hooks;
 }

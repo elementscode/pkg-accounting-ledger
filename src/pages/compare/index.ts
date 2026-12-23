@@ -8,8 +8,8 @@ import {
   incomeComparisonOf,
   parseCompareSpan,
 } from "../../comparison";
-import { authorize, ledgerOptions } from "../../configure";
-import { CompareChoice, LedgerAction } from "../../models";
+import { authorize, accountingLedgerOptions } from "../../configure";
+import { CompareChoice, AccountingLedgerAction } from "../../models";
 import { accountSumsByMonth, postedSpan } from "../../reports";
 import { listAccounts } from "../../services";
 import { rangeLabel } from "../../statement-rows";
@@ -47,9 +47,9 @@ export interface CompareData {
  * @server
  */
 export default function load(req: Request, res: Response): CompareData {
-  authorize(LedgerAction.Read);
+  authorize(AccountingLedgerAction.Read);
 
-  const path = ledgerOptions().path;
+  const path = accountingLedgerOptions().path;
   const span = parseCompareSpan(req.query.span);
   const here = compareUrl(span, path);
   const whole = postedSpan().period;
