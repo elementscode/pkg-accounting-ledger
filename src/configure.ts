@@ -62,37 +62,32 @@ export function ledgerOptions(): Required<LedgerOptions> {
 }
 
 /**
- * Returns the value of a hook that may be async. A hook the app passes can
- * query the database, and the build then makes it async. The build awaits
- * this call, so the functions that call hooks are written like the rest of
- * the package, without `await`.
- *
- * @redirect to=settleHookAsync
- */
-export function settleHook<T>(value: T | Promise<T>): T {
-  return value as T;
-}
-
-export async function settleHookAsync<T>(value: T | Promise<T>): Promise<T> {
-  return await value;
-}
-
-/**
  * Throws unless the app's `authorize` hook allows the current session to
  * take the action. The ledger decides, and only an answer of true allows:
  * no hook, false, no return value or any other value refuses. An error the
- * hook throws passes through as it is. The hook's answer is waited for, so
- * a hook that reads the user's roles from the database refuses before
- * anything is loaded or written.
+ * hook throws passes through as it is. A call of `authorize(action)` runs
+ * authorizeAsync, which the build awaits, so a hook that reads the user's
+ * roles from the database refuses before anything is loaded or written.
+ *
+ * @server
+ * @redirect to=authorizeAsync
+ */
+export function authorize(action: LedgerAction): void {
+  throw new Error("@elements/ledger: authorize() is called through authorizeAsync().");
+}
+
+/**
+ * Waits for the app's `authorize` hook and throws unless it returned true.
  *
  * @server
  */
-export function authorize(action: LedgerAction): void {
+export async function authorizeAsync(action: LedgerAction): Promise<void> {
+  // The one message kept says what an app with no hook has to do.
   if (!hooks.authorize) {
     throw new ForbiddenError("@elements/ledger: pass an authorize function to ledger.configure() to allow access.");
   }
 
-  if (settleHook(hooks.authorize(action)) !== true) {
+  if ((await hooks.authorize(action)) !== true) {
     throw new ForbiddenError();
   }
 }

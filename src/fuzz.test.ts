@@ -1,6 +1,6 @@
 /** @test timeout=120m */
 
-import { test, equal, db } from "@elements/app";
+import { checkoutDb, test, equal, db } from "@elements/app";
 import { approveImport, correctImport, importTransaction, saveRule, withdrawImport } from "./imports";
 import { AccountKind, ImportOutcome, JournalLine, PostedLine, TransactionStatus } from "./models";
 import { balanceSheet, cashFlow, incomeStatement } from "./reports";
@@ -1026,6 +1026,23 @@ async function runEpisode(seed: number, steps: number): Promise<number> {
   return episode.model.posted.length;
 }
 
+/* Clears away the rows the episodes rolled back. A rolled back row stays in
+   its table until a vacuum removes it, and Postgres vacuums on its own only
+   after a transaction ends. This test is one long transaction, so without
+   this each episode would read past the rows of every episode before it.
+   vacuum cannot run inside a transaction, so it runs on a second
+   connection, and it also tells Postgres how large the tables are. */
+function clearRolledBack(): void {
+  using other = checkoutDb();
+
+  other.query`vacuum (analyze) ledger.entries`;
+  other.query`vacuum (analyze) ledger.transactions`;
+  other.query`vacuum (analyze) ledger.imports`;
+  other.query`vacuum (analyze) ledger.accounts`;
+  other.query`vacuum (analyze) ledger.rules`;
+  other.query`vacuum (analyze) ledger.books`;
+}
+
 test("fuzz", () => {
   test("random operations leave the real ledger equal to the model, with every statement identity", async () => {
     lockBooks();
@@ -1039,6 +1056,11 @@ test("fuzz", () => {
 
       posted += await runEpisode(SEED + number, steps);
       done += steps;
+      clearRolledBack();
+
+      if (number % 50 === 49) {
+        console.log(`ledger fuzz: ${done} of ${OPERATIONS} operations after ${Date.now() - started} ms`);
+      }
     }
 
     console.log(`ledger fuzz: ${done} operations, ${posted} posted transactions, seed ${SEED}, ${Date.now() - started} ms`);
