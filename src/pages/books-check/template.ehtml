@@ -131,7 +131,7 @@ function reopen(data: BooksCheckData, form: Form): void {
           </thead>
           <tbody>
             <tr e:for={check of data.report.checks}>
-              <TableCell>
+              <TableCell wrap>
                 {check.title}
 
                 <p e:if={!check.ok} class="accounting-ledger-books-check-ids">{failing(check)}</p>

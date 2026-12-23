@@ -1,6 +1,16 @@
 @layer reset, tokens, base, components, templates, utilities, overrides;
 
 @layer templates {
+  /* The From and To fields are as wide as a date. A field with a label
+     fills its row unless it is given a width, which put each of the two on
+     a line of its own under the accounts select. On a phone the toolbar
+     lays its filters out in a grid, and each takes its cell. */
+  @media (min-width: 40.0625rem) {
+    .accounting-ledger-journal .accounting-ledger-journal-day {
+      width: 10.5rem;
+    }
+  }
+
   /* Amounts line up digit under digit. */
   .accounting-ledger-journal .data-table-cell[data-type="currency"] {
     font-variant-numeric: tabular-nums lining-nums;

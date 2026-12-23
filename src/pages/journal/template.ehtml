@@ -594,7 +594,7 @@ function emptyText(filter: JournalFilter): string {
           onchange={() => chooseSubject(data.filter, chosen, data.path)}
         />
 
-        <Field label="From" reserveError={false}>
+        <Field label="From" reserveError={false} class="accounting-ledger-journal-day">
           <Input
             type="date"
             name="from"
@@ -603,7 +603,7 @@ function emptyText(filter: JournalFilter): string {
           />
         </Field>
 
-        <Field label="To" reserveError={false}>
+        <Field label="To" reserveError={false} class="accounting-ledger-journal-day">
           <Input
             type="date"
             name="to"
