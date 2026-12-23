@@ -299,7 +299,10 @@ test("verify", async () => {
     const report = verify();
     const took = Date.now() - started;
 
+    const slowest = [...report.checks].sort((a, b) => b.milliseconds - a.milliseconds).slice(0, 3);
+
     console.log(`ledger verify: ${report.transactions} transactions, ${report.entries} entries, ${took} ms`);
+    console.log(`ledger verify slowest: ${slowest.map((check) => `${check.id} ${check.milliseconds} ms`).join(", ")}`);
 
     equal(broken(report), []);
     assert(report.transactions >= 3000, `only ${report.transactions} transactions were checked`);

@@ -17,6 +17,9 @@ export interface VerifyCheck {
 
   /** The ids or references of the first rows that fail, twenty at most. */
   ids: string[];
+
+  /** How long the check took, in milliseconds. */
+  milliseconds: number;
 }
 
 /** The result of checking the books. ok is true when every check passed. */
@@ -35,17 +38,14 @@ export interface VerifyReport {
   checks: VerifyCheck[];
 }
 
-/* A row that fails a check: something a person can look up. */
-interface Failing {
-  id: string;
-}
-
 /* How many failing rows a report names. The count is of all of them. */
 const NAMED = 20;
 
 /* Runs one check. failing is a query that returns a row for each thing that
    breaks the rule, with one text column named id. */
 function check(id: string, title: string, failing: Sql): VerifyCheck {
+  const started = Date.now();
+
   const found = db.query<{ failures: number; ids: string[] | null }>`
     select
       count(*)::int as failures,
@@ -55,7 +55,14 @@ function check(id: string, title: string, failing: Sql): VerifyCheck {
     ) failing
   `.firstOrThrow();
 
-  return { id, title, ok: found.failures === 0, failures: found.failures, ids: found.ids ?? [] };
+  return {
+    id,
+    title,
+    ok: found.failures === 0,
+    failures: found.failures,
+    ids: found.ids ?? [],
+    milliseconds: Date.now() - started,
+  };
 }
 
 /* The triggers and constraints that hold the books, by the name the
@@ -319,6 +326,7 @@ function position(): Position {
    while they ran the comparison is made again. */
 function statementsAgree(): { check: VerifyCheck; position: Position } {
   const title = "The income statement, the balance sheet and the cash flow statement agree with the entries.";
+  const started = Date.now();
 
   for (;;) {
     const before = position();
@@ -361,7 +369,14 @@ function statementsAgree(): { check: VerifyCheck; position: Position } {
 
     if (position().transactions === before.transactions) {
       return {
-        check: { id: "statements", title, ok: ids.length === 0, failures: ids.length, ids },
+        check: {
+          id: "statements",
+          title,
+          ok: ids.length === 0,
+          failures: ids.length,
+          ids,
+          milliseconds: Date.now() - started,
+        },
         position: before,
       };
     }

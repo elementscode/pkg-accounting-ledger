@@ -29,24 +29,18 @@ export function joinTests(): void {
 }
 
 /**
- * Takes the lock a close of the books takes, for the rest of the test. A
- * test that closes or reopens the books calls it first: test files run at
- * the same time, each posting under a share lock on the books, and a test
- * that posted first and closed second could wait on another that did the
- * same.
+ * Runs the rest of the test alone: takes the lock of the tests for itself.
+ * A test that closes or reopens the books calls it as its first statement.
+ * Closing writes the one row of ledger.books that every posting reads under
+ * a share lock, so two tests that post and close beside each other could
+ * each wait on the other. Alone, a test waits on nobody. It must come
+ * before joinTests in the test, since a test that holds the shared lock
+ * cannot wait for the others to let go of it.
  *
  * @server
  */
 export function lockBooks(): void {
-  // The shared lock of the tests comes first, in every test, so that no
-  // two tests take the two locks in opposite orders.
-  joinTests();
-
-  db.query`
-    select 1
-    from ledger.books
-    for update
-  `;
+  db.query`select pg_advisory_xact_lock(${TESTS_LOCK}::bigint)`;
 }
 
 /**
