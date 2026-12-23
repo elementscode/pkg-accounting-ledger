@@ -1,58 +1,21 @@
 import "./style.css";
 import type { CompareData } from "./index";
-import { LiveView } from "@elements/app";
+import { redirect } from "@elements/app";
 import { Card, CardContent } from "@elements/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
-import {
-  CompareSpan,
-  Comparison,
-  balanceComparison,
-  cashComparison,
-  compareUrl,
-  incomeComparison,
-} from "../../comparison";
-import { Account, CompareChoice, JournalLine, postedLines } from "../../models";
-import { periodLabel } from "../../statement-rows";
+import { CompareSpan } from "../../comparison";
 import { ComparisonTable } from "../../templates/comparison-table";
 
-/* How long each column covers, and where the app routes the ledger's
-   pages. */
-interface View extends CompareChoice {
-  path: string;
-}
-
-function lines(journal: LiveView<JournalLine>): JournalLine[] {
-  return postedLines(journal.map((line) => line));
-}
-
-/* The way back to one statement: this page as it is now, at that statement. */
-function backTo(view: View, statement: string): string {
-  return `${compareUrl(view.span, view.path)}#${statement}`;
-}
-
-function income(accounts: Account[], journal: LiveView<JournalLine>, view: View): Comparison {
-  return incomeComparison(accounts, lines(journal), view.span, backTo(view, "income-title"), view.path);
-}
-
-function balance(accounts: Account[], journal: LiveView<JournalLine>, view: View): Comparison {
-  return balanceComparison(accounts, lines(journal), view.span, backTo(view, "balance-title"), view.path);
-}
-
-function cash(accounts: Account[], journal: LiveView<JournalLine>, view: View): Comparison {
-  return cashComparison(accounts, lines(journal), view.span, backTo(view, "cash-title"), view.path);
-}
-
-/* The span is written into the address, so a reload, a shared link and the
-   way back from the journal open the same columns. Pressing the span that is
-   already chosen would leave none chosen, so that press is cancelled. */
-function chooseSpan(view: View, span: string, press: { cancel(): void }): void {
+/* The columns are worked out on the server for one span, so choosing a span
+   opens the page of that span. Pressing the span that is already chosen
+   would leave none chosen, so that press is cancelled. */
+function chooseSpan(data: CompareData, span: string, press: { cancel(): void }): void {
   if (span === "") {
     press.cancel();
     return;
   }
 
-  view.span = span as CompareSpan;
-  history.replaceState(null, "", compareUrl(view.span, view.path));
+  redirect(data.spans[span as CompareSpan]);
 }
 
 /**
@@ -61,24 +24,22 @@ function chooseSpan(view: View, span: string, press: { cancel(): void }): void {
  */
 <Compare (
   data: CompareData,
-  private view: View = { span: data.view.span, path: data.path },
 )>
   <div class="ledger-compare stack is-xl">
     <header class="ledger-compare-header">
       <div class="stack is-xs">
         <p class="eyebrow">Financial statements</p>
         <h1>Compare periods</h1>
-        <p class="lede">{periodLabel(lines(data.journal))}</p>
+        <p class="lede">{data.periodLabel}</p>
       </div>
 
       <ToggleGroup
         type="single"
         variant="outline"
         spacing={0}
-        value={view.span}
+        value={data.view.span}
         label="Length of each column"
-        onValueChange={(span: string, press: { cancel(): void }) =>
-          chooseSpan(view, span, press)}
+        onValueChange={(span: string, press: { cancel(): void }) => chooseSpan(data, span, press)}
       >
         <ToggleGroupItem value="month">Monthly</ToggleGroupItem>
         <ToggleGroupItem value="quarter">Quarterly</ToggleGroupItem>
@@ -87,10 +48,7 @@ function chooseSpan(view: View, span: string, press: { cancel(): void }): void {
 
     <Card title="Income statement" titleId="income-title">
       <CardContent>
-        <ComparisonTable
-          comparison={income(data.accounts, data.journal, view)}
-          label="Income statement"
-        />
+        <ComparisonTable comparison={data.income} label="Income statement" />
       </CardContent>
     </Card>
 
@@ -100,16 +58,13 @@ function chooseSpan(view: View, span: string, press: { cancel(): void }): void {
       description="On the last day of each period."
     >
       <CardContent>
-        <ComparisonTable comparison={balance(data.accounts, data.journal, view)} label="Balance sheet" />
+        <ComparisonTable comparison={data.balance} label="Balance sheet" />
       </CardContent>
     </Card>
 
     <Card title="Cash flow statement" titleId="cash-title">
       <CardContent>
-        <ComparisonTable
-          comparison={cash(data.accounts, data.journal, view)}
-          label="Cash flow statement"
-        />
+        <ComparisonTable comparison={data.cash} label="Cash flow statement" />
       </CardContent>
     </Card>
   </div>

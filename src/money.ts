@@ -1,0 +1,57 @@
+import { toDollars } from "./models";
+
+/* The currency formatters of the ledger. Money is whole cents everywhere it
+   is stored or added up, and these turn cents into the text a page prints.
+   The two chart formatters take dollars, since a chart plots dollars. */
+
+const accounting = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  currencySign: "accounting",
+});
+
+const wholeAccounting = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  currencySign: "accounting",
+  maximumFractionDigits: 0,
+});
+
+const plain = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+const whole = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 0,
+});
+
+const compact = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+});
+
+/** Cents in accounting notation: "$1,234.56", and "($2,245.00)" for a negative amount. */
+export function accountingDollars(cents: number): string {
+  return accounting.format(toDollars(cents));
+}
+
+/** Cents in accounting notation, rounded to whole dollars: "$1,235", "($589,492)". */
+export function wholeAccountingDollars(cents: number): string {
+  return wholeAccounting.format(toDollars(cents));
+}
+
+/** Cents as dollars and cents with a minus sign for a negative amount: "$1,080.00". */
+export function plainDollars(cents: number): string {
+  return plain.format(toDollars(cents));
+}
+
+/** A tick of a chart axis, from dollars: "$12K". */
+export function axisDollars(dollars: number): string {
+  return compact.format(dollars);
+}
+
+/** The value in a chart tooltip, from dollars, rounded to whole dollars: "$1,235". */
+export function tooltipDollars(dollars: unknown): string {
+  return whole.format(Number(dollars));
+}

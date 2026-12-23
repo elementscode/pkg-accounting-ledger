@@ -1,16 +1,37 @@
-import { LiveView, Request, Response } from "@elements/app";
-import { parseCompareSpan } from "../../comparison";
+import { Request, Response } from "@elements/app";
+import {
+  Comparison,
+  balanceComparisonOf,
+  cashComparisonOf,
+  compareUrl,
+  comparedPeriods,
+  incomeComparisonOf,
+  parseCompareSpan,
+} from "../../comparison";
 import { authorize, ledgerOptions } from "../../configure";
-import { Account, CompareChoice, JournalLine, LedgerAction } from "../../models";
-import { journal, listAccounts } from "../../services";
+import { CompareChoice, LedgerAction } from "../../models";
+import { accountSumsByMonth, postedSpan } from "../../reports";
+import { listAccounts } from "../../services";
+import { rangeLabel } from "../../statement-rows";
 
-/** What the compare page shows. path is where the app routes the ledger's pages. */
+/**
+ * What the compare page shows, worked out on the server: each statement
+ * with a column for each period. path is where the app routes the ledger's
+ * pages.
+ */
 export interface CompareData {
   title: string;
   path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
   view: CompareChoice;
+
+  /** The first and the last day with a posted transaction, in words. */
+  periodLabel: string;
+
+  /** The address of the page with a column for each month, and for each quarter. */
+  spans: Record<CompareChoice["span"], string>;
+  income: Comparison;
+  balance: Comparison;
+  cash: Comparison;
 }
 
 /**
@@ -23,11 +44,20 @@ export interface CompareData {
 export default function load(req: Request, res: Response): CompareData {
   authorize(LedgerAction.Read);
 
+  const path = ledgerOptions().path;
+  const span = parseCompareSpan(req.query.span);
+  const here = compareUrl(span, path);
+  const whole = postedSpan().period;
+  const compared = comparedPeriods(listAccounts(), accountSumsByMonth(), whole, span);
+
   return {
     title: "Compare",
-    path: ledgerOptions().path,
-    accounts: listAccounts(),
-    journal: journal.view(),
-    view: { span: parseCompareSpan(req.query.span) },
+    path,
+    view: { span },
+    periodLabel: rangeLabel(whole ?? undefined),
+    spans: { month: compareUrl("month", path), quarter: compareUrl("quarter", path) },
+    income: incomeComparisonOf(compared, `${here}#income-title`, path),
+    balance: balanceComparisonOf(compared, `${here}#balance-title`, path),
+    cash: cashComparisonOf(compared, `${here}#cash-title`, path),
   };
 }

@@ -12,8 +12,4 @@
   .ledger-account-running {
     font-weight: var(--weight-semibold);
   }
-
-  .ledger-account-none {
-    color: var(--ink-soft);
-  }
 }

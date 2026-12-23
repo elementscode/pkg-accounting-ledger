@@ -1,6 +1,7 @@
 import { journalUrl } from "./filter";
-import { Account, JournalLine, toDollars } from "./models";
-import { DateRange, cashHeld, isCash, linesBefore, linesWithin } from "./statements";
+import { Account, JournalLine } from "./models";
+import { wholeAccountingDollars } from "./money";
+import { AccountSums, DateRange, cashHeld, isCash, linesBefore, linesWithin } from "./statements";
 
 /**
  * One place cash came from, or one place it went: an account, the cash it
@@ -38,15 +39,8 @@ export interface CashSumRow {
   total: boolean;
 }
 
-const wholeDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-  maximumFractionDigits: 0,
-});
-
 function money(cents: number): string {
-  return wholeDollars.format(toDollars(cents));
+  return wholeAccountingDollars(cents);
 }
 
 /* The lines of each transaction, by transaction id. */
@@ -114,9 +108,9 @@ function movements(
 export function sourcesAndUses(
   accounts: Account[],
   journal: JournalLine[],
-  range?: DateRange,
-  back: string = "",
-  path: string = "/ledger",
+  range: DateRange | undefined,
+  back: string,
+  path: string,
 ): SourcesAndUses {
   const lines = range ? linesWithin(journal, range) : journal;
   const openingCashCents = range ? cashHeld(accounts, linesBefore(journal, range.from)) : 0;
@@ -146,6 +140,24 @@ export function sourcesAndUses(
     }
   }
 
+  return sourcesAndUsesFrom(accounts, cameFrom, wentTo, openingCashCents, range, back, path);
+}
+
+/**
+ * Where cash came from and where it went, from sums by account id. cameFrom
+ * is the cash each account brought in, and wentTo the cash each took out,
+ * both in cents and more than zero. openingCashCents is the cash held when
+ * the period began.
+ */
+export function sourcesAndUsesFrom(
+  accounts: Account[],
+  cameFrom: AccountSums,
+  wentTo: AccountSums,
+  openingCashCents: number,
+  range: DateRange | undefined,
+  back: string,
+  path: string,
+): SourcesAndUses {
   const largestCents = Math.max(0, ...cameFrom.values(), ...wentTo.values());
   const days: Partial<DateRange> = range ?? {};
   const sources = movements("source", accounts, cameFrom, largestCents, days, back, path);

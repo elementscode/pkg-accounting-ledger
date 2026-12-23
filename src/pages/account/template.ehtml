@@ -1,20 +1,15 @@
 import "./style.css";
 import type { AccountData } from "./index";
-import { LiveView } from "@elements/app";
+import { ButtonLink } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
 import type { ChartConfig } from "@elements/ui/chart";
 import { AreaChart } from "@elements/ui/chart-area";
+import { Empty } from "@elements/ui/empty";
 import { Icon } from "@elements/ui/icon";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import {
-  RegisterRow,
-  accountUrl,
-  balanceByDay,
-  kindName,
-  register,
-  transactionUrl,
-} from "../../accounts";
-import { Account, JournalLine, toDay, toDollars, postedLines } from "../../models";
+import { BalanceOnDay, RegisterEntry, transactionUrl } from "../../accounts";
+import { kindName, toDollars } from "../../models";
+import { accountingDollars, axisDollars, tooltipDollars } from "../../money";
 
 const BALANCE_CHART: ChartConfig = {
   balance: { label: "Balance", color: "var(--chart-1)" },
@@ -25,25 +20,6 @@ const MEDIUM_DAY: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: 
 
 const SHORT_DAY: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", timeZone: "UTC" };
 
-/* Accounting notation: a negative amount is written in parentheses. */
-const accountingDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-});
-
-const wholeDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 0,
-});
-
-const compactDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  notation: "compact",
-});
-
 /** One day of the balance chart. */
 interface BalancePoint {
   day: string;
@@ -51,32 +27,14 @@ interface BalancePoint {
 }
 
 function money(cents: number): string {
-  return accountingDollars.format(toDollars(cents));
+  return accountingDollars(cents);
 }
 
-function axisDollars(value: number): string {
-  return compactDollars.format(value);
+function day(row: RegisterEntry): string {
+  return new Date(row.postedOn).toLocaleDateString("en-US", MEDIUM_DAY);
 }
 
-function tooltipDollars(value: unknown): string {
-  return wholeDollars.format(Number(value));
-}
-
-function day(line: JournalLine): string {
-  return new Date(toDay(line.postedOn)).toLocaleDateString("en-US", MEDIUM_DAY);
-}
-
-function rows(account: Account, journal: LiveView<JournalLine>): RegisterRow[] {
-  return register(account, postedLines(journal.map((line) => line)));
-}
-
-function balance(account: Account, journal: LiveView<JournalLine>): string {
-  return money(rows(account, journal).at(-1)?.balanceCents ?? 0);
-}
-
-function entryCount(account: Account, journal: LiveView<JournalLine>): string {
-  const count = rows(account, journal).length;
-
+function entryCount(count: number): string {
   if (count === 1) {
     return "1 entry";
   }
@@ -84,22 +42,23 @@ function entryCount(account: Account, journal: LiveView<JournalLine>): string {
   return `${count} entries`;
 }
 
-function balancePoints(account: Account, journal: LiveView<JournalLine>): BalancePoint[] {
-  return balanceByDay(rows(account, journal)).map((point) => ({
+function balancePoints(days: BalanceOnDay[]): BalancePoint[] {
+  return days.map((point) => ({
     day: new Date(point.day).toLocaleDateString("en-US", SHORT_DAY),
     balance: toDollars(point.cents),
   }));
 }
 
-/* A transaction opened from the register comes back to the register. */
-function openUrl(account: Account, line: JournalLine, path: string): string {
-  return transactionUrl(line.reference, path, accountUrl(account.code, path));
+/* A transaction opened from the register comes back to the page of the
+   register it was opened from. */
+function openUrl(data: AccountData, row: RegisterEntry): string {
+  return transactionUrl(row.reference, data.path, data.here);
 }
 
 /**
  * The register of one account: its balance, a chart of the balance at the
- * end of each day, and its entries, oldest first, each with the balance
- * after it. data is what load() returns.
+ * end of each day of its latest year, and one page of its entries, newest
+ * first, each with the balance after it. data is what load() returns.
  */
 <Account (
   data: AccountData,
@@ -114,19 +73,19 @@ function openUrl(account: Account, line: JournalLine, path: string): string {
       <div class="stack is-xs">
         <p class="eyebrow">{kindName(data.account.kind)}</p>
         <h1>{data.account.name}</h1>
-        <p class="lede">{entryCount(data.account, data.journal)}</p>
+        <p class="lede">{entryCount(data.entries)}</p>
       </div>
 
       <div class="stack is-xs">
         <p class="eyebrow">Balance</p>
-        <p class="ledger-account-balance">{balance(data.account, data.journal)}</p>
+        <p class="ledger-account-balance">{money(data.balanceCents)}</p>
       </div>
     </header>
 
     <Card title="Balance at the end of each day">
       <CardContent>
         <AreaChart
-          data={balancePoints(data.account, data.journal)}
+          data={balancePoints(data.days)}
           config={BALANCE_CHART}
           x="day"
           fill="gradient"
@@ -150,14 +109,14 @@ function openUrl(account: Account, line: JournalLine, path: string): string {
           </tr>
         </thead>
         <tbody>
-          <tr e:for={row of rows(data.account, data.journal)}>
-            <TableCell>{day(row.line)}</TableCell>
+          <tr e:for={row of data.rows}>
+            <TableCell>{day(row)}</TableCell>
             <TableCell>
-              <a class="link-action font-mono" href={openUrl(data.account, row.line, data.path)}>
-                {row.line.reference}
+              <a class="link-action font-mono" href={openUrl(data, row)}>
+                {row.reference}
               </a>
             </TableCell>
-            <TableCell wrap>{row.line.memo}</TableCell>
+            <TableCell wrap>{row.memo}</TableCell>
             <TableCell align="end">{money(row.changeCents)}</TableCell>
             <TableCell align="end" class="ledger-account-running">{money(row.balanceCents)}</TableCell>
           </tr>
@@ -165,6 +124,12 @@ function openUrl(account: Account, line: JournalLine, path: string): string {
       </table>
     </Table>
 
-    <p e:if={rows(data.account, data.journal).length === 0} class="ledger-account-none">No entries yet.</p>
+    <Empty e:if={data.rows.length === 0} description="No entries yet." />
+
+    <nav e:if={data.newer !== "" || data.older !== ""} class="cluster is-sm justify-between" aria-label="Pages of entries">
+      <ButtonLink e:if={data.newer !== ""} href={data.newer} variant="outline" size="sm">Newer entries</ButtonLink>
+      <span e:else></span>
+      <ButtonLink e:if={data.older !== ""} href={data.older} variant="outline" size="sm">Older entries</ButtonLink>
+    </nav>
   </div>
 </Account>

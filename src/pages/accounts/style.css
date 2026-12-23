@@ -7,9 +7,9 @@
     gap: var(--space-4);
   }
 
+  /* The refusal of a save sits under the form, clear of its fields. */
   .ledger-accounts-error {
-    margin: var(--space-3) 0 0;
-    color: var(--danger-ink);
+    margin-top: var(--space-3);
   }
 
   /* The row that names a group of accounts and carries its total. */

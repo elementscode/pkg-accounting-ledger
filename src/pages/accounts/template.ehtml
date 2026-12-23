@@ -1,22 +1,16 @@
 import "./style.css";
 import type { AccountsData } from "./index";
-import { LiveView } from "@elements/app";
+import { Alert } from "@elements/ui/alert";
 import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
 import { Field } from "@elements/ui/field";
 import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import { AccountGroup, accountUrl, chartOfAccounts, kindName } from "../../accounts";
-import { ACCOUNT_KINDS, Account, AccountKind, JournalLine, toDollars, postedLines } from "../../models";
+import { AccountGroup, accountUrl, placeAccount } from "../../accounts";
+import { ACCOUNT_KINDS, Account, AccountKind, kindName } from "../../models";
+import { accountingDollars } from "../../money";
 import { saveAccount } from "../../services";
-
-/* Accounting notation: a negative amount is written in parentheses. */
-const accountingDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-});
 
 const KINDS: AccountKind[] = ACCOUNT_KINDS;
 
@@ -36,19 +30,17 @@ function blankForm(): AccountForm {
 }
 
 function money(cents: number): string {
-  return accountingDollars.format(toDollars(cents));
+  return accountingDollars(cents);
 }
 
-function groups(accounts: Account[], journal: LiveView<JournalLine>): AccountGroup[] {
-  return chartOfAccounts(accounts, postedLines(journal.map((line) => line)));
-}
+function accountCount(groups: AccountGroup[]): string {
+  const count = groups.reduce((sum, group) => sum + group.accounts.length, 0);
 
-function accountCount(accounts: Account[]): string {
-  if (accounts.length === 1) {
+  if (count === 1) {
     return "1 account";
   }
 
-  return `${accounts.length} accounts`;
+  return `${count} accounts`;
 }
 
 function formTitle(form: AccountForm): string {
@@ -80,8 +72,9 @@ function clear(form: AccountForm): void {
 }
 
 /* Saves the form, then puts the account in the chart: in place of the one
-   it changed, or in the order of its code when it is new. */
-function save(accounts: Account[], form: AccountForm): void {
+   it changed, or in the order of its code when it is new. The account keeps
+   its entries and its balance. */
+function save(data: AccountsData, form: AccountForm): void {
   try {
     const saved = saveAccount({
       id: form.id === "" ? undefined : form.id,
@@ -90,14 +83,7 @@ function save(accounts: Account[], form: AccountForm): void {
       kind: form.kind as AccountKind,
     });
 
-    const at = accounts.findIndex((account) => account.id === saved.id);
-
-    if (at !== -1) {
-      accounts.splice(at, 1);
-    }
-
-    accounts.push(saved);
-    accounts.sort((a, b) => a.code.localeCompare(b.code));
+    data.groups = placeAccount(data.groups, saved);
     clear(form);
   } catch (e) {
     form.error = (e as Error).message;
@@ -117,12 +103,12 @@ function save(accounts: Account[], form: AccountForm): void {
     <header class="stack is-xs">
       <p class="eyebrow">Chart of accounts</p>
       <h1>Accounts</h1>
-      <p class="lede">{accountCount(data.accounts)}</p>
+      <p class="lede">{accountCount(data.groups)}</p>
     </header>
 
     <Card title={formTitle(form)}>
       <CardContent>
-        <form class="ledger-accounts-form" onsubmit={() => save(data.accounts, form)}>
+        <form class="ledger-accounts-form" onsubmit={() => save(data, form)}>
           <Field label="Code">
             <Input name="code" value={form.code} placeholder="6120" />
           </Field>
@@ -143,7 +129,7 @@ function save(accounts: Account[], form: AccountForm): void {
           </div>
         </form>
 
-        <p e:if={form.error !== ""} class="ledger-accounts-error" role="alert">{form.error}</p>
+        <Alert e:if={form.error !== ""} variant="danger" description={form.error} class="ledger-accounts-error" />
       </CardContent>
     </Card>
 
@@ -160,7 +146,7 @@ function save(accounts: Account[], form: AccountForm): void {
             </TableHead>
           </tr>
         </thead>
-        <tbody e:for={group of groups(data.accounts, data.journal)}>
+        <tbody e:for={group of data.groups}>
           <tr class="ledger-accounts-group">
             <TableHead scope="rowgroup" colspan={3}>{group.label}</TableHead>
             <TableCell align="end">{money(group.totalCents)}</TableCell>

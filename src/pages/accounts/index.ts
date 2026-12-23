@@ -1,14 +1,22 @@
-import { LiveView, Request, Response } from "@elements/app";
+import { Request, Response } from "@elements/app";
+import { AccountGroup, chartFromBalances } from "../../accounts";
 import { authorize, ledgerOptions } from "../../configure";
-import { Account, JournalLine, LedgerAction } from "../../models";
-import { journal, listAccounts } from "../../services";
+import { LedgerAction } from "../../models";
+import { accountBalances } from "../../services";
 
-/** What the chart of accounts page shows. path is where the app routes the ledger's pages. */
+/**
+ * What the chart of accounts page shows. path is where the app routes the
+ * ledger's pages.
+ */
 export interface AccountsData {
   title: string;
   path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
+
+  /**
+   * Every account under its kind, with the number of its posted entries and
+   * its balance, and the total of each kind.
+   */
+  groups: AccountGroup[];
 }
 
 /**
@@ -23,7 +31,6 @@ export default function load(req: Request, res: Response): AccountsData {
   return {
     title: "Accounts",
     path: ledgerOptions().path,
-    accounts: listAccounts(),
-    journal: journal.view(),
+    groups: chartFromBalances(accountBalances()),
   };
 }

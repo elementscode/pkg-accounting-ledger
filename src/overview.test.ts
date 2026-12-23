@@ -1,9 +1,11 @@
 import { test, assert, equal } from "@elements/app";
 import { JournalLine } from "./models";
-import { journal, listAccounts } from "./services";
-import { headline, money, recentTransactions, transactionCount } from "./overview";
+import { accountingDollars, axisDollars, plainDollars, tooltipDollars, wholeAccountingDollars } from "./money";
+import { recentTransactions, transactionCount, transactionsLabel } from "./overview";
+import load from "./pages/overview";
 import { Overview } from "./pages/overview/template";
-import { seedChart } from "./test-chart";
+import { post } from "./services";
+import { RESPONSE, request, seedChart, writeDraft } from "./test-chart";
 
 function entry(
   transactionId: string,
@@ -25,7 +27,7 @@ const LINES: JournalLine[] = [
 
 test("overview", () => {
   test("the newest transaction is listed first, sized by its debits", () => {
-    seedChart();
+    seedChart("/books");
 
     const recent = recentTransactions(LINES, 5);
 
@@ -36,22 +38,92 @@ test("overview", () => {
   });
 
   test("a loss is written in parentheses", () => {
-    seedChart();
+    seedChart("/books");
 
-    equal(money(-224500), "($2,245.00)");
-    equal(headline(-58949196), "($589,492)");
-    equal(headline(201914804), "$2,019,148");
+    equal(accountingDollars(-224500), "($2,245.00)");
+    equal(wholeAccountingDollars(-58949196), "($589,492)");
+    equal(wholeAccountingDollars(201914804), "$2,019,148");
+    equal(plainDollars(108000), "$1,080.00");
+    equal(axisDollars(12000), "$12K");
+    equal(tooltipDollars(1234.56), "$1,235");
   });
 
   test("the overview links to the journal and the statements", () => {
-    seedChart();
+    seedChart("/books");
 
-    const page = new Overview({
-      data: { title: "Ledger", path: "/books", accounts: listAccounts(), journal: journal.view() },
-    }).toHtml();
+    const page = new Overview({ data: load(request(), RESPONSE) }).toHtml();
 
     assert(page.includes("href='/books/journal'"), "no link to the journal");
     assert(page.includes("/books/statements"), "no link to the statements");
     assert(page.includes("Net income"), "no net income");
+  });
+
+  test("the count of transactions is written in words", () => {
+    seedChart("/books");
+
+    equal(transactionsLabel(1), "1 transaction");
+    equal(transactionsLabel(2643), "2643 transactions");
+  });
+
+  test("the page lists the newest posted transactions and leaves a draft out", () => {
+    seedChart("/books");
+
+    post({
+      postedOn: "2026-12-29",
+      memo: "Hangar rent for January",
+      lines: [
+        { code: "6500", debitCents: 345600, creditCents: 0 },
+        { code: "1000", debitCents: 0, creditCents: 345600 },
+      ],
+    });
+
+    writeDraft("2026-12-30", "Draft never counted", "1000", "4000", 99999900);
+
+    const data = load(request(), RESPONSE);
+    const page = new Overview({ data }).toHtml();
+
+    equal(data.recent[0].memo, "Hangar rent for January");
+    equal(data.recent[0].amount, "$3,456.00");
+    equal(data.recent.length <= 6, true);
+    assert(page.includes("Hangar rent for January"), "the newest transaction is not listed");
+    assert(!page.includes("Draft never counted"), "a draft is listed");
+    assert(!page.includes("999,999"), "a draft is counted in a number");
+    assert(data.sources.uses.some((use) => use.code === "6500" && use.cents === 345600), "rent is not a use of cash");
+    assert(data.sources.uses[0].href.includes("back=%2Fbooks%2F%23sources-title"), "a use has no way back");
+  });
+
+  test("the cash chart covers the year that ends on the last entry, with the cash held before it", () => {
+    seedChart("/books");
+
+    post({
+      postedOn: "2027-01-10",
+      memo: "Owner investment",
+      lines: [
+        { code: "1000", debitCents: 1000000, creditCents: 0 },
+        { code: "3000", debitCents: 0, creditCents: 1000000 },
+      ],
+    });
+
+    const early = load(request(), RESPONSE);
+
+    assert(early.cashPoints.some((point) => point.date === "2027-01-10"), "the day is not on the chart");
+
+    post({
+      postedOn: "2028-06-01",
+      memo: "Sale",
+      lines: [
+        { code: "1050", debitCents: 50000, creditCents: 0 },
+        { code: "4000", debitCents: 0, creditCents: 50000 },
+      ],
+    });
+
+    const data = load(request(), RESPONSE);
+    const first = early.cashPoints.find((point) => point.date === "2027-01-10");
+    const last = data.cashPoints.at(-1);
+
+    assert(!data.cashPoints.some((point) => point.date < "2027-06-02"), "a day before the year is on the chart");
+    equal(last?.date, "2028-06-01");
+    equal(last?.cash, (first?.cash ?? 0) + 500);
+    assert(data.cashPoints.length <= 366, "the chart has more than a year of days");
   });
 });

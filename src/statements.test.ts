@@ -17,7 +17,8 @@ import {
   statementsOf,
   statementsUrl,
 } from "./statement-rows";
-import { balanceSheet, cashFlow, incomeStatement, post } from "./services";
+import { balanceSheet, cashFlow, incomeStatement } from "./reports";
+import { post } from "./services";
 import {
   balanceSheetOf,
   cashByDay,
@@ -202,19 +203,19 @@ test("statements", () => {
       return rows.find((row) => row.label === label)?.href;
     };
 
-    const income = incomeRows(all.income, quarter);
+    const income = incomeRows(all.income, quarter, "", "/ledger");
 
     equal(href(income, "License Subscriptions"), "/ledger/journal?account=4000&from=2026-10-01&to=2026-12-31");
     equal(href(income, "Net income"), "/ledger/journal?kinds=income,cogs,expense&from=2026-10-01&to=2026-12-31");
     equal(href(income, "Revenue"), "");
 
     // A balance is every entry up to the last day, so it has no first day.
-    const sheet = balanceRows(all.sheet, quarter);
+    const sheet = balanceRows(all.sheet, quarter, "", "/ledger");
 
     equal(href(sheet, "Operating Bank"), "/ledger/journal?account=1000&to=2026-12-31");
     equal(href(sheet, "Retained earnings"), "/ledger/journal?kinds=income,cogs,expense&to=2026-12-31");
 
-    const cash = cashRows(all.flow, quarter);
+    const cash = cashRows(all.flow, quarter, "", "/ledger");
 
     equal(href(cash, "Change in Sales Tax Payable"), "/ledger/journal?account=2100&from=2026-10-01&to=2026-12-31");
     equal(href(cash, "Cash at the start of the period"), "/ledger/journal?kinds=cash&to=2026-09-30");
@@ -224,14 +225,14 @@ test("statements", () => {
   test("the statements url holds the span and period, and a line carries it as the way back", () => {
     seedChart();
 
-    equal(statementsUrl("ytd", "ytd"), "/ledger/statements");
+    equal(statementsUrl("ytd", "ytd", "/ledger"), "/ledger/statements");
     equal(statementsUrl("quarter", "2026-Q4", "/books"), "/books/statements?span=quarter&period=2026-Q4");
     equal(parseSpan("month"), "month");
     equal(parseSpan("nonsense"), "ytd");
 
     const quarter = { from: "2026-10-01", to: "2026-12-31" };
-    const back = `${statementsUrl("quarter", "2026-Q4")}#income-title`;
-    const rows = incomeRows(statementsOf(ACCOUNTS, LINES, quarter).income, quarter, back);
+    const back = `${statementsUrl("quarter", "2026-Q4", "/ledger")}#income-title`;
+    const rows = incomeRows(statementsOf(ACCOUNTS, LINES, quarter).income, quarter, back, "/ledger");
     const aws = rows.find((row) => row.label === "Hosting (AWS)");
 
     assert(aws?.href.includes("account=5000"), "no account in the link");
@@ -243,7 +244,7 @@ test("statements", () => {
 
     const income = incomeMonths(ACCOUNTS, LINES)[0];
 
-    equal(incomeMonthUrl(income, ""), "/ledger/journal?kinds=income,cogs,expense&from=2026-12-01&to=2026-12-31");
+    equal(incomeMonthUrl(income, "", "/ledger"), "/ledger/journal?kinds=income,cogs,expense&from=2026-12-01&to=2026-12-31");
 
     const equity = equityMonths(ACCOUNTS, LINES)[0];
 
@@ -251,7 +252,7 @@ test("statements", () => {
 
     const day = cashPoints(ACCOUNTS, LINES)[1];
 
-    equal(cashDayUrl(day, "/"), "/ledger/journal?kinds=cash&from=2026-12-15&to=2026-12-15&back=%2F");
+    equal(cashDayUrl(day, "/", "/ledger"), "/ledger/journal?kinds=cash&from=2026-12-15&to=2026-12-15&back=%2F");
   });
 
   test("the period runs from the first entry to the last", () => {
@@ -303,7 +304,7 @@ test("sources and uses of cash", () => {
   test("each source and use is an account, largest first", () => {
     seedChart();
 
-    const cash = sourcesAndUses(ACCOUNTS, MOVES);
+    const cash = sourcesAndUses(ACCOUNTS, MOVES, undefined, "", "/ledger");
     const sources = cash.sources.map((row) => `${row.label} ${row.cents}`);
     const uses = cash.uses.map((row) => `${row.label} ${row.cents}`);
 
@@ -317,7 +318,7 @@ test("sources and uses of cash", () => {
   test("an unpaid invoice and a payout between cash accounts are left out", () => {
     seedChart();
 
-    const cash = sourcesAndUses(ACCOUNTS, MOVES);
+    const cash = sourcesAndUses(ACCOUNTS, MOVES, undefined, "", "/ledger");
 
     assert(!cash.sources.some((row) => row.code === "1100"), "receivables listed as a source");
     assert(!cash.uses.some((row) => row.code === "1100"), "receivables listed as a use");
@@ -328,7 +329,7 @@ test("sources and uses of cash", () => {
   test("sources less uses is the cash held at the end", () => {
     seedChart();
 
-    const cash = sourcesAndUses(ACCOUNTS, MOVES);
+    const cash = sourcesAndUses(ACCOUNTS, MOVES, undefined, "", "/ledger");
 
     equal(cash.closingCashCents, 1097000);
     equal(cash.closingCashCents, cashFlowOf(ACCOUNTS, MOVES).closingCashCents);
@@ -338,7 +339,7 @@ test("sources and uses of cash", () => {
     seedChart();
 
     const range = { from: "2027-01-01", to: "2027-01-31" };
-    const cash = sourcesAndUses(ACCOUNTS, MOVES, range, "/statements");
+    const cash = sourcesAndUses(ACCOUNTS, MOVES, range, "/statements", "/ledger");
     const sum = cashSumRows(cash).map((row) => `${row.label} ${row.amount}`);
 
     equal(cash.sources.length, 0);
@@ -356,7 +357,7 @@ test("sources and uses of cash", () => {
   test("bars share one scale, and the smallest still shows", () => {
     seedChart();
 
-    const cash = sourcesAndUses(ACCOUNTS, MOVES);
+    const cash = sourcesAndUses(ACCOUNTS, MOVES, undefined, "", "/ledger");
 
     equal(barWidth(cash.sources[0]), "max(2px, 100.00%)");
     equal(barWidth(cash.uses[1]), "max(2px, 0.30%)");

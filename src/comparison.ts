@@ -1,15 +1,15 @@
-import { Account, JournalLine, toDollars } from "./models";
+import { Account, JournalLine } from "./models";
+import { wholeAccountingDollars } from "./money";
 import {
-  PeriodChoice,
   StatementRow,
   Statements,
   balanceRows,
   cashRows,
   incomeRows,
-  periodChoices,
-  statementsOf,
+  periodChoicesWithin,
+  statementsFrom,
 } from "./statement-rows";
-import { DateRange } from "./statements";
+import { AccountSums, DateRange, MonthOfSums, addSums, period, sumsByMonth } from "./statements";
 
 /** How long each column of a comparison covers: a month or a quarter. */
 export type CompareSpan = "month" | "quarter";
@@ -54,15 +54,6 @@ interface StatementColumn extends ComparisonColumn {
   rows: StatementRow[];
 }
 
-/* A column holds twelve months side by side, so an amount is rounded to
-   whole dollars. A negative amount is written in parentheses. */
-const wholeDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-  maximumFractionDigits: 0,
-});
-
 /** The span a comparison url asks for, or months. */
 export function parseCompareSpan(value: unknown): CompareSpan {
   if (value === "quarter") {
@@ -73,7 +64,7 @@ export function parseCompareSpan(value: unknown): CompareSpan {
 }
 
 /** The comparison url of a span, which a reload or a link opens again. */
-export function compareUrl(span: CompareSpan, path: string = "/ledger"): string {
+export function compareUrl(span: CompareSpan, path: string): string {
   if (span === "month") {
     return `${path}/statements/compare`;
   }
@@ -116,14 +107,15 @@ function cell(column: StatementColumn, row: StatementRow): ComparisonCell {
     return { id, amount: "", href: "", total };
   }
 
-  // An account with no amount in the period reads as zero.
+  // A column holds many periods side by side, so an amount is rounded to
+  // whole dollars. An account with no amount in the period reads as zero.
   if (!found) {
-    return { id, amount: wholeDollars.format(0), href: "", total };
+    return { id, amount: wholeAccountingDollars(0), href: "", total };
   }
 
   return {
     id,
-    amount: wholeDollars.format(toDollars(found.cents)),
+    amount: wholeAccountingDollars(found.cents),
     href: found.href,
     total,
   };
@@ -143,45 +135,92 @@ function lineUp(columns: StatementColumn[]): Comparison {
   };
 }
 
-/* The days from the first period to the last, which the total column covers. */
-function allOf(choices: PeriodChoice[]): DateRange | undefined {
+/** One period of a comparison, or all of them together, with its statements. */
+export interface ComparedPeriod extends ComparisonColumn {
+  range: DateRange;
+  statements: Statements;
+}
+
+/** The statements of each period of a span, and of all the periods together. */
+export interface ComparedPeriods {
+  periods: ComparedPeriod[];
+
+  /** Every period together, or null for an empty journal. */
+  total: ComparedPeriod | null;
+}
+
+/**
+ * The statements of each month or quarter between the first and the last
+ * day with an entry. months is the change of each account over each month,
+ * oldest first, and whole is the first and the last day with an entry, or
+ * null for an empty journal. The balance of an account at the end of a
+ * period is the sum of its changes up to then, so every period is worked
+ * out in one pass over the months.
+ */
+export function comparedPeriods(
+  accounts: Account[],
+  months: MonthOfSums[],
+  whole: DateRange | null,
+  span: CompareSpan,
+): ComparedPeriods {
+  const choices = periodChoicesWithin(whole, span);
+  const periods: ComparedPeriod[] = [];
+  let before: AccountSums = new Map();
+  let next = 0;
+
+  for (const choice of choices) {
+    let during: AccountSums = new Map();
+
+    while (next < months.length && months[next].month <= choice.range.to.slice(0, 7)) {
+      during = addSums(during, months[next].sums);
+      next += 1;
+    }
+
+    periods.push({
+      id: choice.id,
+      label: choice.label,
+      range: choice.range,
+      statements: statementsFrom(accounts, before, during),
+    });
+
+    before = addSums(before, during);
+  }
+
   const first = choices.at(0);
   const last = choices.at(-1);
 
   if (!first || !last) {
-    return undefined;
+    return { periods, total: null };
   }
 
-  return { from: first.range.from, to: last.range.to };
+  const total = {
+    id: TOTAL,
+    label: "Total",
+    range: { from: first.range.from, to: last.range.to },
+    statements: statementsFrom(accounts, new Map(), before),
+  };
+
+  return { periods, total };
+}
+
+/* The periods of a journal the caller holds the lines of. */
+function comparedLines(accounts: Account[], journal: JournalLine[], span: CompareSpan): ComparedPeriods {
+  return comparedPeriods(accounts, sumsByMonth(accounts, journal), period(journal), span);
 }
 
 /* The columns of a statement that covers a period, such as the income
    statement: one for each period, then one for all of them together. */
 function periodColumns(
-  accounts: Account[],
-  journal: JournalLine[],
-  span: CompareSpan,
+  compared: ComparedPeriods,
   rowsOf: (statements: Statements, range: DateRange) => StatementRow[],
 ): StatementColumn[] {
-  const choices = periodChoices(journal, span);
+  const columns = compared.total ? [...compared.periods, compared.total] : compared.periods;
 
-  const columns = choices.map((choice) => ({
-    id: choice.id,
-    label: choice.label,
-    rows: rowsOf(statementsOf(accounts, journal, choice.range), choice.range),
+  return columns.map((column) => ({
+    id: column.id,
+    label: column.label,
+    rows: rowsOf(column.statements, column.range),
   }));
-
-  const whole = allOf(choices);
-
-  if (whole) {
-    columns.push({
-      id: TOTAL,
-      label: "Total",
-      rows: rowsOf(statementsOf(accounts, journal, whole), whole),
-    });
-  }
-
-  return columns;
 }
 
 /**
@@ -192,10 +231,15 @@ export function incomeComparison(
   accounts: Account[],
   journal: JournalLine[],
   span: CompareSpan,
-  back: string = "",
-  path: string = "/ledger",
+  back: string,
+  path: string,
 ): Comparison {
-  return lineUp(periodColumns(accounts, journal, span, (statements, range) => {
+  return incomeComparisonOf(comparedLines(accounts, journal, span), back, path);
+}
+
+/** The income statement of each period of comparedPeriods, with a total. */
+export function incomeComparisonOf(compared: ComparedPeriods, back: string, path: string): Comparison {
+  return lineUp(periodColumns(compared, (statements, range) => {
     return incomeRows(statements.income, range, back, path);
   }));
 }
@@ -208,13 +252,18 @@ export function balanceComparison(
   accounts: Account[],
   journal: JournalLine[],
   span: CompareSpan,
-  back: string = "",
-  path: string = "/ledger",
+  back: string,
+  path: string,
 ): Comparison {
-  const columns = periodChoices(journal, span).map((choice) => ({
-    id: choice.id,
-    label: choice.label,
-    rows: balanceRows(statementsOf(accounts, journal, choice.range).sheet, choice.range, back, path),
+  return balanceComparisonOf(comparedLines(accounts, journal, span), back, path);
+}
+
+/** The balance sheet on the last day of each period of comparedPeriods. */
+export function balanceComparisonOf(compared: ComparedPeriods, back: string, path: string): Comparison {
+  const columns = compared.periods.map((column) => ({
+    id: column.id,
+    label: column.label,
+    rows: balanceRows(column.statements.sheet, column.range, back, path),
   }));
 
   return lineUp(columns);
@@ -225,10 +274,15 @@ export function cashComparison(
   accounts: Account[],
   journal: JournalLine[],
   span: CompareSpan,
-  back: string = "",
-  path: string = "/ledger",
+  back: string,
+  path: string,
 ): Comparison {
-  return lineUp(periodColumns(accounts, journal, span, (statements, range) => {
+  return cashComparisonOf(comparedLines(accounts, journal, span), back, path);
+}
+
+/** The cash flow statement of each period of comparedPeriods, with a total. */
+export function cashComparisonOf(compared: ComparedPeriods, back: string, path: string): Comparison {
+  return lineUp(periodColumns(compared, (statements, range) => {
     return cashRows(statements.flow, range, back, path);
   }));
 }

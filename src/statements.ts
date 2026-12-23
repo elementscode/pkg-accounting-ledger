@@ -75,9 +75,34 @@ export function linesThrough(lines: JournalLine[], day: string): JournalLine[] {
   return lines.filter((line) => toDay(line.postedOn) <= day);
 }
 
+/**
+ * The balance of each account, in cents, by account id. An asset or a cost
+ * is positive when its debits are larger, and a liability, equity or income
+ * account when its credits are. Summed over the entries of a period, a
+ * balance is the change of the account over that period, so the sums of two
+ * periods add up to the sums of both.
+ */
+export type AccountSums = Map<string, number>;
+
+/** The sums of two sets of entries together. */
+export function addSums(first: AccountSums, second: AccountSums): AccountSums {
+  const both = new Map(first);
+
+  for (const [accountId, cents] of second) {
+    both.set(accountId, (both.get(accountId) ?? 0) + cents);
+  }
+
+  return both;
+}
+
 /** The cash held after a set of lines, in cents. */
 export function cashHeld(accounts: Account[], lines: JournalLine[]): number {
-  return total(amounts(accounts, balances(accounts, lines), isCash));
+  return cashHeldFrom(accounts, balances(accounts, lines));
+}
+
+/** The cash held, in cents, from the balance of each account. */
+export function cashHeldFrom(accounts: Account[], byAccount: AccountSums): number {
+  return total(amounts(accounts, byAccount, isCash));
 }
 
 export interface CashOnDay {
@@ -102,7 +127,7 @@ function isLongTermAsset(account: Account): boolean {
 }
 
 /** The balance of each account, in cents, by account id. */
-export function balances(accounts: Account[], lines: JournalLine[]): Map<string, number> {
+export function balances(accounts: Account[], lines: JournalLine[]): AccountSums {
   const kinds = new Map(accounts.map((account) => [account.id, account.kind]));
   const byAccount = new Map<string, number>();
 
@@ -147,7 +172,11 @@ function total(rows: StatementAmount[]): number {
 }
 
 export function incomeStatementOf(accounts: Account[], lines: JournalLine[]): IncomeStatement {
-  const byAccount = balances(accounts, lines);
+  return incomeStatementFrom(accounts, balances(accounts, lines));
+}
+
+/** The income statement of a period, from the change of each account over it. */
+export function incomeStatementFrom(accounts: Account[], byAccount: AccountSums): IncomeStatement {
   const revenue = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Income);
   const costOfSales = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Cogs);
   const operating = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Expense);
@@ -170,11 +199,15 @@ export function incomeStatementOf(accounts: Account[], lines: JournalLine[]): In
  * it belongs to the owners, so it is a line of equity, retained earnings.
  */
 export function balanceSheetOf(accounts: Account[], lines: JournalLine[]): BalanceSheet {
-  const byAccount = balances(accounts, lines);
+  return balanceSheetFrom(accounts, balances(accounts, lines));
+}
+
+/** The balance sheet at the end of a day, from the balance of each account on it. */
+export function balanceSheetFrom(accounts: Account[], byAccount: AccountSums): BalanceSheet {
   const assets = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Asset);
   const liabilities = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Liability);
   const equity = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Equity);
-  const netIncomeCents = incomeStatementOf(accounts, lines).netIncomeCents;
+  const netIncomeCents = incomeStatementFrom(accounts, byAccount).netIncomeCents;
 
   if (netIncomeCents !== 0) {
     equity.push({ label: "Retained earnings", cents: netIncomeCents });
@@ -209,8 +242,19 @@ export function cashFlowOf(
   lines: JournalLine[],
   openingCashCents: number = 0,
 ): CashFlow {
-  const byAccount = balances(accounts, lines);
-  const netIncomeCents = incomeStatementOf(accounts, lines).netIncomeCents;
+  return cashFlowFrom(accounts, balances(accounts, lines), openingCashCents);
+}
+
+/**
+ * The cash flow of a period, from the change of each account over it.
+ * openingCashCents is the cash held when the period began.
+ */
+export function cashFlowFrom(
+  accounts: Account[],
+  byAccount: AccountSums,
+  openingCashCents: number = 0,
+): CashFlow {
+  const netIncomeCents = incomeStatementFrom(accounts, byAccount).netIncomeCents;
 
   const owedToUs = amounts(accounts, byAccount, (account) => {
     return account.kind === AccountKind.Asset && !isCash(account) && !isLongTermAsset(account);
@@ -299,6 +343,51 @@ export function incomeByMonth(accounts: Account[], lines: JournalLine[]): MonthO
   return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
 }
 
+/** The change of each account over one calendar month, "2026-03". */
+export interface MonthOfSums {
+  month: string;
+  sums: AccountSums;
+}
+
+/** The change of each account over each month that has an entry, oldest first. */
+export function sumsByMonth(accounts: Account[], lines: JournalLine[]): MonthOfSums[] {
+  const byMonth = new Map<string, JournalLine[]>();
+
+  for (const line of lines) {
+    const month = toDay(line.postedOn).slice(0, 7);
+    const soFar = byMonth.get(month) ?? [];
+
+    soFar.push(line);
+    byMonth.set(month, soFar);
+  }
+
+  return [...byMonth.keys()].sort().map((month) => {
+    return { month, sums: balances(accounts, byMonth.get(month) ?? []) };
+  });
+}
+
+/* What the accounts of some kinds add up to. */
+function totalOfKinds(accounts: Account[], sums: AccountSums, kinds: AccountKind[]): number {
+  let cents = 0;
+
+  for (const account of accounts) {
+    if (kinds.includes(account.kind)) {
+      cents += sums.get(account.id) ?? 0;
+    }
+  }
+
+  return cents;
+}
+
+/** Revenue and costs for each month, from the change of each account over it. */
+export function incomeByMonthFrom(accounts: Account[], months: MonthOfSums[]): MonthOfIncome[] {
+  return months.map(({ month, sums }) => ({
+    month,
+    revenueCents: totalOfKinds(accounts, sums, [AccountKind.Income]),
+    costCents: totalOfKinds(accounts, sums, [AccountKind.Cogs, AccountKind.Expense]),
+  }));
+}
+
 /**
  * Equity at the end of one calendar month, "2026-03", in its two parts:
  * what owners put in, and what the company has earned since it began.
@@ -345,6 +434,38 @@ export function equityByMonth(accounts: Account[], lines: JournalLine[]): MonthO
   }
 
   return held;
+}
+
+/**
+ * Equity at the end of each month, from the change of each account over
+ * each month since the first entry.
+ */
+export function equityByMonthFrom(accounts: Account[], months: MonthOfSums[]): MonthOfEquity[] {
+  const held: MonthOfEquity[] = [];
+  let investedCents = 0;
+  let retainedCents = 0;
+
+  for (const { month, sums } of months) {
+    investedCents += totalOfKinds(accounts, sums, [AccountKind.Equity]);
+    retainedCents += totalOfKinds(accounts, sums, [AccountKind.Income]);
+    retainedCents -= totalOfKinds(accounts, sums, [AccountKind.Cogs, AccountKind.Expense]);
+    held.push({ month, investedCents, retainedCents });
+  }
+
+  return held;
+}
+
+/**
+ * The year that ends on a day: from the day after the same day a year
+ * before, to the day.
+ */
+export function yearEndingOn(day: string): DateRange {
+  const from = new Date(day);
+
+  from.setUTCFullYear(from.getUTCFullYear() - 1);
+  from.setUTCDate(from.getUTCDate() + 1);
+
+  return { from: from.toISOString().slice(0, 10), to: day };
 }
 
 /** The first and last day with an entry, or null for an empty journal. */

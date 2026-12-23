@@ -1,14 +1,39 @@
-import { LiveView, Request, Response } from "@elements/app";
+import { Request, Response } from "@elements/app";
+import { SourcesAndUses } from "../../cash-sources";
 import { authorize, ledgerOptions } from "../../configure";
-import { Account, JournalLine, LedgerAction } from "../../models";
-import { journal, listAccounts } from "../../services";
+import { LedgerAction } from "../../models";
+import { wholeAccountingDollars } from "../../money";
+import { RecentTransaction, recentRows, transactionsLabel } from "../../overview";
+import { cashOnDays, cashSources, latestTransactions, postedSpan, statements } from "../../reports";
+import { CashPoint, cashPointsFrom, rangeLabel } from "../../statement-rows";
+import { yearEndingOn } from "../../statements";
 
-/** What the overview page shows. path is where the app routes the ledger's pages. */
+/**
+ * What the overview page shows, worked out on the server. path is where
+ * the app routes the ledger's pages.
+ */
 export interface OverviewData {
   title: string;
   path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
+
+  /** The first and the last day with a posted transaction, in words. */
+  periodLabel: string;
+
+  /** The four headline numbers, over every posted entry, as they are printed. */
+  cash: string;
+  revenue: string;
+  netIncome: string;
+  liabilities: string;
+
+  /** The cash held at the end of each day with an entry, over the year that ends on the last one. */
+  cashPoints: CashPoint[];
+
+  /** "12 transactions": how many are posted. */
+  transactions: string;
+
+  /** The six newest posted transactions. */
+  recent: RecentTransaction[];
+  sources: SourcesAndUses;
 }
 
 /**
@@ -20,10 +45,21 @@ export interface OverviewData {
 export default function load(req: Request, res: Response): OverviewData {
   authorize(LedgerAction.Read);
 
+  const path = ledgerOptions().path;
+  const posted = postedSpan();
+  const all = statements();
+
   return {
     title: "Ledger",
-    path: ledgerOptions().path,
-    accounts: listAccounts(),
-    journal: journal.view(),
+    path,
+    periodLabel: rangeLabel(posted.period ?? undefined),
+    cash: wholeAccountingDollars(all.flow.closingCashCents),
+    revenue: wholeAccountingDollars(all.income.totalRevenueCents),
+    netIncome: wholeAccountingDollars(all.income.netIncomeCents),
+    liabilities: wholeAccountingDollars(all.sheet.totalLiabilitiesCents),
+    cashPoints: posted.period ? cashPointsFrom(cashOnDays(yearEndingOn(posted.period.to))) : [],
+    transactions: transactionsLabel(posted.transactions),
+    recent: recentRows(latestTransactions(6)),
+    sources: cashSources(undefined, `${path}/#sources-title`, path),
   };
 }

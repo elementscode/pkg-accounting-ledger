@@ -1,17 +1,30 @@
 import { journalUrl } from "./filter";
 import { Account, AccountKind, JournalLine, toDollars } from "./models";
+import { accountingDollars } from "./money";
 import {
+  AccountSums,
   BalanceSheet,
   CashFlow,
+  CashOnDay,
   DateRange,
   IncomeStatement,
+  MonthOfEquity,
+  MonthOfIncome,
+  MonthOfSums,
   StatementAmount,
+  addSums,
+  balanceSheetFrom,
   balanceSheetOf,
   cashByDay,
+  cashFlowFrom,
   cashFlowOf,
   cashHeld,
+  cashHeldFrom,
   equityByMonth,
+  equityByMonthFrom,
   incomeByMonth,
+  incomeByMonthFrom,
+  incomeStatementFrom,
   incomeStatementOf,
   linesBefore,
   linesThrough,
@@ -66,13 +79,6 @@ export interface CashPoint {
   date: string;
 }
 
-/* Accounting notation: a negative amount is written in parentheses. */
-const accountingDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-});
-
 const SHORT_DAY: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", timeZone: "UTC" };
 
 const SHORT_MONTH: Intl.DateTimeFormatOptions = { month: "short", timeZone: "UTC" };
@@ -80,7 +86,7 @@ const SHORT_MONTH: Intl.DateTimeFormatOptions = { month: "short", timeZone: "UTC
 const LONG_DAY: Intl.DateTimeFormatOptions = { dateStyle: "long", timeZone: "UTC" };
 
 function money(cents: number): string {
-  return accountingDollars.format(toDollars(cents));
+  return accountingDollars(cents);
 }
 
 /* The days a statement's lines link to. An income statement or a cash flow
@@ -161,7 +167,7 @@ function total(label: string, cents: number, kinds: string[], days: Days): State
   };
 }
 
-export function incomeRows(income: IncomeStatement, range?: DateRange, back: string = "", path: string = "/ledger"): StatementRow[] {
+export function incomeRows(income: IncomeStatement, range: DateRange | undefined, back: string, path: string): StatementRow[] {
   const days: Days = { ...range, back, path };
 
   return [
@@ -178,7 +184,7 @@ export function incomeRows(income: IncomeStatement, range?: DateRange, back: str
   ];
 }
 
-export function balanceRows(sheet: BalanceSheet, range?: DateRange, back: string = "", path: string = "/ledger"): StatementRow[] {
+export function balanceRows(sheet: BalanceSheet, range: DateRange | undefined, back: string, path: string): StatementRow[] {
   const days: Days = { to: range?.to, back, path };
 
   const equity = sheet.equity.map((amount) => {
@@ -209,7 +215,7 @@ export function balanceRows(sheet: BalanceSheet, range?: DateRange, back: string
   ];
 }
 
-export function cashRows(flow: CashFlow, range?: DateRange, back: string = "", path: string = "/ledger"): StatementRow[] {
+export function cashRows(flow: CashFlow, range: DateRange | undefined, back: string, path: string): StatementRow[] {
   const days: Days = { ...range, back, path };
   const before: Days = range ? { to: dayBefore(range.from), back, path } : { back, path };
 
@@ -241,12 +247,29 @@ function dayBefore(day: string): string {
 export function incomeMonths(accounts: Account[], journal: JournalLine[], range?: DateRange): IncomeMonth[] {
   const during = range ? linesWithin(journal, range) : journal;
 
-  return incomeByMonth(accounts, during).map((month) => ({
+  return incomeByMonth(accounts, during).map(incomeMonth);
+}
+
+function incomeMonth(month: MonthOfIncome): IncomeMonth {
+  return {
     month: new Date(`${month.month}-01`).toLocaleDateString("en-US", SHORT_MONTH),
     revenue: toDollars(month.revenueCents),
     costs: toDollars(month.costCents),
     range: monthRange(month.month),
-  }));
+  };
+}
+
+/**
+ * The income chart of a period, from the change of each account over each
+ * month. A period starts on the first day of a month, so a month is in the
+ * period or out of it.
+ */
+export function incomeMonthsFrom(accounts: Account[], months: MonthOfSums[], range?: DateRange): IncomeMonth[] {
+  const during = months.filter((each) => {
+    return !range || (each.month >= range.from.slice(0, 7) && each.month <= range.to.slice(0, 7));
+  });
+
+  return incomeByMonthFrom(accounts, during).map(incomeMonth);
 }
 
 /* Equity at each month end up to the end of the period. A balance sheet is
@@ -254,12 +277,26 @@ export function incomeMonths(accounts: Account[], journal: JournalLine[], range?
 export function equityMonths(accounts: Account[], journal: JournalLine[], range?: DateRange): EquityMonth[] {
   const through = range ? linesThrough(journal, range.to) : journal;
 
-  return equityByMonth(accounts, through).map((month) => ({
+  return equityByMonth(accounts, through).map(equityMonth);
+}
+
+function equityMonth(month: MonthOfEquity): EquityMonth {
+  return {
     month: new Date(`${month.month}-01`).toLocaleDateString("en-US", SHORT_MONTH),
     invested: toDollars(month.investedCents),
     retained: toDollars(month.retainedCents),
     lastDay: monthRange(month.month).to,
-  }));
+  };
+}
+
+/**
+ * The equity chart up to the end of a period, from the change of each
+ * account over each month since the first entry.
+ */
+export function equityMonthsFrom(accounts: Account[], months: MonthOfSums[], range?: DateRange): EquityMonth[] {
+  const through = months.filter((each) => !range || each.month <= range.to.slice(0, 7));
+
+  return equityByMonthFrom(accounts, through).map(equityMonth);
 }
 
 /* The cash chart of a period. The balance runs from the first entry of the
@@ -271,6 +308,11 @@ export function cashPoints(accounts: Account[], journal: JournalLine[], range?: 
     days = days.filter((point) => point.day >= range.from && point.day <= range.to);
   }
 
+  return cashPointsFrom(days);
+}
+
+/** The cash chart of the days given, each with the cash held at its end. */
+export function cashPointsFrom(days: CashOnDay[]): CashPoint[] {
   return days.map((point) => ({
     day: new Date(point.day).toLocaleDateString("en-US", SHORT_DAY),
     cash: toDollars(point.cents),
@@ -299,17 +341,17 @@ function monthRange(month: string): DateRange {
 }
 
 /** The journal url of what a month of the income chart is made of. */
-export function incomeMonthUrl(month: IncomeMonth, back: string, path: string = "/ledger"): string {
+export function incomeMonthUrl(month: IncomeMonth, back: string, path: string): string {
   return journalUrl({ kinds: ALL_INCOME, ...month.range, back }, path);
 }
 
 /** The journal url of what a bar of the equity chart is made of. */
-export function equityMonthUrl(month: EquityMonth, back: string, path: string = "/ledger"): string {
+export function equityMonthUrl(month: EquityMonth, back: string, path: string): string {
   return journalUrl({ kinds: [AccountKind.Equity, ...ALL_INCOME], to: month.lastDay, back }, path);
 }
 
 /** The journal url of the cash entries of one day of the cash chart. */
-export function cashDayUrl(point: CashPoint, back: string, path: string = "/ledger"): string {
+export function cashDayUrl(point: CashPoint, back: string, path: string): string {
   return journalUrl({ kinds: ["cash"], from: point.date, to: point.date, back }, path);
 }
 
@@ -365,8 +407,14 @@ function yearToDate(lastDay: string): PeriodChoice {
  * than one year a quarter or a month carries its year.
  */
 export function periodChoices(journal: JournalLine[], span: Span): PeriodChoice[] {
-  const whole = period(journal);
+  return periodChoicesWithin(period(journal), span);
+}
 
+/**
+ * The periods of one span between the first and the last day with an entry.
+ * whole is those two days, or null for an empty journal.
+ */
+export function periodChoicesWithin(whole: DateRange | null, span: Span): PeriodChoice[] {
   if (!whole) {
     return [];
   }
@@ -406,7 +454,7 @@ export function parseSpan(value: unknown): Span {
 }
 
 /** The statements url of a span and a period, which a reload or a link opens again. */
-export function statementsUrl(span: Span, period: string, path: string = "/ledger"): string {
+export function statementsUrl(span: Span, period: string, path: string): string {
   if (span === "ytd") {
     return `${path}/statements`;
   }
@@ -416,7 +464,15 @@ export function statementsUrl(span: Span, period: string, path: string = "/ledge
 
 /** The chosen period of a span, or its latest one when the id names none. */
 export function chosenPeriod(journal: JournalLine[], span: Span, id: string): PeriodChoice | undefined {
-  const choices = periodChoices(journal, span);
+  return chosenPeriodWithin(period(journal), span, id);
+}
+
+/**
+ * The chosen period of a span between the first and the last day with an
+ * entry, or the latest period when the id names none.
+ */
+export function chosenPeriodWithin(whole: DateRange | null, span: Span, id: string): PeriodChoice | undefined {
+  const choices = periodChoicesWithin(whole, span);
 
   return choices.find((choice) => choice.id === id) ?? choices.at(-1);
 }
@@ -472,5 +528,18 @@ export function statementsOf(accounts: Account[], journal: JournalLine[], range?
     income: incomeStatementOf(accounts, during),
     sheet: balanceSheetOf(accounts, linesThrough(journal, range.to)),
     flow: cashFlowOf(accounts, during, openingCashCents),
+  };
+}
+
+/**
+ * The statements of a period from the sums of two sets of entries: before is
+ * the balance of each account at the end of the day before the period, and
+ * during is the change of each account over the period.
+ */
+export function statementsFrom(accounts: Account[], before: AccountSums, during: AccountSums): Statements {
+  return {
+    income: incomeStatementFrom(accounts, during),
+    sheet: balanceSheetFrom(accounts, addSums(before, during)),
+    flow: cashFlowFrom(accounts, during, cashHeldFrom(accounts, before)),
   };
 }

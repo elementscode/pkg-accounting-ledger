@@ -1,4 +1,5 @@
-import { JournalLine, toDay, toDollars } from "./models";
+import { JournalLine, toDay } from "./models";
+import { plainDollars } from "./money";
 
 /** One transaction as the overview lists it. */
 export interface RecentTransaction {
@@ -9,31 +10,38 @@ export interface RecentTransaction {
   amount: string;
 }
 
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-
 const SHORT_DAY: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", timeZone: "UTC" };
 
-/* Accounting notation: a negative amount is written in parentheses. */
-const accountingDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-});
-
-export function money(cents: number): string {
-  return accountingDollars.format(toDollars(cents));
+/**
+ * A posted transaction and its size in cents: the total of its debits, which
+ * is also the total of its credits. postedOn is a calendar day.
+ */
+export interface TransactionSize {
+  id: string;
+  reference: string;
+  memo: string;
+  postedOn: string;
+  cents: number;
 }
 
-/* A headline number is read at a glance, so it is rounded to whole dollars. */
-const wholeAccountingDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-  maximumFractionDigits: 0,
-});
+/** Transactions as the overview lists them, in the order given. */
+export function recentRows(transactions: TransactionSize[]): RecentTransaction[] {
+  return transactions.map((each) => ({
+    id: each.id,
+    reference: each.reference,
+    memo: each.memo || each.reference,
+    day: new Date(each.postedOn).toLocaleDateString("en-US", SHORT_DAY),
+    amount: plainDollars(each.cents),
+  }));
+}
 
-export function headline(cents: number): string {
-  return wholeAccountingDollars.format(toDollars(cents));
+/** "1 transaction", "12 transactions". */
+export function transactionsLabel(count: number): string {
+  if (count === 1) {
+    return "1 transaction";
+  }
+
+  return `${count} transactions`;
 }
 
 /**
@@ -56,13 +64,13 @@ export function recentTransactions(lines: JournalLine[], count: number): RecentT
     );
   });
 
-  return newest.slice(0, count).map(({ line, cents }) => ({
+  return recentRows(newest.slice(0, count).map(({ line, cents }) => ({
     id: line.transactionId,
     reference: line.reference,
-    memo: line.memo || line.reference,
-    day: new Date(toDay(line.postedOn)).toLocaleDateString("en-US", SHORT_DAY),
-    amount: dollars.format(toDollars(cents)),
-  }));
+    memo: line.memo,
+    postedOn: toDay(line.postedOn),
+    cents,
+  })));
 }
 
 export function transactionCount(lines: JournalLine[]): number {

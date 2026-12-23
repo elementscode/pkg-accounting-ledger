@@ -1,38 +1,110 @@
-import { LiveView, Request, Response } from "@elements/app";
+import { Request, Response } from "@elements/app";
+import { SourcesAndUses } from "../../cash-sources";
 import { authorize, ledgerOptions } from "../../configure";
-import { Account, JournalLine, LedgerAction, StatementsChoice } from "../../models";
-import { journal, listAccounts } from "../../services";
-import { parseSpan } from "../../statement-rows";
+import { LedgerAction, StatementsChoice } from "../../models";
+import { accountSumsByMonth, cashOnDays, cashSources, postedSpan, statements } from "../../reports";
+import { listAccounts } from "../../services";
+import {
+  CashPoint,
+  EquityMonth,
+  IncomeMonth,
+  Span,
+  StatementRow,
+  balanceRows,
+  cashPointsFrom,
+  cashRows,
+  chosenPeriodWithin,
+  equityMonthsFrom,
+  incomeMonthsFrom,
+  incomeRows,
+  parseSpan,
+  periodChoicesWithin,
+  rangeLabel,
+  statementsUrl,
+} from "../../statement-rows";
 
-/** What the financial statements page shows. path is where the app routes the ledger's pages. */
-export interface StatementsData {
-  title: string;
-  path: string;
-  accounts: Account[];
-  journal: LiveView<JournalLine>;
-  view: StatementsChoice;
+/** One period of the chosen span, and the address of the page for it. */
+export interface PeriodLink {
+  id: string;
+  label: string;
+  href: string;
 }
 
 /**
- * Loads the financial statements. The query picks the period: span is
- * "ytd", "quarter" or "month", and period is the id of one quarter or
- * month, such as "2026-Q4" or "2026-12". It has a route's signature, so it
- * can call redirect(), throw a not-found error, or set a status, cookie or
- * header.
+ * What the financial statements page shows, worked out on the server for
+ * one period. path is where the app routes the ledger's pages.
+ */
+export interface StatementsData {
+  title: string;
+  path: string;
+
+  /** The span the page shows, and the id of its period, such as "2026-Q4". */
+  view: StatementsChoice;
+
+  /** The address of the page as it is, with its span and period. */
+  here: string;
+
+  /** "July 1, 2026 to September 30, 2026". */
+  rangeLabel: string;
+
+  /** The address of the page for each span, at the latest period of it. */
+  spans: Record<Span, string>;
+
+  /** The quarters or months to choose from, oldest first. Empty for the year to date. */
+  periods: PeriodLink[];
+  income: StatementRow[];
+  balance: StatementRow[];
+  cash: StatementRow[];
+  incomeMonths: IncomeMonth[];
+  equityMonths: EquityMonth[];
+  cashPoints: CashPoint[];
+  sources: SourcesAndUses;
+}
+
+/**
+ * Loads the financial statements of one period. The query picks the
+ * period: span is "ytd", "quarter" or "month", and period is the id of one
+ * quarter or month, such as "2026-Q4" or "2026-12". It has a route's
+ * signature, so it can call redirect(), throw a not-found error, or set a
+ * status, cookie or header.
  *
  * @server
  */
 export default function load(req: Request, res: Response): StatementsData {
   authorize(LedgerAction.Read);
 
+  const path = ledgerOptions().path;
+  const span = parseSpan(req.query.span);
+  const whole = postedSpan().period;
+  const chosen = chosenPeriodWithin(whole, span, String(req.query.period ?? ""));
+  const range = chosen?.range;
+  const here = statementsUrl(span, chosen?.id ?? "", path);
+  const accounts = listAccounts();
+  const all = statements(range);
+  const months = accountSumsByMonth({ to: range?.to });
+
   return {
     title: "Statements",
-    path: ledgerOptions().path,
-    accounts: listAccounts(),
-    journal: journal.view(),
-    view: {
-      span: parseSpan(req.query.span),
-      period: String(req.query.period ?? ""),
+    path,
+    view: { span, period: chosen?.id ?? "" },
+    here,
+    rangeLabel: rangeLabel(range),
+    spans: {
+      ytd: statementsUrl("ytd", "", path),
+      quarter: statementsUrl("quarter", chosenPeriodWithin(whole, "quarter", "")?.id ?? "", path),
+      month: statementsUrl("month", chosenPeriodWithin(whole, "month", "")?.id ?? "", path),
     },
+    periods: span === "ytd" ? [] : periodChoicesWithin(whole, span).map((choice) => ({
+      id: choice.id,
+      label: choice.label,
+      href: statementsUrl(span, choice.id, path),
+    })),
+    income: incomeRows(all.income, range, `${here}#income-title`, path),
+    balance: balanceRows(all.sheet, range, `${here}#balance-title`, path),
+    cash: cashRows(all.flow, range, `${here}#cash-title`, path),
+    incomeMonths: incomeMonthsFrom(accounts, months, range),
+    equityMonths: equityMonthsFrom(accounts, months, range),
+    cashPoints: range ? cashPointsFrom(cashOnDays(range)) : [],
+    sources: cashSources(range, `${here}#sources-title`, path),
   };
 }
