@@ -1,6 +1,7 @@
 import "./style.css";
 import type { TransactionData } from "./index";
 import { LiveView, redirect } from "@elements/app";
+import { Alert } from "@elements/ui/alert";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { CellChange, DataGrid, RowAction, dataTable } from "@elements/ui/data-grid";
@@ -341,7 +342,7 @@ function backLabel(accounts: Account[], back: string): string {
         <a class="link-action" href={transactionUrl(data.transaction.reversedBy ?? "", data.path)}>{data.transaction.reversedBy}</a>.
       </p>
 
-      <p e:if={view.error !== ""} class="ledger-transaction-error" role="alert">{view.error}</p>
+      <Alert e:if={view.error !== ""} variant="danger" description={view.error} />
 
       <div class="ledger-transaction-details">
         <Input

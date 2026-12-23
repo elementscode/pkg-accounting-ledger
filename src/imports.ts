@@ -585,16 +585,32 @@ export function classifyPending(limit: number = 50): number {
  *
  * @server
  */
-export function listPendingImports(): PendingImport[] {
+export function listPendingImports(limit?: number): PendingImport[] {
+  // With no limit given, every row is returned: "limit null" is no limit.
   const waiting = importRows(sql`
     where i.status <> ${ImportStatus.Posted}::ledger.importStatus
     order by
       i.postedOn,
       i.createdAt,
       i.id
+    limit ${limit ?? null}::bigint
   `);
 
   return db.query<PendingImport>(waiting).all();
+}
+
+/**
+ * How many imports are not posted yet. A page that shows only the count
+ * reads this, and not every row.
+ *
+ * @server
+ */
+export function countPendingImports(): number {
+  return db.query<{ count: number }>`
+    select count(*)::int as count
+    from ledger.imports
+    where status <> ${ImportStatus.Posted}::ledger.importStatus
+  `.firstOrThrow().count;
 }
 
 /* The account an approval posts to. The proposed account is created here,

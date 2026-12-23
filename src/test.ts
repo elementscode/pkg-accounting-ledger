@@ -2,7 +2,6 @@ import { test, equal, throws } from "@elements/app";
 import { configure } from "./configure";
 import { AccountKind } from "./models";
 import { accountBalances, addAccounts, createTransaction, ledgerBalance, post } from "./services";
-import { AccountList } from "./templates/account-list";
 
 const CHART = [
   { code: "1010", name: "Checking", kind: AccountKind.Asset },
@@ -66,15 +65,6 @@ test("ledger", () => {
 
     equal(post(sale), post(sale));
     equal(balanceOf("4000"), 5000);
-  });
-
-  test("the account list has each account with a link under the mount path", () => {
-    addAccounts(CHART);
-
-    const page = new AccountList({ balances: accountBalances(), path: "/books" }).toHtml();
-
-    equal(page.includes("href='/books/accounts/1010'"), true);
-    equal(page.includes("Cloud Hosting"), true);
   });
 
   test("an rpc function refuses when the app passed no authorize hook", () => {

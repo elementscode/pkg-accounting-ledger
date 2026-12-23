@@ -23,9 +23,4 @@
     font-size: var(--text-caption);
     overflow-wrap: anywhere;
   }
-
-  .ledger-books-check-error {
-    margin: 0;
-    color: var(--danger-ink);
-  }
 }

@@ -1,5 +1,6 @@
 import "./style.css";
 import type { BooksCheckData } from "./index";
+import { Alert } from "@elements/ui/alert";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
@@ -159,7 +160,7 @@ function reopen(data: BooksCheckData, form: Form): void {
             <Button variant="outline" size="sm" onclick={() => reopen(data, form)}>Reopen</Button>
           </div>
 
-          <p e:if={form.error !== ""} class="ledger-books-check-error" role="alert">{form.error}</p>
+          <Alert e:if={form.error !== ""} variant="danger" description={form.error} />
         </div>
       </CardContent>
     </Card>

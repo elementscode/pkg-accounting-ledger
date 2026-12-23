@@ -5,7 +5,9 @@ import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { approveAtOrAbove, approveImport } from "../../imports";
-import { Account, Approval, ImportStatus, PendingImport, toDollars } from "../../models";
+import { Account, Approval, ImportStatus, PendingImport } from "../../models";
+import { accountingDollars } from "../../money";
+import { Alert } from "@elements/ui/alert";
 import { derivePattern } from "../../patterns";
 
 /* The value of the account select that stands for the proposed account. */
@@ -42,13 +44,6 @@ const CONFIDENCES = [
 /* Dates are calendar days held at midnight UTC, so they are shown in UTC. */
 const MEDIUM_DAY: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
 
-/* Accounting notation: money that left is written in parentheses. */
-const accountingDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-});
-
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 0 });
 
 /* The suggestion as a value of the account select: the proposed account
@@ -76,8 +71,9 @@ function day(item: PendingImport): string {
   return new Date(item.postedOn).toLocaleDateString("en-US", MEDIUM_DAY);
 }
 
+/* Accounting notation: money that left is written in parentheses. */
 function money(cents: number): string {
-  return accountingDollars.format(toDollars(cents));
+  return accountingDollars(cents);
 }
 
 function confidence(item: PendingImport): string {
@@ -191,7 +187,13 @@ function sureCount(rows: ReviewRow[], bulk: Bulk): number {
   }).length;
 }
 
-function waitingCount(rows: ReviewRow[]): string {
+/* How many imports wait. The page holds the oldest of them, and says so
+   when more wait than it holds. */
+function waitingCount(rows: ReviewRow[], loaded: number, waiting: number): string {
+  if (waiting > loaded) {
+    return `${waiting.toLocaleString("en-US")} transactions waiting, the oldest ${loaded} shown`;
+  }
+
   if (rows.length === 1) {
     return "1 transaction waiting";
   }
@@ -216,7 +218,7 @@ function waitingCount(rows: ReviewRow[]): string {
       <div class="stack is-xs">
         <p class="eyebrow">Imports</p>
         <h1>Review</h1>
-        <p class="lede">{waitingCount(rows)}</p>
+        <p class="lede">{waitingCount(rows, data.imports.length, data.waiting)}</p>
       </div>
 
       <a class="link-action" href={`${data.path}/rules`}>Rules</a>
@@ -240,7 +242,7 @@ function waitingCount(rows: ReviewRow[]): string {
       </span>
     </div>
 
-    <p e:if={bulk.error !== ""} class="ledger-review-error" role="alert">{bulk.error}</p>
+    <Alert e:if={bulk.error !== ""} variant="danger" description={bulk.error} />
 
     <Table label="Imports waiting for review">
       <table>

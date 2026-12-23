@@ -1,8 +1,0 @@
-/* Rules go in the templates layer, so an app's overrides layer restyles
-   them without editing the package. Only @elements/ui tokens are used. */
-@layer templates {
-  .ledger-account-code {
-    color: var(--ink-soft);
-    font-variant-numeric: tabular-nums;
-  }
-}

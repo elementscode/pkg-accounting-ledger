@@ -33,6 +33,7 @@ import {
   dataTable,
 } from "@elements/ui/data-grid";
 import {
+  ACCOUNT_KINDS,
   Account,
   AccountKind,
   GridRow,
@@ -42,22 +43,17 @@ import {
   TransactionStatus,
   accountLabel,
   imbalances,
+  kindName,
+  kindOf,
   sidesOf,
   toCents,
   toDay,
   toDisplay,
-  toDollars,
   toLine,
 } from "../../models";
-
-const KIND_LABELS: Record<AccountKind, string> = {
-  asset: "Asset",
-  liability: "Liability",
-  equity: "Equity",
-  income: "Income",
-  cogs: "Cost of goods sold",
-  expense: "Expense",
-};
+import { accountingDollars, plainDollars } from "../../money";
+import { withTypedSide } from "../../transaction-sheet";
+import { Alert } from "@elements/ui/alert";
 
 const KIND_TONES: Record<AccountKind, BadgeVariant> = {
   asset: "info",
@@ -81,22 +77,14 @@ const JOURNAL_ORDER = [
   { id: "credit", desc: false },
 ];
 
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-
-/* Accounting notation: a negative amount is written in parentheses. */
-const accountingDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-});
-
-/* A journal leaves the side a line does not post to blank. */
+/* A journal leaves the side a line does not post to blank. The grid holds
+   an amount in dollars, and it is printed from its cents. */
 function side(value: number): string {
   if (!value) {
     return "";
   }
 
-  return dollars.format(value);
+  return plainDollars(toCents(value));
 }
 
 /* The change to the account: plain when it went up, in parentheses when it
@@ -106,7 +94,7 @@ function signed(value: number): string {
     return "";
   }
 
-  return accountingDollars.format(value);
+  return accountingDollars(toCents(value));
 }
 
 /* A transaction opened from a narrowed journal comes back to that journal,
@@ -129,16 +117,6 @@ function referenceCell(row: GridRow, filter: JournalFilter, path: string): CellC
   return { text: row.reference, href: openUrl(row, filter, path), mono: true };
 }
 
-function kindOf(accounts: Account[], accountId: string): AccountKind | "" {
-  const account = accounts.find((each) => each.id === accountId);
-
-  if (!account) {
-    return "";
-  }
-
-  return account.kind;
-}
-
 /* Only a line of a draft can be changed. A posted line is reversed. */
 function isDraft(row: GridRow): boolean {
   return row.status === TransactionStatus.Draft;
@@ -151,10 +129,10 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
     tone: KIND_TONES[account.kind],
   }));
 
-  const kindOptions = Object.entries(KIND_LABELS).map(([kind, label]) => ({
+  const kindOptions = ACCOUNT_KINDS.map((kind) => ({
     value: kind,
-    label,
-    tone: KIND_TONES[kind as AccountKind],
+    label: kindName(kind),
+    tone: KIND_TONES[kind],
   }));
 
   return [
@@ -371,20 +349,6 @@ function journalActions(data: JournalData, held: Held): RowAction<GridRow>[] {
   ];
 }
 
-/* A typed debit clears the credit, and a typed credit the debit. Clearing
-   one leaves the other as it was. */
-function withTypedSide(line: JournalLine, key: string, cents: number): JournalLine {
-  if (key === "debit") {
-    const creditCents = cents > 0 ? 0 : line.creditCents;
-
-    return { ...line, debitCents: cents, creditCents };
-  }
-
-  const debitCents = cents > 0 ? 0 : line.debitCents;
-
-  return { ...line, debitCents, creditCents: cents };
-}
-
 /* The journal line a committed cell edit asks for. The grid shows and edits
    dollars, and a typed amount becomes whole cents here, as the debit or the
    credit it stands for. */
@@ -392,7 +356,7 @@ function editedLine(accounts: Account[], change: CellChange<GridRow>): JournalLi
   const line = toLine(change.row);
 
   if (change.key === "amount") {
-    const kind = kindOf(accounts, line.accountId) || AccountKind.Asset;
+    const kind = kindOf(accounts, line.accountId);
 
     return { ...line, ...sidesOf(kind, toCents(Number(change.value ?? 0))) };
   }
@@ -501,7 +465,7 @@ function filterTotal(data: JournalData, held: Held): string {
     return account.kind === AccountKind.Asset || account.kind === AccountKind.Cogs || account.kind === AccountKind.Expense;
   });
 
-  return `${entries}, ${accountingDollars.format(toDollars(risesWithDebit ? debits : -debits))}`;
+  return `${entries}, ${accountingDollars(risesWithDebit ? debits : -debits)}`;
 }
 
 /* Saves the edited line of a draft. The date and memo belong to the
@@ -659,7 +623,7 @@ function emptyText(filter: JournalFilter): string {
       </a>
     </div>
 
-    <p e:if={held.error !== ""} class="ledger-journal-error" role="alert">{held.error}</p>
+    <Alert e:if={held.error !== ""} variant="danger" description={held.error} />
 
     <DataGrid
       label="Journal"

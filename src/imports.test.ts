@@ -328,8 +328,10 @@ test("imports", () => {
     saveRule({ pattern: "ACME PAYROLL", accountId: findAccount("6200").id });
 
     const review = new Review({
-      data: { title: "Review", path: "/books", accounts: listAccounts(), imports: listPendingImports() },
+      data: { title: "Review", path: "/books", accounts: listAccounts(), imports: listPendingImports(1), waiting: 3 },
     }).toHtml();
+
+    assert(review.includes("3 transactions waiting, the oldest 1 shown"), "the page does not say more are waiting");
 
     assert(review.includes("AWS Monthly Bill"), "the description is not listed");
     assert(review.includes("($899.83)"), "the amount is not listed");

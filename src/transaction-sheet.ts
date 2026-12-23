@@ -18,6 +18,7 @@ import {
   toDollars,
   toLine,
 } from "./models";
+import { accountingDollars, plainDollars } from "./money";
 
 export function sideOf(accounts: Account[], line: JournalLine): EquationSide {
   return equationSide(kindOf(accounts, line.accountId));
@@ -74,15 +75,6 @@ export const ADD = "add";
 
 export const TOTAL = "total";
 
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-
-/* Accounting notation: a negative amount is written in parentheses. */
-const accountingDollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  currencySign: "accounting",
-});
-
 export function isTotal(row: GridRow): boolean {
   return row.id === TOTAL;
 }
@@ -133,7 +125,7 @@ function withAccount(
 
 /* A typed debit clears the credit, and a typed credit the debit. Clearing
    one leaves the other as it was. */
-function withTypedSide(line: JournalLine, key: string, cents: number): JournalLine {
+export function withTypedSide(line: JournalLine, key: string, cents: number): JournalLine {
   if (key === "debit") {
     const creditCents = cents > 0 ? 0 : line.creditCents;
 
@@ -250,7 +242,7 @@ function balanceMark(total: GridRow): CellContent {
     return { text: "Balanced", icon: "check" };
   }
 
-  return { text: `Off by ${dollars.format(Math.abs(total.offByCents) / 100)}`, icon: "alert-circle" };
+  return { text: `Off by ${plainDollars(Math.abs(total.offByCents))}`, icon: "alert-circle" };
 }
 
 function accountCell(accounts: Account[], row: GridRow): CellContent {
@@ -288,7 +280,7 @@ function amountCell(row: GridRow, key: string): string {
     return "";
   }
 
-  return accountingDollars.format(value);
+  return accountingDollars(toCents(value));
 }
 
 function amountColumn(
