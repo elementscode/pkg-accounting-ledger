@@ -4,9 +4,15 @@
 -- chart of accounts. A row of ledger.transactions is one dated event, and its
 -- ledger.entries are the lines it posts. The entries of a posted transaction
 -- balance, and a trigger refuses a commit that would leave one out of
--- balance. ledger.imports holds each transaction that came from a bank or a
--- payment processor, and ledger.rules maps a description pattern to an
--- account. Money is whole cents.
+-- balance. A posted transaction and its entries never change: a correction
+-- is a second transaction that reverses the first. ledger.books holds the
+-- day the books are closed through. ledger.imports holds each transaction
+-- that came from a bank or a payment processor, and ledger.rules maps a
+-- description pattern to an account. Money is whole cents.
+--
+-- The triggers named guard... refuse a write that would break the books,
+-- whoever makes it: the package, an app, or a person in a database shell.
+-- INVARIANTS.md lists what each one holds.
 --
 -- Every statement can run twice without error, and names only the ledger
 -- schema.
@@ -68,18 +74,141 @@ create table if not exists ledger.accounts (
   id uuid primary key default uuidGenerateV7(),
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
-  code text not null check (code <> ''),
+  code text not null,
   name text not null check (name <> ''),
   kind ledger.accountKind not null,
 
-  constraint accountsCode unique (code)
+  constraint accountsCode unique (code),
+
+  -- Four digits, so that codes compare as text the way they compare as
+  -- numbers. The statements read an account's place from its code: an asset
+  -- below 1100 is cash, and one from 1500 is a long-term asset.
+  constraint accountsCodeForm check (code ~ '^[0-9]{4}$')
 );
 
 create or replace trigger accountsTouchUpdatedAt
   before update on ledger.accounts
   for each row execute function ledger.touchUpdatedAt();
 
+-- Refuses a change to what an account is once it has entries: its kind, and
+-- whether its code makes it cash (below 1100) or a long-term asset (1500 and
+-- above). Either change would move every entry the account already has to
+-- another line of the statements. The row is locked first, so an entry being
+-- written to the account by another session is seen before the change is
+-- allowed.
+create or replace function ledger.guardAccount()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.kind = old.kind
+    and (new.code < '1100') = (old.code < '1100')
+    and (new.code >= '1500') = (old.code >= '1500') then
+    return new;
+  end if;
+
+  perform 1
+  from ledger.accounts
+  where id = old.id
+  for update;
+
+  if exists (select 1 from ledger.entries where accountId = old.id) then
+    raise exception 'Account % has entries, so its kind and its place in the statements cannot change.', old.code
+      using errcode = 'check_violation';
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace trigger accountsGuard
+  before update on ledger.accounts
+  for each row execute function ledger.guardAccount();
+
+-- The day the books are closed through. No transaction dated on or before
+-- it can be posted, and since a posted transaction never changes, nothing
+-- in a closed period changes. The table has one row. closedThroughOn is null
+-- while no period is closed.
+create table if not exists ledger.books (
+  id boolean primary key default true,
+  createdAt timestamptz not null default now(),
+  updatedAt timestamptz not null default now(),
+  closedThroughOn date,
+
+  -- When closedThroughOn was last set. A check of the books compares it
+  -- with when each transaction of the closed period was posted.
+  closedAt timestamptz,
+
+  constraint booksOneRow check (id)
+);
+
+-- Stamps the moment the closing day changes. The row is locked first, which
+-- waits for every transaction that is being posted, so the stamp is later
+-- than each of them.
+create or replace function ledger.guardBooks()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.closedThroughOn is distinct from old.closedThroughOn then
+    perform 1
+    from ledger.books
+    for update;
+
+    new.closedAt := clock_timestamp();
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace trigger booksGuard
+  before update on ledger.books
+  for each row execute function ledger.guardBooks();
+
+insert into ledger.books (id)
+values (true)
+on conflict (id) do nothing;
+
+create or replace trigger booksTouchUpdatedAt
+  before update on ledger.books
+  for each row execute function ledger.touchUpdatedAt();
+
+-- The row of ledger.books stays. Without it no day would be closed.
+create or replace function ledger.keepBooks()
+returns trigger
+language plpgsql
+as $$
+begin
+  raise exception 'The row of ledger.books cannot be deleted.'
+    using errcode = 'check_violation';
+end;
+$$;
+
+create or replace trigger booksKept
+  before delete on ledger.books
+  for each row execute function ledger.keepBooks();
+
+create or replace trigger booksNotTruncated
+  before truncate on ledger.books
+  for each statement execute function ledger.keepBooks();
+
 create sequence if not exists ledger.transactionNumbers;
+
+-- The reference of the transaction with a number: TX-0007, TX-0123, and
+-- from ten thousand on the number as it is, TX-10080. lpad alone would cut
+-- a longer number down to four digits, and two transactions would be given
+-- one reference.
+create or replace function ledger.referenceOf(number bigint)
+returns text
+language sql
+immutable
+as $$
+  select 'TX-' || case
+    when number < 10000 then lpad(number::text, 4, '0')
+    else number::text
+  end;
+$$;
 
 create table if not exists ledger.transactions (
   id uuid primary key default uuidGenerateV7(),
@@ -87,30 +216,42 @@ create table if not exists ledger.transactions (
   updatedAt timestamptz not null default now(),
   postedOn date not null default current_date,
   reference text not null
-    default 'TX-' || lpad(nextval('ledger.transactionNumbers')::text, 4, '0'),
+    default ledger.referenceOf(nextval('ledger.transactionNumbers')),
 
   -- An empty memo is a transaction nobody has described yet.
   memo text not null,
   status ledger.transactionStatus not null,
 
   -- The record in another package the transaction was posted from. source is
-  -- the app's name for the kind of record, such as 'billing.payment' or
-  -- 'bank', and sourceId is that record's id, such as a billing.payments.id.
+  -- the app's name for the kind of record, such as 'payment' or 'bank', and
+  -- sourceId is that record's id, the id of a row of another package.
   -- Both are null for a transaction a person wrote. Posting the same source
   -- and sourceId twice returns the first transaction, so an import can run
   -- again.
   source text,
   sourceId text,
 
+  -- The posted transaction this one reverses: the same entries with each
+  -- debit and credit swapped. Null for every other transaction.
+  reversesId uuid references ledger.transactions (id) on delete restrict,
+
   constraint transactionsReference unique (reference),
+  constraint transactionsNotOwnReversal check (reversesId <> id),
   constraint transactionsSource unique (source, sourceId),
   constraint transactionsSourcePair check ((source is null) = (sourceId is null)),
   constraint transactionsSourceNamed check (source <> '' and sourceId <> '')
 );
 
+-- A table made by an earlier form of this file takes the default too.
+alter table ledger.transactions
+  alter column reference set default ledger.referenceOf(nextval('ledger.transactionNumbers'));
+
 create index if not exists transactionsPostedOn on ledger.transactions (postedOn);
 
 create index if not exists transactionsStatus on ledger.transactions (status);
+
+-- A transaction is reversed once at most.
+create unique index if not exists transactionsReversesId on ledger.transactions (reversesId);
 
 create or replace trigger transactionsTouchUpdatedAt
   before update on ledger.transactions
@@ -143,6 +284,203 @@ create index if not exists entriesCreatedAt on ledger.entries (createdAt);
 create or replace trigger entriesTouchUpdatedAt
   before update on ledger.entries
   for each row execute function ledger.touchUpdatedAt();
+
+-- Holds the life of a transaction. It starts as a draft. A draft becomes
+-- posted once, when its entries balance and its day is after the day the
+-- books are closed through. A posted transaction is never changed and never
+-- deleted. A transaction that reverses another has that one's entries with
+-- each debit and credit swapped.
+create or replace function ledger.guardTransaction()
+returns trigger
+language plpgsql
+as $$
+declare
+  closed date;
+  debits bigint;
+  credits bigint;
+  blank bigint;
+begin
+  if tg_op = 'DELETE' then
+    if old.status = 'posted' then
+      raise exception 'Transaction % is posted and cannot be deleted. Reverse it instead.', old.reference
+        using errcode = 'check_violation';
+    end if;
+
+    return old;
+  end if;
+
+  if tg_op = 'INSERT' then
+    if new.status <> 'draft' then
+      raise exception 'A new transaction is a draft. It is posted after its entries are written.'
+        using errcode = 'check_violation';
+    end if;
+
+    -- The share lock keeps the reversed transaction as it is until this
+    -- database transaction ends.
+    if new.reversesId is not null and not exists (
+      select 1
+      from ledger.transactions t
+      where t.id = new.reversesId
+        and t.status = 'posted'
+        and t.reversesId is null
+      for share
+    ) then
+      raise exception 'A transaction reverses a posted transaction that is not itself a reversal.'
+        using errcode = 'check_violation';
+    end if;
+
+    return new;
+  end if;
+
+  if old.status = 'posted' then
+    raise exception 'Transaction % is posted and cannot be changed. Reverse it instead.', old.reference
+      using errcode = 'check_violation';
+  end if;
+
+  if new.id <> old.id
+    or new.reference <> old.reference
+    or new.reversesId is distinct from old.reversesId then
+    raise exception 'The id, the reference and the reversed transaction of transaction % never change.', old.reference
+      using errcode = 'check_violation';
+  end if;
+
+  if new.status <> 'posted' then
+    return new;
+  end if;
+
+  -- The draft is being posted. The share lock on the row of ledger.books
+  -- makes a close of the books wait for this database transaction, and this
+  -- one wait for a close that has not committed yet.
+  select b.closedThroughOn
+  into closed
+  from ledger.books b
+  for share;
+
+  if new.postedOn <= closed then
+    raise exception 'The books are closed through %, so transaction % cannot be posted on %.', closed, new.reference, new.postedOn
+      using errcode = 'check_violation';
+  end if;
+
+  select
+    coalesce(sum(e.debitCents), 0),
+    coalesce(sum(e.creditCents), 0),
+    count(*) filter (where e.debitCents = 0 and e.creditCents = 0)
+  into debits, credits, blank
+  from ledger.entries e
+  where e.transactionId = new.id;
+
+  if debits <> credits or debits = 0 then
+    raise exception 'The entries of transaction % do not balance.', new.reference
+      using errcode = 'check_violation';
+  end if;
+
+  if blank > 0 then
+    raise exception 'Transaction % has an entry with no amount.', new.reference
+      using errcode = 'check_violation';
+  end if;
+
+  if new.reversesId is not null and (
+    exists (
+      select e.accountId, e.debitCents, e.creditCents
+      from ledger.entries e
+      where e.transactionId = new.id
+      except all
+      select e.accountId, e.creditCents, e.debitCents
+      from ledger.entries e
+      where e.transactionId = new.reversesId
+    )
+    or exists (
+      select e.accountId, e.creditCents, e.debitCents
+      from ledger.entries e
+      where e.transactionId = new.reversesId
+      except all
+      select e.accountId, e.debitCents, e.creditCents
+      from ledger.entries e
+      where e.transactionId = new.id
+    )
+  ) then
+    raise exception 'Transaction % does not reverse every entry of the transaction it names.', new.reference
+      using errcode = 'check_violation';
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace trigger transactionsGuard
+  before insert or update or delete on ledger.transactions
+  for each row execute function ledger.guardTransaction();
+
+-- Entries are written only while their transaction is a draft, and an entry
+-- stays in the transaction it was written to. The share lock on the
+-- transaction makes a posting of it wait for this write, and this write wait
+-- for a posting that has not committed yet. A delete finds no transaction
+-- when the draft itself is being deleted, and is allowed.
+create or replace function ledger.guardEntry()
+returns trigger
+language plpgsql
+as $$
+declare
+  parentId uuid;
+  postedReference text;
+  parentStatus ledger.transactionStatus;
+begin
+  if tg_op = 'UPDATE' and (new.transactionId <> old.transactionId or new.id <> old.id) then
+    raise exception 'An entry stays in its transaction and keeps its id.'
+      using errcode = 'check_violation';
+  end if;
+
+  if tg_op = 'DELETE' then
+    parentId := old.transactionId;
+  else
+    parentId := new.transactionId;
+  end if;
+
+  select
+    t.reference,
+    t.status
+  into
+    postedReference,
+    parentStatus
+  from ledger.transactions t
+  where t.id = parentId
+  for share;
+
+  if found and parentStatus = 'posted' then
+    raise exception 'Transaction % is posted, so its entries cannot be added, changed or deleted. Reverse it instead.', postedReference
+      using errcode = 'check_violation';
+  end if;
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace trigger entriesGuard
+  before insert or update or delete on ledger.entries
+  for each row execute function ledger.guardEntry();
+
+-- truncate skips the row triggers above, so it is refused.
+create or replace function ledger.refuseTruncate()
+returns trigger
+language plpgsql
+as $$
+begin
+  raise exception 'The ledger''s transactions and entries cannot be truncated.'
+    using errcode = 'check_violation';
+end;
+$$;
+
+create or replace trigger transactionsNotTruncated
+  before truncate on ledger.transactions
+  for each statement execute function ledger.refuseTruncate();
+
+create or replace trigger entriesNotTruncated
+  before truncate on ledger.entries
+  for each statement execute function ledger.refuseTruncate();
 
 -- Refuses a posted transaction whose debits and credits differ, or that has
 -- no amount. It runs for each written entry and for each transaction whose
@@ -240,7 +578,7 @@ create table if not exists ledger.imports (
 
   -- The record in another package the import was read from. source is the
   -- app's name for the kind of record, such as 'bank', and sourceId is that
-  -- record's id, such as a bankFeeds.transactions.id. The same source and
+  -- record's id, the id of a row of another package. The same source and
   -- sourceId is imported once.
   source text not null check (source <> ''),
   sourceId text not null check (sourceId <> ''),
@@ -298,3 +636,58 @@ create unique index if not exists importsTransactionId on ledger.imports (transa
 create or replace trigger importsTouchUpdatedAt
   before update on ledger.imports
   for each row execute function ledger.touchUpdatedAt();
+
+-- Holds the life of an import. What came from the bank never changes: its
+-- source, sourceId, day, amount and cash account. An import is marked posted
+-- only with a posted transaction that has its source and sourceId and moves
+-- its amount on its cash account. A posted import is never changed and never
+-- deleted.
+create or replace function ledger.guardImport()
+returns trigger
+language plpgsql
+as $$
+begin
+  if tg_op <> 'INSERT' and old.status = 'posted' then
+    raise exception 'The import % % is posted and cannot be changed or deleted.', old.source, old.sourceId
+      using errcode = 'check_violation';
+  end if;
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+
+  if tg_op = 'UPDATE' and (
+    new.id <> old.id
+    or new.source <> old.source
+    or new.sourceId <> old.sourceId
+    or new.postedOn <> old.postedOn
+    or new.amountCents <> old.amountCents
+    or new.cashAccountId <> old.cashAccountId
+  ) then
+    raise exception 'The source, sourceId, day, amount and cash account of an import never change.'
+      using errcode = 'check_violation';
+  end if;
+
+  if new.status = 'posted' and not exists (
+    select 1
+    from ledger.transactions t
+    join ledger.entries e on e.transactionId = t.id
+    where t.id = new.transactionId
+      and t.status = 'posted'
+      and t.source = new.source
+      and t.sourceId = new.sourceId
+      and e.accountId = new.cashAccountId
+      and e.debitCents = greatest(new.amountCents, 0)
+      and e.creditCents = greatest(-new.amountCents, 0)
+  ) then
+    raise exception 'The import % % is posted only with the posted transaction of its source that moves its amount on its cash account.', new.source, new.sourceId
+      using errcode = 'check_violation';
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace trigger importsGuard
+  before insert or update or delete on ledger.imports
+  for each row execute function ledger.guardImport();

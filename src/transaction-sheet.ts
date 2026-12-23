@@ -215,13 +215,18 @@ function debitsFirst(lines: JournalLine[]): JournalLine[] {
 /**
  * The rows of the grid: the lines of the transaction with their amounts in
  * dollars, a row that adds an entry, then one row with the total of each
- * column.
+ * column. locked is true for a posted transaction, which cannot be changed.
  */
-export function sheetRows(accounts: Account[], lines: JournalLine[], mode: ViewMode): GridRow[] {
+export function sheetRows(
+  accounts: Account[],
+  lines: JournalLine[],
+  mode: ViewMode,
+  locked: boolean = false,
+): GridRow[] {
   const add = { id: ADD };
 
   if (lines.length === 0) {
-    return [add];
+    return locked ? [] : [add];
   }
 
   let ordered = lines;
@@ -231,6 +236,11 @@ export function sheetRows(accounts: Account[], lines: JournalLine[], mode: ViewM
   }
 
   const shown = ordered.map((line) => toDisplay(accounts, line));
+
+  // A posted transaction takes no more entries, so it has no row to add one.
+  if (locked) {
+    return [...shown, totalRow(accounts, lines)];
+  }
 
   return [...shown, add, totalRow(accounts, lines)];
 }
@@ -291,7 +301,7 @@ function amountColumn(
     header,
     type: "currency",
     align: "center",
-    size: 200,
+    size: 160,
     cell: (row: GridRow) => amountCell(row, key),
     editable: (row: GridRow) => isLine(row) && editable(row),
   };
@@ -304,7 +314,7 @@ function signColumn(id: string, sign: string): EditableColumn<GridRow> {
     id,
     header: sign,
     align: "center",
-    size: 72,
+    size: 48,
     cellSelection: false,
     value: (row: GridRow) => (isTotal(row) ? sign : ""),
   };
@@ -314,35 +324,40 @@ function equationAmount(
   accounts: Account[],
   column: EquationColumn,
   header: string,
+  locked: boolean,
 ): EditableColumn<GridRow> {
   return amountColumn(column, header, (row) => {
-    return equationColumn(kindOf(accounts, row.accountId)) === column;
+    return !locked && equationColumn(kindOf(accounts, row.accountId)) === column;
   });
 }
 
-function amountColumns(accounts: Account[], mode: ViewMode): EditableColumn<GridRow>[] {
+function amountColumns(accounts: Account[], mode: ViewMode, locked: boolean): EditableColumn<GridRow>[] {
   if (mode === "debitCredit") {
     return [
-      amountColumn("debit", "Debit", () => true),
+      amountColumn("debit", "Debit", () => !locked),
       signColumn("equals", "="),
-      amountColumn("credit", "Credit", () => true),
+      amountColumn("credit", "Credit", () => !locked),
     ];
   }
 
   if (mode === "signed") {
-    return [amountColumn("net", "Debit +  Credit −", () => true)];
+    return [amountColumn("net", "Debit +  Credit −", () => !locked)];
   }
 
   return [
-    equationAmount(accounts, "assets", "Assets"),
+    equationAmount(accounts, "assets", "Assets", locked),
     signColumn("equals", "="),
-    equationAmount(accounts, "liabilities", "Liabilities"),
+    equationAmount(accounts, "liabilities", "Liabilities", locked),
     signColumn("plus", "+"),
-    equationAmount(accounts, "equity", "Equity"),
+    equationAmount(accounts, "equity", "Equity", locked),
   ];
 }
 
-export function sheetColumns(accounts: Account[], mode: ViewMode): EditableColumn<GridRow>[] {
+export function sheetColumns(
+  accounts: Account[],
+  mode: ViewMode,
+  locked: boolean = false,
+): EditableColumn<GridRow>[] {
   const accountOptions = accounts.map((account) => ({
     value: account.id,
     label: accountLabel(account),
@@ -351,13 +366,13 @@ export function sheetColumns(accounts: Account[], mode: ViewMode): EditableColum
   const account: EditableColumn<GridRow> = {
     key: "accountId",
     header: "Account",
-    size: 320,
+    size: 260,
     options: accountOptions,
     cell: (row: GridRow) => accountCell(accounts, row),
-    editable: (row: GridRow) => isLine(row),
+    editable: (row: GridRow) => !locked && isLine(row),
     editor: "select",
     rowHeader: true,
   };
 
-  return [account, ...amountColumns(accounts, mode)];
+  return [account, ...amountColumns(accounts, mode, locked)];
 }

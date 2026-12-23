@@ -19,7 +19,7 @@ import {
   StoredImport,
 } from "./models";
 import { derivePattern } from "./patterns";
-import { addAccounts, findAccount, findAccountById, listAccounts, post } from "./services";
+import { addAccounts, findAccount, findAccountById, listAccounts, openDay, post } from "./services";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -104,7 +104,8 @@ export function matchRule(description: string): Rule | undefined {
       or (kind = ${RuleKind.Exact}::ledger.ruleKind and lower(pattern) = lower(${description}))
     order by
       length(pattern) desc,
-      createdAt
+      createdAt,
+      id
     limit 1
   `.first() ?? undefined;
 }
@@ -251,7 +252,7 @@ function checkImported(transaction: ImportedTransaction): Account {
     throw new ValidationError("postedOn is a calendar day, such as 2026-12-14.");
   }
 
-  if (!Number.isInteger(transaction.amountCents) || transaction.amountCents === 0) {
+  if (!Number.isSafeInteger(transaction.amountCents) || transaction.amountCents === 0) {
     throw new ValidationError("amountCents is a whole number of cents, and not zero.");
   }
 
@@ -302,14 +303,16 @@ function readImport(id: string): ImportRow {
 
 /* Posts the journal entry of an import against an account, and marks the
    import posted. Money that left the cash account is a debit on the account
-   and a credit on cash. Money that arrived is the other way round. */
+   and a credit on cash. Money that arrived is the other way round. The
+   entry is dated the import's day, or the first open day when that day is
+   in a closed period. */
 function postImport(row: ImportRow, account: Account): string {
   const cents = Math.abs(row.amountCents);
   const left = row.amountCents < 0;
   const cashCode = findAccountById(row.cashAccountId).code;
 
   const transactionId = post({
-    postedOn: row.postedOn,
+    postedOn: openDay(row.postedOn),
     memo: row.description,
     source: row.source,
     sourceId: row.sourceId,
@@ -557,8 +560,16 @@ export function classifyPending(limit: number = 50): number {
     const account = rule ? accountWithId(accounts, rule.accountId) : undefined;
 
     // A rule saved since the row was stored posts it with no classify call.
+    // The row is read again under its lock: a person may have approved it
+    // since the list above was read, and a posted import is left as it is.
     if (account) {
-      db.tx(() => postImport(readImport(row.id), account));
+      db.tx(() => {
+        const locked = readImport(row.id);
+
+        if (locked.status !== ImportStatus.Posted) {
+          postImport(locked, account);
+        }
+      });
     } else {
       classifyStored(row, accounts);
     }
@@ -592,6 +603,12 @@ function approvedAccount(row: ImportRow, approval: Approval): Account {
   if (approval.createNewAccount) {
     if (!row.newAccount) {
       throw new ValidationError("This import has no proposed account to create.");
+    }
+
+    // The code was free when the account was proposed. An account that
+    // took it since is not renamed or given another kind here.
+    if (listAccounts().some((account) => account.code === row.newAccount?.code)) {
+      throw new ValidationError(`An account with the code ${row.newAccount.code} exists now. Pick an account.`);
     }
 
     addAccounts([row.newAccount]);

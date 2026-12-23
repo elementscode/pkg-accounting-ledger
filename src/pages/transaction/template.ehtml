@@ -1,6 +1,8 @@
 import "./style.css";
 import type { TransactionData } from "./index";
-import { LiveView } from "@elements/app";
+import { LiveView, redirect } from "@elements/app";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
 import { CellChange, DataGrid, RowAction, dataTable } from "@elements/ui/data-grid";
 import { Icon } from "@elements/ui/icon";
 import { Input } from "@elements/ui/input";
@@ -10,10 +12,18 @@ import {
   GridRow,
   JournalLine,
   Transaction,
+  TransactionStatus,
   equationSide,
   toLine,
 } from "../../models";
-import { saveTransaction } from "../../services";
+import { transactionUrl } from "../../accounts";
+import {
+  discardTransaction,
+  postTransaction,
+  reenterTransaction,
+  reverseTransaction,
+  saveTransaction,
+} from "../../services";
 import {
   ViewMode,
   defaultAccount,
@@ -27,16 +37,86 @@ import {
   withEffect,
 } from "../../transaction-sheet";
 
-/** Which of the three ways the grid writes the entry. */
+/** Which of the three ways the grid writes the entry, and why the server refused the last change. */
 interface View {
   mode: ViewMode;
+  error: string;
+}
+
+/* A draft can be changed. A posted transaction cannot. */
+function isDraft(transaction: Transaction): boolean {
+  return transaction.status === TransactionStatus.Draft;
+}
+
+/* Each change below is one the server may refuse. Its reason is shown
+   when it does. */
+function reasonOf(e: unknown): string {
+  return (e as Error).message;
+}
+
+/* Posts the draft. From then on the page shows it as posted. */
+function postDraft(view: View, transaction: Transaction): void {
+  view.error = "";
+
+  try {
+    transaction.status = postTransaction(transaction.id).status;
+  } catch (e) {
+    view.error = reasonOf(e);
+  }
+}
+
+function discardDraft(view: View, transaction: Transaction, back: string): void {
+  view.error = "";
+
+  try {
+    discardTransaction(transaction.id);
+    redirect(back);
+  } catch (e) {
+    view.error = reasonOf(e);
+  }
+}
+
+/* A reversal is a transaction of its own, and opens on its page. */
+function reverseIt(view: View, transaction: Transaction, path: string): void {
+  view.error = "";
+
+  try {
+    redirect(transactionUrl(reverseTransaction(transaction.id), path));
+  } catch (e) {
+    view.error = reasonOf(e);
+  }
+}
+
+/* Reverses the transaction and opens a draft with the same lines to correct. */
+function reenterIt(view: View, transaction: Transaction, path: string): void {
+  view.error = "";
+
+  try {
+    redirect(transactionUrl(reenterTransaction(transaction.id), path));
+  } catch (e) {
+    view.error = reasonOf(e);
+  }
+}
+
+function balanced(lines: LiveView<JournalLine>, accounts: Account[]): boolean {
+  const all = lines.map((line) => line);
+
+  return all.some((line) => line.debitCents + line.creditCents > 0) && unexplainedCents(accounts, all) === 0;
 }
 
 /* The date and the memo are saved on the transaction. Each line carries a
    copy of them, which is brought up to date here so a later edit of a line
    does not write the old ones back. */
-function saveDetails(lines: LiveView<JournalLine>, transaction: Transaction): void {
-  saveTransaction(transaction);
+function saveDetails(view: View, lines: LiveView<JournalLine>, transaction: Transaction): void {
+  view.error = "";
+
+  try {
+    saveTransaction(transaction);
+  } catch (e) {
+    view.error = reasonOf(e);
+
+    return;
+  }
 
   for (const line of lines) {
     line.memo = transaction.memo;
@@ -50,6 +130,7 @@ function blankLine(transaction: Transaction, account: Account): JournalLine {
     reference: transaction.reference,
     postedOn: transaction.postedOn,
     memo: transaction.memo,
+    status: transaction.status,
     accountId: account.id,
     debitCents: 0,
     creditCents: 0,
@@ -63,7 +144,7 @@ function onCellEdit(
   view: View,
   change: CellChange<GridRow>,
 ): void {
-  if (!isLine(change.row)) {
+  if (!isLine(change.row) || change.row.status !== TransactionStatus.Draft) {
     return;
   }
 
@@ -105,7 +186,11 @@ function onRowChosen(
   }
 }
 
-function sheetActions(lines: LiveView<JournalLine>): RowAction<GridRow>[] {
+function sheetActions(lines: LiveView<JournalLine>, transaction: Transaction): RowAction<GridRow>[] {
+  if (!isDraft(transaction)) {
+    return [];
+  }
+
   return [
     {
       id: "remove",
@@ -149,9 +234,11 @@ function sheetTable(
   transaction: Transaction,
   view: View,
 ) {
-  return dataTable(sheetRows(accounts, lines.map((line) => line), view.mode), {
-    columns: sheetColumns(accounts, view.mode),
-    actions: sheetActions(lines),
+  const locked = !isDraft(transaction);
+
+  return dataTable(sheetRows(accounts, lines.map((line) => line), view.mode, locked), {
+    columns: sheetColumns(accounts, view.mode, locked),
+    actions: sheetActions(lines, transaction),
     rowTone: (row: GridRow) => totalTone(row),
     onCellEdit: (change: CellChange<GridRow>) => onCellEdit(lines, accounts, view, change),
     onRowClick: (row: GridRow) => onRowChosen(lines, accounts, transaction, row),
@@ -175,12 +262,13 @@ function backLabel(accounts: Account[], back: string): string {
 
 /**
  * The page of one transaction: its memo and date, and its entries in a grid
- * that edits in place, with a totals row that says whether they balance.
- * data is what load() returns.
+ * with a totals row that says whether they balance. A draft edits in place
+ * and has a button that posts it. A posted transaction is read only, with
+ * buttons that reverse it. data is what load() returns.
  */
 <Transaction (
   data: TransactionData,
-  private view: View = { mode: "equation" },
+  private view: View = { mode: "equation", error: "" },
 )>
   <div class="ledger-transaction stack is-xl">
     <a class="link-muted row is-sm" href={data.back}>
@@ -189,7 +277,71 @@ function backLabel(accounts: Account[], back: string): string {
     </a>
 
     <header class="stack is-md">
-      <h1>Transaction {data.transaction.reference}</h1>
+      <div class="ledger-transaction-title">
+        <h1>Transaction {data.transaction.reference}</h1>
+
+        <Badge e:if={isDraft(data.transaction)} variant="warning" dot>Draft</Badge>
+        <Badge e:else variant="success" dot>Posted</Badge>
+
+        <div class="ledger-transaction-actions">
+          <Button
+            e:if={isDraft(data.transaction)}
+            variant="primary"
+            size="sm"
+            disabled={!balanced(data.lines, data.accounts)}
+            onclick={() => postDraft(view, data.transaction)}
+          >
+            Post
+          </Button>
+
+          <Button
+            e:if={isDraft(data.transaction)}
+            variant="outline"
+            size="sm"
+            onclick={() => discardDraft(view, data.transaction, data.back)}
+          >
+            Delete draft
+          </Button>
+
+          <Button
+            e:if={data.canReverse && !isDraft(data.transaction)}
+            variant="outline"
+            size="sm"
+            onclick={() => reverseIt(view, data.transaction, data.path)}
+          >
+            Reverse
+          </Button>
+
+          <Button
+            e:if={data.canReverse && !isDraft(data.transaction)}
+            variant="outline"
+            size="sm"
+            onclick={() => reenterIt(view, data.transaction, data.path)}
+          >
+            Reverse and re-enter
+          </Button>
+        </div>
+      </div>
+
+      <p e:if={isDraft(data.transaction)} class="ledger-transaction-note">
+        A draft counts in no balance or statement until it is posted.
+      </p>
+
+      <p e:if={!isDraft(data.transaction) && data.canReverse} class="ledger-transaction-note">
+        A posted transaction cannot be changed. To correct it, reverse it.
+      </p>
+
+      <p e:if={data.transaction.reverses} class="ledger-transaction-note">
+        Reverses
+        <a class="link-action" href={transactionUrl(data.transaction.reverses ?? "", data.path)}>{data.transaction.reverses}</a>.
+      </p>
+
+      <p e:if={data.transaction.reversedBy} class="ledger-transaction-note">
+        Reversed by
+        <a class="link-action" href={transactionUrl(data.transaction.reversedBy ?? "", data.path)}>{data.transaction.reversedBy}</a>.
+      </p>
+
+      <p e:if={view.error !== ""} class="ledger-transaction-error" role="alert">{view.error}</p>
 
       <div class="ledger-transaction-details">
         <Input
@@ -198,7 +350,8 @@ function backLabel(accounts: Account[], back: string): string {
           value={data.transaction.memo}
           placeholder="Memo"
           aria-label="Memo"
-          onchange={() => saveDetails(data.lines, data.transaction)}
+          disabled={!isDraft(data.transaction)}
+          onchange={() => saveDetails(view, data.lines, data.transaction)}
         />
 
         <input
@@ -207,7 +360,8 @@ function backLabel(accounts: Account[], back: string): string {
           name="postedOn"
           value={data.transaction.postedOn}
           aria-label="Date"
-          onchange={() => saveDetails(data.lines, data.transaction)}
+          disabled={!isDraft(data.transaction)}
+          onchange={() => saveDetails(view, data.lines, data.transaction)}
         >
       </div>
     </header>

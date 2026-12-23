@@ -195,6 +195,7 @@ test("transaction", () => {
         transaction,
         accounts: listAccounts(),
         lines: journal.view({ transactionId: transaction.id }),
+        canReverse: false,
         back: "/books/journal",
       },
     }).toHtml();

@@ -1,7 +1,7 @@
 import { LiveView, Request, Response } from "@elements/app";
 import { authorize, ledgerOptions } from "../../configure";
 import { ownPage } from "../../filter";
-import { Account, JournalLine, LedgerAction, Transaction } from "../../models";
+import { Account, JournalLine, LedgerAction, Transaction, TransactionStatus } from "../../models";
 import { findTransaction, journal, listAccounts } from "../../services";
 
 /** What the page of one transaction shows. path is where the app routes the ledger's pages. */
@@ -11,6 +11,9 @@ export interface TransactionData {
   transaction: Transaction;
   accounts: Account[];
   lines: LiveView<JournalLine>;
+
+  /** Whether the transaction can be reversed: it is posted, is not a reversal and has none. */
+  canReverse: boolean;
 
   /** The page the transaction was opened from. */
   back: string;
@@ -49,6 +52,9 @@ export default function load(req: Request, res: Response): TransactionData {
     transaction,
     accounts: listAccounts(),
     lines: journal.view({ transactionId: transaction.id }),
+    canReverse: transaction.status === TransactionStatus.Posted
+      && transaction.reverses === null
+      && transaction.reversedBy === null,
     back: cameFrom(req.query.back, path),
   };
 }

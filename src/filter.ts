@@ -8,11 +8,15 @@ const KINDS: string[] = [...ACCOUNT_KINDS, "cash"];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function noFilter(): JournalFilter {
-  return { account: "", kinds: [], from: "", to: "", back: "" };
+  return { account: "", kinds: [], from: "", to: "", search: "", back: "" };
 }
 
 export function isFiltered(filter: JournalFilter): boolean {
-  return filter.account !== "" || filter.kinds.length > 0 || filter.from !== "" || filter.to !== "";
+  return filter.account !== ""
+    || filter.kinds.length > 0
+    || filter.from !== ""
+    || filter.to !== ""
+    || filter.search !== "";
 }
 
 function day(value: unknown): string {
@@ -26,10 +30,11 @@ export function parseFilter(query: Record<string, unknown>): JournalFilter {
   const kinds = String(query.kinds ?? "").split(",");
 
   return {
-    account: /^\d+$/.test(String(query.account ?? "")) ? String(query.account) : "",
+    account: /^\d{4}$/.test(String(query.account ?? "")) ? String(query.account) : "",
     kinds: kinds.filter((kind) => KINDS.includes(kind)),
     from: day(query.from),
     to: day(query.to),
+    search: String(query.q ?? "").trim().slice(0, 100),
     back: ownPage(query.back),
   };
 }
@@ -52,7 +57,7 @@ export function ownPage(value: unknown): string {
  * The journal url that shows the entries of a filter. path is where the app
  * routes the ledger's pages.
  */
-export function journalUrl(filter: Partial<JournalFilter>, path: string = "/ledger"): string {
+export function journalUrl(filter: Partial<JournalFilter>, path: string): string {
   const parts: string[] = [];
 
   if (filter.account) {
@@ -69,6 +74,10 @@ export function journalUrl(filter: Partial<JournalFilter>, path: string = "/ledg
 
   if (filter.to) {
     parts.push(`to=${filter.to}`);
+  }
+
+  if (filter.search) {
+    parts.push(`q=${encodeURIComponent(filter.search)}`);
   }
 
   if (filter.back) {
@@ -110,9 +119,16 @@ export function filteredLines(accounts: Account[], lines: JournalLine[], filter:
   }
 
   const wanted = new Set(filteredAccounts(accounts, filter).map((account) => account.id));
+  const names = new Map(accounts.map((account) => [account.id, account.name]));
+  const search = filter.search.toLowerCase();
 
   return lines.filter((line) => {
     const posted = toDay(line.postedOn);
+    const text = `${line.memo} ${line.reference} ${names.get(line.accountId) ?? ""}`.toLowerCase();
+
+    if (search !== "" && !text.includes(search)) {
+      return false;
+    }
 
     if (filter.from !== "" && posted < filter.from) {
       return false;

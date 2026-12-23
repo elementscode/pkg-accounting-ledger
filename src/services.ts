@@ -1,10 +1,14 @@
-import { LiveTable, Sql, ValidationError, db, sql } from "@elements/app";
+import { LiveTable, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import { authorize } from "./configure";
 import {
   ACCOUNT_KINDS,
   Account,
   AccountBalance,
+  AccountKind,
+  JournalFilter,
   JournalLine,
+  JournalTotals,
+  JournalWindow,
   LedgerAction,
   NewAccount,
   PostedLine,
@@ -16,16 +20,7 @@ import {
   signedCents,
   toDay,
 } from "./models";
-import {
-  BalanceSheet,
-  CashFlow,
-  DateRange,
-  IncomeStatement,
-  balanceSheetOf,
-  cashFlowOf,
-  cashHeld,
-  incomeStatementOf,
-} from "./statements";
+import { DateRange } from "./statements";
 
 /** @server */
 export function listAccounts(): Account[] {
@@ -105,7 +100,9 @@ export function addAccounts(accounts: NewAccount[]): void {
 
 /* A line is a debit or a credit, in whole cents. */
 function checkLine(line: PostedLine): void {
-  if (!Number.isInteger(line.debitCents) || !Number.isInteger(line.creditCents)) {
+  // A safe integer is one a JavaScript number holds exactly: up to about 90
+  // trillion dollars in cents. A fraction of a cent is refused too.
+  if (!Number.isSafeInteger(line.debitCents) || !Number.isSafeInteger(line.creditCents)) {
     throw new ValidationError("An amount must be a whole number of cents.");
   }
 
@@ -118,24 +115,95 @@ function checkLine(line: PostedLine): void {
   }
 }
 
+/* The id of the account with each code, by code. A code no account has is
+   refused. */
+function accountIdsByCode(codes: string[]): Map<string, string> {
+  const rows = db.query<{ id: string; code: string }>`
+    select
+      id,
+      code
+    from ledger.accounts
+    where code = any(${codes}::text[])
+  `.all();
+
+  const ids = new Map(rows.map((row) => [row.code, row.id]));
+
+  for (const code of codes) {
+    if (!ids.has(code)) {
+      throw new NotFoundError(`No account has the code ${code}.`);
+    }
+  }
+
+  return ids;
+}
+
+/* An entry to write: the id of its account, and its debit or credit. */
+interface NewEntry extends Sides {
+  accountId: string;
+}
+
+/* Writes the entries of a draft in one statement. */
+function writeEntries(transactionId: string, entries: NewEntry[]): void {
+  db.query`
+    insert into ledger.entries (
+      transactionId,
+      accountId,
+      debitCents,
+      creditCents
+    )
+    select
+      ${transactionId}::uuid,
+      entry.accountId,
+      entry.debitCents,
+      entry.creditCents
+    from unnest(
+      ${entries.map((entry) => entry.accountId)}::uuid[],
+      ${entries.map((entry) => entry.debitCents)}::bigint[],
+      ${entries.map((entry) => entry.creditCents)}::bigint[]
+    ) as entry (accountId, debitCents, creditCents)
+  `;
+}
+
+/* Marks a draft posted. The database refuses it when the entries do not
+   balance or the day is in a closed period. Returns false when the
+   transaction is not a draft. */
+function markPosted(transactionId: string): boolean {
+  const posted = db.query<{ id: string }>`
+    update ledger.transactions
+    set status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    where id = ${transactionId}
+      and status = ${TransactionStatus.Draft}::ledger.transactionStatus
+    returning id
+  `.first();
+
+  return posted !== undefined && posted !== null;
+}
+
 /**
  * Posts a transaction with its lines and returns its id. The lines must
  * balance: a transaction whose debits and credits differ is refused here,
- * and again by the database when the write commits. This is how an app
- * writes to the ledger, for example from a billing hook. Called inside the
- * caller's `db.tx()`, the transaction is part of it. A source and a sourceId
- * are given together or not at all.
+ * and again by the database. This is how an app writes to the ledger, for
+ * example from a billing hook. Called inside the caller's `db.tx()`, the
+ * transaction is part of it, and a throw later in that `db.tx()` removes it.
+ * A source and a sourceId are given together or not at all. Posting a source
+ * and sourceId that were posted before writes nothing and returns the id of
+ * the first transaction, also when two requests post it at the same moment.
+ * A posted transaction never changes: `reverse` corrects one.
  *
  * @server
  */
 export function post(posting: Posting): string {
-  const kept = posting.lines.filter((line) => line.debitCents + line.creditCents > 0);
-  const debits = kept.reduce((sum, line) => sum + line.debitCents, 0);
-  const credits = kept.reduce((sum, line) => sum + line.creditCents, 0);
+  // A line with no amount is a blank line, and is left out. Every other
+  // line is checked, so a negative amount or one that is not a number is
+  // refused and never dropped.
+  const kept = posting.lines.filter((line) => !(line.debitCents === 0 && line.creditCents === 0));
 
   kept.forEach(checkLine);
 
-  if (kept.length === 0 || debits !== credits) {
+  const debits = kept.reduce((sum, line) => sum + line.debitCents, 0);
+  const credits = kept.reduce((sum, line) => sum + line.creditCents, 0);
+
+  if (kept.length === 0 || debits !== credits || !Number.isSafeInteger(debits)) {
     throw new ValidationError("The lines of a transaction must balance.");
   }
 
@@ -148,20 +216,11 @@ export function post(posting: Posting): string {
   }
 
   return db.tx(() => {
-    if (sourceId !== null) {
-      const existing = db.query<{ id: string }>`
-        select id
-        from ledger.transactions
-        where source = ${source}
-          and sourceId = ${sourceId}
-      `.first();
+    const accountIds = accountIdsByCode(kept.map((line) => line.code));
 
-      if (existing) {
-        return existing.id;
-      }
-    }
-
-    const transaction = db.query<{ id: string }>`
+    // The unique source and sourceId decide which of two requests posts.
+    // The other waits here until the first commits, and then inserts no row.
+    const draft = db.query<{ id: string }>`
       insert into ledger.transactions (
         postedOn,
         memo,
@@ -169,32 +228,34 @@ export function post(posting: Posting): string {
         source,
         sourceId
       ) values (
-        ${posting.postedOn}::date,
+        ${checkedDay(posting.postedOn)}::date,
         ${posting.memo ?? ""},
-        ${TransactionStatus.Posted}::ledger.transactionStatus,
+        ${TransactionStatus.Draft}::ledger.transactionStatus,
         ${source},
         ${sourceId}
       )
+      on conflict (source, sourceId) do nothing
       returning id
-    `.firstOrThrow();
+    `.first();
 
-    for (const line of kept) {
-      db.query`
-        insert into ledger.entries (
-          transactionId,
-          accountId,
-          debitCents,
-          creditCents
-        ) values (
-          ${transaction.id},
-          ${findAccount(line.code).id},
-          ${line.debitCents},
-          ${line.creditCents}
-        )
-      `;
+    if (!draft) {
+      return db.query<{ id: string }>`
+        select id
+        from ledger.transactions
+        where source = ${source}
+          and sourceId = ${sourceId}
+      `.firstOrThrow("The source was posted by another request that has not finished. Post it again.").id;
     }
 
-    return transaction.id;
+    writeEntries(draft.id, kept.map((line) => ({
+      accountId: accountIds.get(line.code) as string,
+      debitCents: line.debitCents,
+      creditCents: line.creditCents,
+    })));
+
+    markPosted(draft.id);
+
+    return draft.id;
   });
 }
 
@@ -296,6 +357,7 @@ function journalLines(filter: Sql): Sql {
       t.reference,
       t.postedOn::text as postedOn,
       t.memo,
+      t.status,
       e.accountId,
       e.debitCents::float8 as debitCents,
       e.creditCents::float8 as creditCents,
@@ -338,39 +400,151 @@ export function journalEntries(range: Partial<DateRange> = {}): JournalLine[] {
   return db.query<JournalLine>(lines).all();
 }
 
-/**
- * The income statement of a period: what was earned, what it cost and the
- * result, from the entries dated from range.from to range.to.
- *
- * @server
- */
-export function incomeStatement(range: DateRange): IncomeStatement {
-  return incomeStatementOf(listAccounts(), journalEntries(range));
+/** How many posted lines one page of the journal holds. */
+export const JOURNAL_PAGE = 200;
+
+/* The text of a search as a pattern for "ilike", with the characters that
+   mean something in a pattern taken as themselves. */
+function containing(text: string): string {
+  return `%${text.replace(/[\\%_]/g, (found) => `\\${found}`)}%`;
+}
+
+/* The where clause of the posted lines a filter shows, over e, t and a. */
+function postedMatching(filter: JournalFilter): Sql {
+  const conditions = [sql`t.status = ${TransactionStatus.Posted}::ledger.transactionStatus`];
+
+  if (filter.from !== "") {
+    conditions.push(sql`t.postedOn >= ${checkedDay(filter.from)}::date`);
+  }
+
+  if (filter.to !== "") {
+    conditions.push(sql`t.postedOn <= ${checkedDay(filter.to)}::date`);
+  }
+
+  if (filter.account !== "") {
+    conditions.push(sql`a.code = ${filter.account}`);
+  } else if (filter.kinds.length > 0) {
+    // "cash" is not a kind of account: it is the assets with a code below 1100.
+    const cash = filter.kinds.includes("cash");
+
+    conditions.push(sql`(
+      a.kind::text = any(${filter.kinds}::text[])
+      or (${cash}::boolean and a.kind = ${AccountKind.Asset}::ledger.accountKind and a.code < '1100')
+    )`);
+  }
+
+  if (filter.search !== "") {
+    const pattern = containing(filter.search);
+
+    conditions.push(sql`(
+      t.memo ilike ${pattern}
+      or t.reference ilike ${pattern}
+      or a.name ilike ${pattern}
+    )`);
+  }
+
+  return sql`where ${sql.join(conditions, sql` and `)}`;
 }
 
 /**
- * The balance sheet at the end of a day: what the company has and who has a
- * claim on it, from every entry dated on or before the day.
+ * One page of the posted journal lines a filter shows: newest day first,
+ * then by transaction, then by entry, so the order is the same on every
+ * call. after is the next of the page before, or "" for the first page.
+ * A draft's lines are not in it.
  *
  * @server
  */
-export function balanceSheet(asOf: string): BalanceSheet {
-  return balanceSheetOf(listAccounts(), journalEntries({ to: asOf }));
+export function journalWindow(filter: JournalFilter, after: string = ""): JournalWindow {
+  let matching = postedMatching(filter);
+
+  if (after !== "") {
+    const [day, transactionId, id] = after.split("|");
+
+    matching = sql`
+      ${matching}
+      and (t.postedOn, t.id, e.id) < (${checkedDay(day ?? "")}::date, ${transactionId}::uuid, ${id}::uuid)
+    `;
+  }
+
+  const lines = db.query<JournalLine>`
+    select
+      e.id,
+      e.transactionId,
+      t.reference,
+      t.postedOn::text as postedOn,
+      t.memo,
+      t.status,
+      e.accountId,
+      e.debitCents::float8 as debitCents,
+      e.creditCents::float8 as creditCents,
+      e.createdAt
+    from ledger.entries e
+    join ledger.transactions t on t.id = e.transactionId
+    join ledger.accounts a on a.id = e.accountId
+    ${matching}
+    order by
+      t.postedOn desc,
+      t.id desc,
+      e.id desc
+    limit ${JOURNAL_PAGE + 1}
+  `.all();
+
+  if (lines.length <= JOURNAL_PAGE) {
+    return { lines, next: "" };
+  }
+
+  const shown = lines.slice(0, JOURNAL_PAGE);
+  const last = shown[shown.length - 1];
+
+  return { lines: shown, next: `${toDay(last.postedOn)}|${last.transactionId}|${last.id}` };
 }
 
 /**
- * The cash flow statement of a period. It starts from the cash held at the
- * end of the day before range.from.
+ * What the posted lines of a filter add up to, over every page of them.
  *
  * @server
  */
-export function cashFlow(range: DateRange): CashFlow {
-  const accounts = listAccounts();
-  const through = journalEntries({ to: range.to });
-  const before = through.filter((line) => toDay(line.postedOn) < range.from);
-  const during = through.filter((line) => toDay(line.postedOn) >= range.from);
+export function journalTotals(filter: JournalFilter): JournalTotals {
+  return db.query<JournalTotals>`
+    select
+      count(*)::int as entries,
+      count(distinct e.transactionId)::int as transactions,
+      coalesce(sum(e.debitCents), 0)::float8 as debitCents,
+      coalesce(sum(e.creditCents), 0)::float8 as creditCents
+    from ledger.entries e
+    join ledger.transactions t on t.id = e.transactionId
+    join ledger.accounts a on a.id = e.accountId
+    ${postedMatching(filter)}
+  `.firstOrThrow();
+}
 
-  return cashFlowOf(accounts, during, cashHeld(accounts, before));
+/** One page of the journal and what the whole filter adds up to. */
+export interface JournalPage extends JournalWindow {
+  totals: JournalTotals;
+}
+
+/**
+ * The first page of the posted journal lines of a filter, with its totals,
+ * for a journal page whose reader changed the search.
+ *
+ * @rpc
+ */
+export function searchJournal(filter: JournalFilter): JournalPage {
+  authorize(LedgerAction.Read);
+
+  return { ...journalWindow(filter), totals: journalTotals(filter) };
+}
+
+/**
+ * The page of posted journal lines after another, for a journal page whose
+ * reader asked for older entries.
+ *
+ * @rpc
+ */
+export function moreJournal(filter: JournalFilter, after: string): JournalWindow {
+  authorize(LedgerAction.Read);
+
+  return journalWindow(filter, after);
 }
 
 /**
@@ -379,32 +553,69 @@ export function cashFlow(range: DateRange): CashFlow {
  * @server
  */
 export function findTransaction(reference: string): Transaction {
-  return db.query<Transaction>`
+  const found = transactions(sql`where t.reference = ${reference}`);
+
+  return db.query<Transaction>(found).firstOrThrow(`No transaction has the reference ${reference}.`);
+}
+
+/* Transactions without their lines, each with the reference of the
+   transaction it reverses and of the one that reverses it. filter is a
+   where clause. */
+function transactions(filter: Sql): Sql {
+  return sql`
     select
-      id,
-      reference,
-      postedOn::text as postedOn,
-      memo,
-      status
-    from ledger.transactions
-    where reference = ${reference}
-  `.firstOrThrow(`No transaction has the reference ${reference}.`);
+      t.id,
+      t.reference,
+      t.postedOn::text as postedOn,
+      t.memo,
+      t.status,
+      original.reference as reverses,
+      reversal.reference as reversedBy
+    from ledger.transactions t
+    left join ledger.transactions original on original.id = t.reversesId
+    left join ledger.transactions reversal on reversal.reversesId = t.id
+      and reversal.status = ${TransactionStatus.Posted}::ledger.transactionStatus
+    ${filter}
+  `;
+}
+
+/* The transaction with an id. */
+function transactionById(id: string): Transaction {
+  const found = transactions(sql`where t.id = ${id}`);
+
+  return db.query<Transaction>(found).firstOrThrow("No such transaction.");
 }
 
 /**
- * Starts a draft transaction dated today with no lines, and returns its
- * reference.
+ * Starts a draft transaction with no lines, and returns its reference.
+ * postedOn is the calendar day where the person is, "2026-12-14". Left out,
+ * the draft is dated the database's current day.
  *
  * @rpc
  */
-export function createTransaction(): string {
+export function createTransaction(postedOn?: string): string {
   authorize(LedgerAction.Post);
+
+  if (postedOn === undefined) {
+    return db.query<{ reference: string }>`
+      insert into ledger.transactions (
+        memo,
+        status
+      ) values (
+        '',
+        ${TransactionStatus.Draft}::ledger.transactionStatus
+      )
+      returning reference
+    `.firstOrThrow().reference;
+  }
 
   return db.query<{ reference: string }>`
     insert into ledger.transactions (
+      postedOn,
       memo,
       status
     ) values (
+      ${checkedDay(postedOn)}::date,
       '',
       ${TransactionStatus.Draft}::ledger.transactionStatus
     )
@@ -412,8 +623,10 @@ export function createTransaction(): string {
   `.firstOrThrow().reference;
 }
 
+const POSTED = "A posted transaction cannot be changed. Reverse it instead.";
+
 /**
- * Saves the date and memo of a transaction.
+ * Saves the date and memo of a draft. A posted transaction is refused.
  *
  * @rpc
  */
@@ -424,13 +637,340 @@ export function saveTransaction(transaction: Transaction): void {
     throw new ValidationError("Pick a date.");
   }
 
-  db.query`
+  const saved = db.query<{ id: string }>`
     update ledger.transactions
     set
       postedOn = ${transaction.postedOn}::date,
       memo = ${transaction.memo}
     where id = ${transaction.id}
+      and status = ${TransactionStatus.Draft}::ledger.transactionStatus
+    returning id
+  `.first();
+
+  if (!saved) {
+    throw new ValidationError(POSTED);
+  }
+}
+
+/* Posts a draft with no access check. Lines with no amount are blank lines
+   a person left, and are removed first. */
+function postDraft(transactionId: string): Transaction {
+  return db.tx(() => {
+    db.query`
+      delete from ledger.entries e
+      using ledger.transactions t
+      where t.id = e.transactionId
+        and t.id = ${transactionId}
+        and t.status = ${TransactionStatus.Draft}::ledger.transactionStatus
+        and e.debitCents = 0
+        and e.creditCents = 0
+    `;
+
+    const sums = db.query<Sides>`
+      select
+        coalesce(sum(debitCents), 0)::float8 as debitCents,
+        coalesce(sum(creditCents), 0)::float8 as creditCents
+      from ledger.entries
+      where transactionId = ${transactionId}
+    `.firstOrThrow();
+
+    if (sums.debitCents !== sums.creditCents || sums.debitCents === 0) {
+      throw new ValidationError("The entries do not balance yet.");
+    }
+
+    const closed = closedThrough();
+    const draft = transactionById(transactionId);
+
+    if (closed !== null && draft.postedOn <= closed) {
+      throw new ValidationError(`The books are closed through ${closed}. Pick a later date.`);
+    }
+
+    if (!markPosted(transactionId)) {
+      throw new ValidationError("The transaction is already posted.");
+    }
+
+    return transactionById(transactionId);
+  });
+}
+
+/**
+ * Posts a draft: from then on it counts in every balance and statement, and
+ * it can no longer be changed. A draft whose entries do not balance, or
+ * whose date is in a closed period, is refused. Returns the transaction.
+ *
+ * @rpc
+ */
+export function postTransaction(transactionId: string): Transaction {
+  authorize(LedgerAction.Post);
+
+  return postDraft(transactionId);
+}
+
+/**
+ * Deletes a draft and its lines. A posted transaction is refused. The
+ * draft's reference is not given to another transaction.
+ *
+ * @rpc
+ */
+export function discardTransaction(transactionId: string): void {
+  authorize(LedgerAction.Post);
+
+  const status = db.query<{ status: TransactionStatus }>`
+    select status
+    from ledger.transactions
+    where id = ${transactionId}
+  `.first();
+
+  if (status && status.status === TransactionStatus.Posted) {
+    throw new ValidationError(POSTED);
+  }
+
+  db.query`
+    delete from ledger.transactions
+    where id = ${transactionId}
   `;
+}
+
+/** How a transaction is reversed. */
+export interface ReverseOptions {
+  /**
+   * The day of the reversal, "2026-12-14". Left out, it is the day of the
+   * reversed transaction, or the first open day when that day is closed.
+   */
+  postedOn?: string;
+
+  /** The memo of the reversal. Left out, it names the reversed transaction. */
+  memo?: string;
+}
+
+/**
+ * The day itself, or the first day after the closed period when the day is
+ * in it.
+ *
+ * @server
+ */
+export function openDay(day: string): string {
+  return db.query<{ day: string }>`
+    select greatest(${day}::date, coalesce(closedThroughOn + 1, ${day}::date))::text as day
+    from ledger.books
+  `.firstOrThrow().day;
+}
+
+/**
+ * Reverses a posted transaction: posts a second transaction with the same
+ * entries, each debit a credit and each credit a debit, that names the
+ * first. The two together change no balance. Returns the id of the
+ * reversal. A transaction is reversed once: reversing it again writes
+ * nothing and returns the first reversal. A draft or a reversal is refused.
+ * This is how a posted transaction is corrected, since it never changes.
+ *
+ * @server
+ */
+export function reverse(transactionId: string, options: ReverseOptions = {}): string {
+  return db.tx(() => {
+    const original = transactionById(transactionId);
+
+    if (original.status !== TransactionStatus.Posted) {
+      throw new ValidationError("Only a posted transaction is reversed. A draft is changed or deleted.");
+    }
+
+    if (original.reverses !== null) {
+      throw new ValidationError("A reversal is not reversed. Post the transaction again instead.");
+    }
+
+    const postedOn = options.postedOn ? checkedDay(options.postedOn) : openDay(original.postedOn);
+    const memo = options.memo ?? `Reversal of ${original.reference}`;
+
+    // The unique reversesId decides which of two requests reverses. The
+    // other waits here until the first commits, and then inserts no row.
+    const draft = db.query<{ id: string }>`
+      insert into ledger.transactions (
+        postedOn,
+        memo,
+        status,
+        reversesId
+      ) values (
+        ${postedOn}::date,
+        ${memo},
+        ${TransactionStatus.Draft}::ledger.transactionStatus,
+        ${original.id}
+      )
+      on conflict (reversesId) do nothing
+      returning id
+    `.first();
+
+    if (!draft) {
+      return db.query<{ id: string }>`
+        select id
+        from ledger.transactions
+        where reversesId = ${original.id}
+      `.firstOrThrow("The transaction is being reversed by another request. Try again.").id;
+    }
+
+    db.query`
+      insert into ledger.entries (
+        transactionId,
+        accountId,
+        debitCents,
+        creditCents
+      )
+      select
+        ${draft.id}::uuid,
+        e.accountId,
+        e.creditCents,
+        e.debitCents
+      from ledger.entries e
+      where e.transactionId = ${original.id}
+      order by e.id
+    `;
+
+    markPosted(draft.id);
+
+    return draft.id;
+  });
+}
+
+/**
+ * Reverses a posted transaction and returns the reference of the reversal.
+ *
+ * @rpc
+ */
+export function reverseTransaction(transactionId: string): string {
+  authorize(LedgerAction.Post);
+
+  return transactionById(reverse(transactionId)).reference;
+}
+
+/**
+ * Reverses a posted transaction and starts a draft with the same date, memo
+ * and lines, for a person to correct and post. Returns the reference of the
+ * draft. When the date is in a closed period the draft is dated the first
+ * open day.
+ *
+ * @rpc
+ */
+export function reenterTransaction(transactionId: string): string {
+  authorize(LedgerAction.Post);
+
+  return db.tx(() => {
+    reverse(transactionId);
+
+    const original = transactionById(transactionId);
+
+    const draft = db.query<{ id: string; reference: string }>`
+      insert into ledger.transactions (
+        postedOn,
+        memo,
+        status
+      ) values (
+        ${openDay(original.postedOn)}::date,
+        ${original.memo},
+        ${TransactionStatus.Draft}::ledger.transactionStatus
+      )
+      returning
+        id,
+        reference
+    `.firstOrThrow();
+
+    db.query`
+      insert into ledger.entries (
+        transactionId,
+        accountId,
+        debitCents,
+        creditCents
+      )
+      select
+        ${draft.id}::uuid,
+        e.accountId,
+        e.debitCents,
+        e.creditCents
+      from ledger.entries e
+      where e.transactionId = ${original.id}
+      order by e.id
+    `;
+
+    return draft.reference;
+  });
+}
+
+/**
+ * The day the books are closed through, "2026-11-30", or null while no
+ * period is closed.
+ *
+ * @server
+ */
+export function closedThrough(): string | null {
+  return db.query<{ day: string | null }>`
+    select closedThroughOn::text as day
+    from ledger.books
+  `.firstOrThrow().day;
+}
+
+/**
+ * Closes the books through a day: from then on no transaction dated on or
+ * before it can be posted, so no balance or statement of the closed period
+ * changes. A day on or before the day already closed through changes
+ * nothing. Returns the day the books are closed through.
+ *
+ * @server
+ */
+export function closeBooks(through: string): string {
+  db.query`
+    update ledger.books
+    set closedThroughOn = ${checkedDay(through)}::date
+    where closedThroughOn is null
+      or closedThroughOn < ${through}::date
+  `;
+
+  return closedThrough() as string;
+}
+
+/**
+ * Reopens the books: moves the day they are closed through back to a day,
+ * or with no day, opens every period. Only a later day is left as it is.
+ * Returns the day the books are closed through, or null.
+ *
+ * @server
+ */
+export function reopenBooks(through?: string): string | null {
+  if (through === undefined) {
+    db.query`
+      update ledger.books
+      set closedThroughOn = null
+    `;
+
+    return null;
+  }
+
+  db.query`
+    update ledger.books
+    set closedThroughOn = ${checkedDay(through)}::date
+    where closedThroughOn > ${through}::date
+  `;
+
+  return closedThrough();
+}
+
+/**
+ * Closes the books through a day, from a page. See closeBooks.
+ *
+ * @rpc
+ */
+export function closeBooksThrough(through: string): string {
+  authorize(LedgerAction.Close);
+
+  return closeBooks(through);
+}
+
+/**
+ * Reopens the books from a page. See reopenBooks.
+ *
+ * @rpc
+ */
+export function reopenBooksThrough(through?: string): string | null {
+  authorize(LedgerAction.Close);
+
+  return reopenBooks(through);
 }
 
 /** An account to add, or with an id, an account to change. */
@@ -559,27 +1099,19 @@ function checkedSides(line: Sides): Sides {
   return sides;
 }
 
-/* Sets the status of a transaction from its entries, after a line of it was
-   written in the journal: posted when its debits and credits are equal and
-   more than zero, a draft otherwise. It runs in the database transaction of
-   the line's write, so a line that takes a posted transaction out of balance
-   makes it a draft in the same commit, and the commit is not refused. */
-function settle(transactionId: string): void {
-  db.query`
-    update ledger.transactions t
-    set status = (
-      select
-        (case
-          when coalesce(sum(e.debitCents), 0) = coalesce(sum(e.creditCents), 0)
-            and coalesce(sum(e.debitCents), 0) > 0
-            then ${TransactionStatus.Posted}
-          else ${TransactionStatus.Draft}
-        end)::ledger.transactionStatus
-      from ledger.entries e
-      where e.transactionId = t.id
-    )
-    where t.id = ${transactionId}
-  `;
+/* The status of the transaction of a line a person is writing. A line of a
+   posted transaction is refused here with a sentence a person can act on,
+   and again by the database. */
+function refusePosted(transactionId: string): void {
+  const found = db.query<{ status: TransactionStatus }>`
+    select status
+    from ledger.transactions
+    where id = ${transactionId}
+  `.first();
+
+  if (found && found.status === TransactionStatus.Posted) {
+    throw new ValidationError(POSTED);
+  }
 }
 
 function insertLine(item: Partial<JournalLine>): JournalLine {
@@ -589,9 +1121,11 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
   const sides = checkedSides(line);
 
   return db.tx(() => {
-    // A new line either starts a transaction or joins one that exists. The
-    // select returns no row for one that exists, so no number is drawn from
-    // the sequence and the references stay without gaps.
+    refusePosted(line.transactionId);
+
+    // A new line either starts a draft or joins one that exists. The select
+    // returns no row for one that exists, so no number is drawn from the
+    // sequence for it.
     db.query`
       insert into ledger.transactions (
         id,
@@ -627,8 +1161,6 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
       )
     `;
 
-    settle(line.transactionId);
-
     return readLine(line.id);
   });
 }
@@ -641,63 +1173,79 @@ function updateLine(line: JournalLine): JournalLine {
 
     // The transaction is the one the stored entry has, whatever the browser
     // sent.
-    const entry = db.query<{ transactionId: string }>`
+    const stored = db.query<{ transactionId: string }>`
+      select transactionId
+      from ledger.entries
+      where id = ${line.id}
+    `.firstOrThrow("No such journal line.");
+
+    refusePosted(stored.transactionId);
+
+    db.query`
       update ledger.entries
       set
         accountId = ${line.accountId},
         debitCents = ${sides.debitCents},
         creditCents = ${sides.creditCents}
       where id = ${line.id}
-      returning transactionId
-    `.firstOrThrow("No such journal line.");
+    `;
 
     db.query`
       update ledger.transactions
       set
         postedOn = ${toDay(line.postedOn)}::date,
         memo = ${line.memo ?? ""}
-      where id = ${entry.transactionId}
+      where id = ${stored.transactionId}
     `;
-
-    settle(entry.transactionId);
 
     return readLine(line.id);
   });
 }
 
-/* The transaction stays when its last line goes, so it keeps its reference
-   while it is being built. */
+/* The draft stays when its last line goes, so it keeps its reference while
+   it is being built. */
 function deleteLine(line: JournalLine): void {
   authorize(LedgerAction.Post);
 
   db.tx(() => {
-    const entry = db.query<{ transactionId: string }>`
-      delete from ledger.entries
+    const stored = db.query<{ transactionId: string }>`
+      select transactionId
+      from ledger.entries
       where id = ${line.id}
-      returning transactionId
     `.first();
 
-    if (entry) {
-      settle(entry.transactionId);
+    if (!stored) {
+      return;
     }
+
+    refusePosted(stored.transactionId);
+
+    db.query`
+      delete from ledger.entries
+      where id = ${line.id}
+    `;
   });
 }
 
 /**
- * The journal: every ledger entry joined to its transaction, so one row
- * carries the date and memo of the transaction and the account and amount of
- * the entry. A write goes to both tables, and sets the transaction's status
- * from its entries: posted when they balance, a draft when they do not.
- * journal.view() is every line, of drafts too, and
- * journal.view({ transactionId }) the lines of one transaction. postedLines
- * picks the lines of the posted transactions out of a view.
+ * The journal lines a page edits: every ledger entry joined to its
+ * transaction, so one row carries the date, memo and status of the
+ * transaction and the account and amount of the entry. A write goes to both
+ * tables, and is refused for a line of a posted transaction.
+ * journal.view({ status: TransactionStatus.Draft }) is the lines of the
+ * drafts, and journal.view({ transactionId }) the lines of one transaction.
+ * A page reads posted lines with journalWindow, a page at a time.
  */
 export const journal: LiveTable<JournalLine> = new LiveTable<JournalLine>({
   table: "ledger.entries",
 
-  select: ({ transactionId }) => {
+  select: ({ transactionId, status }) => {
     if (transactionId) {
       return journalLines(sql`where e.transactionId = ${transactionId}`);
+    }
+
+    if (status) {
+      return journalLines(sql`where t.status = ${status}::ledger.transactionStatus`);
     }
 
     return journalLines(sql``);

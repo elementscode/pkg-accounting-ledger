@@ -1,6 +1,6 @@
 import { test, assert, equal, db } from "@elements/app";
 import { listAccounts, journal } from "./services";
-import { JournalLine, imbalances, toCents, toDisplay, toDollars } from "./models";
+import { JournalLine, TransactionStatus, imbalances, toCents, toDisplay, toDollars } from "./models";
 import {
   filterSubject,
   filteredLines,
@@ -40,7 +40,7 @@ test("journal", () => {
   test("two lines with one transaction id share a numbered transaction", () => {
     seedChart();
 
-    const view = journal.view();
+    const view = journal.view({ status: TransactionStatus.Draft });
     const transactionId = crypto.randomUUID();
 
     const debit = view.insert(newLine(transactionId, "1050", 10800, 0));
@@ -63,7 +63,7 @@ test("journal", () => {
   test("a line comes back in whole cents", () => {
     seedChart();
 
-    const view = journal.view();
+    const view = journal.view({ status: TransactionStatus.Draft });
     const line = view.insert(newLine(crypto.randomUUID(), "1000", 343, 0));
 
     equal(line.debitCents, 343);
@@ -74,7 +74,7 @@ test("journal", () => {
   test("a fraction of a cent is refused", () => {
     seedChart();
 
-    const view = journal.view();
+    const view = journal.view({ status: TransactionStatus.Draft });
     let refused = "";
 
     try {
@@ -89,7 +89,7 @@ test("journal", () => {
   test("a line that is a debit and a credit is refused", () => {
     seedChart();
 
-    const view = journal.view();
+    const view = journal.view({ status: TransactionStatus.Draft });
     const line = view.insert(newLine(crypto.randomUUID(), "1000", 5000, 0));
     let refused = "";
 
@@ -105,7 +105,7 @@ test("journal", () => {
   test("editing the memo of a line changes its transaction", () => {
     seedChart();
 
-    const view = journal.view();
+    const view = journal.view({ status: TransactionStatus.Draft });
     const transactionId = crypto.randomUUID();
     const first = view.insert(newLine(transactionId, "1000", 2000, 0));
 
@@ -127,7 +127,7 @@ test("journal", () => {
   test("a transaction keeps its reference when its last line is deleted", () => {
     seedChart();
 
-    const view = journal.view();
+    const view = journal.view({ status: TransactionStatus.Draft });
     const transactionId = crypto.randomUUID();
     const line = view.insert(newLine(transactionId, "1000", 2000, 0));
 
@@ -184,11 +184,11 @@ test("journal", () => {
   test("a journal url carries a filter and reads back as the same filter", () => {
     seedChart();
 
-    const url = journalUrl({ account: "4000", from: "2026-04-01", to: "2026-06-30" });
+    const url = journalUrl({ account: "4000", from: "2026-04-01", to: "2026-06-30" }, "/ledger");
 
     equal(url, "/ledger/journal?account=4000&from=2026-04-01&to=2026-06-30");
     equal(journalUrl({ kinds: ["income", "cogs"] }, "/books"), "/books/journal?kinds=income,cogs");
-    equal(journalUrl({}), "/ledger/journal");
+    equal(journalUrl({}, "/ledger"), "/ledger/journal");
 
     const filter = parseFilter({ account: "4000", from: "2026-04-01", to: "nonsense", kinds: "income,bogus" });
 
@@ -231,7 +231,7 @@ test("journal", () => {
   test("a journal url carries the page to go back to, and only a page of this app", () => {
     seedChart();
 
-    const url = journalUrl({ account: "5000", back: "/statements?span=quarter&period=2026-Q2#income-title" });
+    const url = journalUrl({ account: "5000", back: "/statements?span=quarter&period=2026-Q2#income-title" }, "/ledger");
 
     equal(url, "/ledger/journal?account=5000&back=%2Fstatements%3Fspan%3Dquarter%26period%3D2026-Q2%23income-title");
     equal(parseFilter({ back: "/statements?span=quarter&period=2026-Q2#income-title" }).back,

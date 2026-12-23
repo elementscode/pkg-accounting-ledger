@@ -1,34 +1,55 @@
 import { LiveView, Request, Response } from "@elements/app";
 import { authorize, ledgerOptions } from "../../configure";
 import { parseFilter } from "../../filter";
-import { Account, JournalFilter, JournalLine, LedgerAction } from "../../models";
-import { journal, listAccounts } from "../../services";
+import {
+  Account,
+  JournalFilter,
+  JournalLine,
+  JournalTotals,
+  JournalWindow,
+  LedgerAction,
+  TransactionStatus,
+} from "../../models";
+import { journal, journalTotals, journalWindow, listAccounts } from "../../services";
 
 /** What the journal page shows. path is where the app routes the ledger's pages. */
 export interface JournalData {
   title: string;
   path: string;
   accounts: Account[];
-  journal: LiveView<JournalLine>;
+
+  /** The lines of every draft. They are the lines a person can change. */
+  drafts: LiveView<JournalLine>;
+
+  /** The first page of the posted lines the filter shows, newest first. */
+  posted: JournalWindow;
+
+  /** What the posted lines of the filter add up to, over every page. */
+  totals: JournalTotals;
   filter: JournalFilter;
 }
 
 /**
- * Loads the journal page. The query narrows the entries: account, kinds,
- * from, to, and back for the page to return to. It has a route's signature,
- * so it can call redirect(), throw a not-found error, or set a status,
- * cookie or header.
+ * Loads the journal page: the drafts, and one page of the posted entries.
+ * The query narrows the entries: account, kinds, from, to, q for a search,
+ * and back for the page to return to. It has a route's signature, so it can
+ * call redirect(), throw a not-found error, or set a status, cookie or
+ * header.
  *
  * @server
  */
 export default function load(req: Request, res: Response): JournalData {
   authorize(LedgerAction.Read);
 
+  const filter = parseFilter(req.query);
+
   return {
     title: "Journal",
     path: ledgerOptions().path,
     accounts: listAccounts(),
-    journal: journal.view(),
-    filter: parseFilter(req.query),
+    drafts: journal.view({ status: TransactionStatus.Draft }),
+    posted: journalWindow(filter),
+    totals: journalTotals(filter),
+    filter,
   };
 }

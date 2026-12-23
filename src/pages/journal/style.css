@@ -38,4 +38,16 @@
   .ledger-journal-filter-clear {
     margin-inline-start: auto;
   }
+
+  /* Why the server refused the last change. */
+  .ledger-journal-error {
+    margin: 0;
+    color: var(--danger-ink);
+  }
+
+  /* The button that loads the page of entries before the oldest one shown. */
+  .ledger-journal-older {
+    display: flex;
+    justify-content: center;
+  }
 }

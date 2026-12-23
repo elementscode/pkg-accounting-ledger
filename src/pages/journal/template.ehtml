@@ -1,9 +1,9 @@
 import "./style.css";
 import type { JournalData } from "./index";
-import { LiveView, redirect } from "@elements/app";
+import { redirect } from "@elements/app";
 import {
+  filteredAccounts,
   filteredLines,
-  filteredTotalCents,
   isFiltered,
   journalUrl,
   noFilter,
@@ -12,7 +12,14 @@ import {
   subjectOptions,
 } from "../../filter";
 import { transactionUrl } from "../../accounts";
-import { createTransaction } from "../../services";
+import {
+  createTransaction,
+  discardTransaction,
+  moreJournal,
+  postTransaction,
+  reverseTransaction,
+  searchJournal,
+} from "../../services";
 import { Icon } from "@elements/ui/icon";
 import { NativeSelect } from "@elements/ui/native-select";
 import { Button } from "@elements/ui/button";
@@ -31,6 +38,8 @@ import {
   GridRow,
   JournalFilter,
   JournalLine,
+  JournalTotals,
+  TransactionStatus,
   accountLabel,
   imbalances,
   sidesOf,
@@ -64,10 +73,11 @@ const KIND_TONES: Record<AccountKind, BadgeVariant> = {
    before. */
 const DAY_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
 
-/* A debit sorts ahead of a credit, the order a journal lists them in. */
+/* Newest first, as the server pages them. Within a transaction a debit
+   sorts ahead of a credit, the order a journal lists them in. */
 const JOURNAL_ORDER = [
-  { id: "postedOn", desc: false },
-  { id: "reference", desc: false },
+  { id: "postedOn", desc: true },
+  { id: "reference", desc: true },
   { id: "credit", desc: false },
 ];
 
@@ -129,6 +139,11 @@ function kindOf(accounts: Account[], accountId: string): AccountKind | "" {
   return account.kind;
 }
 
+/* Only a line of a draft can be changed. A posted line is reversed. */
+function isDraft(row: GridRow): boolean {
+  return row.status === TransactionStatus.Draft;
+}
+
 function journalColumns(accounts: Account[], filter: JournalFilter, path: string): EditableColumn<GridRow>[] {
   const accountOptions = accounts.map((account) => ({
     value: account.id,
@@ -148,17 +163,20 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
       header: "Date",
       type: "date",
       format: DAY_FORMAT,
-      editable: true,
+      size: 130,
+      editable: isDraft,
     },
     {
       key: "reference",
       header: "Ref",
+      size: 110,
       cell: (row: GridRow) => referenceCell(row, filter, path),
     },
     {
       key: "memo",
       header: "Memo",
-      editable: true,
+      size: 360,
+      editable: isDraft,
       rowHeader: true,
     },
     {
@@ -166,7 +184,8 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
       header: "Account",
       type: "tag",
       options: accountOptions,
-      editable: true,
+      size: 230,
+      editable: isDraft,
       editor: "select",
       facet: "select",
       sortByOptions: true,
@@ -186,14 +205,16 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
       header: "Amount",
       type: "currency",
       cell: (row: GridRow) => signed(row.amount),
-      editable: true,
+      size: 140,
+      editable: isDraft,
     },
     {
       key: "debit",
       header: "Debit",
       type: "currency",
       cell: (row: GridRow) => side(row.debit),
-      editable: true,
+      size: 140,
+      editable: isDraft,
       min: 0,
       aggregate: "sum",
       summary: "sum",
@@ -204,7 +225,8 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
       header: "Credit",
       type: "currency",
       cell: (row: GridRow) => side(row.credit),
-      editable: true,
+      size: 140,
+      editable: isDraft,
       min: 0,
       aggregate: "sum",
       summary: "sum",
@@ -213,16 +235,50 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
   ];
 }
 
-/* The balancing line of a transaction: the same date, reference and memo,
-   with the amount still owed on the side that is short. */
-function addLine(journal: LiveView<JournalLine>, row: GridRow): void {
-  const short = imbalances(journal.map((line) => line)).get(row.transactionId) ?? 0;
+/**
+ * What the page holds beside the drafts: the posted lines loaded so far,
+ * what to ask for to load older ones, the totals of the filter, and what
+ * the reader did here since the page loaded.
+ */
+interface Held {
+  lines: JournalLine[];
+  next: string;
+  totals: JournalTotals;
 
-  journal.insert({
+  /** The ids of the drafts posted on this page, and of the ones deleted. */
+  posted: string[];
+  discarded: string[];
+
+  /** Counts the searches sent, so an answer to an older one is dropped. */
+  asked: number;
+  error: string;
+}
+
+/* The lines of the drafts the filter shows, each with the status it has
+   now: a draft posted on this page is posted. */
+function draftLines(data: JournalData, held: Held): JournalLine[] {
+  const kept = data.drafts.filter((line) => !held.discarded.includes(line.transactionId));
+
+  return filteredLines(data.accounts, kept, data.filter).map((line) => {
+    if (held.posted.includes(line.transactionId)) {
+      return { ...line, status: TransactionStatus.Posted };
+    }
+
+    return line;
+  });
+}
+
+/* The balancing line of a draft: the same date, reference and memo, with
+   the amount still owed on the side that is short. */
+function addLine(data: JournalData, row: GridRow): void {
+  const short = imbalances(data.drafts.map((line) => line)).get(row.transactionId) ?? 0;
+
+  data.drafts.insert({
     transactionId: row.transactionId,
     reference: row.reference,
     postedOn: row.postedOn,
     memo: row.memo,
+    status: TransactionStatus.Draft,
     accountId: row.accountId,
     debitCents: Math.max(-short, 0),
     creditCents: Math.max(short, 0),
@@ -230,24 +286,70 @@ function addLine(journal: LiveView<JournalLine>, row: GridRow): void {
   });
 }
 
-function journalActions(
-  journal: LiveView<JournalLine>,
-  filter: JournalFilter,
-  path: string,
-): RowAction<GridRow>[] {
+/* Each change below is one the server may refuse. Its reason is shown
+   when it does. */
+function postDraft(held: Held, row: GridRow): void {
+  held.error = "";
+
+  try {
+    postTransaction(row.transactionId);
+    held.posted.push(row.transactionId);
+  } catch (e) {
+    held.error = (e as Error).message;
+  }
+}
+
+function discardDraft(held: Held, row: GridRow): void {
+  held.error = "";
+
+  try {
+    discardTransaction(row.transactionId);
+    held.discarded.push(row.transactionId);
+  } catch (e) {
+    held.error = (e as Error).message;
+  }
+}
+
+/* A reversal is a transaction of its own, and opens on its page. */
+function reverseRow(held: Held, row: GridRow, path: string): void {
+  held.error = "";
+
+  try {
+    redirect(transactionUrl(reverseTransaction(row.transactionId), path));
+  } catch (e) {
+    held.error = (e as Error).message;
+  }
+}
+
+function journalActions(data: JournalData, held: Held): RowAction<GridRow>[] {
   return [
     {
       id: "open",
       label: "Open transaction",
       icon: "panel-right",
       inline: true,
-      onSelect: (row: GridRow) => redirect(openUrl(row, filter, path)),
+      onSelect: (row: GridRow) => redirect(openUrl(row, data.filter, data.path)),
+    },
+    {
+      id: "post",
+      label: "Post transaction",
+      icon: "check",
+      hidden: (row: GridRow) => !isDraft(row),
+      onSelect: (row: GridRow) => postDraft(held, row),
     },
     {
       id: "add-line",
       label: "Add an entry to this transaction",
       icon: "plus",
-      onSelect: (row: GridRow) => addLine(journal, row),
+      hidden: (row: GridRow) => !isDraft(row),
+      onSelect: (row: GridRow) => addLine(data, row),
+    },
+    {
+      id: "reverse",
+      label: "Reverse transaction",
+      icon: "undo",
+      hidden: (row: GridRow) => isDraft(row),
+      onSelect: (row: GridRow) => reverseRow(held, row, data.path),
     },
     {
       id: "delete-line",
@@ -255,7 +357,16 @@ function journalActions(
       icon: "trash",
       variant: "danger",
       separator: true,
-      onSelect: (row: GridRow) => journal.delete(toLine(row)),
+      hidden: (row: GridRow) => !isDraft(row),
+      onSelect: (row: GridRow) => data.drafts.delete(toLine(row)),
+    },
+    {
+      id: "discard",
+      label: "Delete draft",
+      icon: "trash",
+      variant: "danger",
+      hidden: (row: GridRow) => !isDraft(row),
+      onSelect: (row: GridRow) => discardDraft(held, row),
     },
   ];
 }
@@ -293,16 +404,12 @@ function editedLine(accounts: Account[], change: CellChange<GridRow>): JournalLi
   return { ...line, [change.key]: change.value };
 }
 
-/* The rows of the grid: each journal line the filter shows, with its amounts
-   in dollars. */
-function journalRows(
-  journal: LiveView<JournalLine>,
-  accounts: Account[],
-  filter: JournalFilter,
-): GridRow[] {
-  const shown = filteredLines(accounts, journal.map((line) => line), filter);
+/* The rows of the grid: the lines of the drafts, then the posted lines
+   loaded so far, each with its amounts in dollars. */
+function journalRows(data: JournalData, held: Held): GridRow[] {
+  const shown = [...draftLines(data, held), ...held.lines];
 
-  return shown.map((line) => toDisplay(accounts, line));
+  return shown.map((line) => toDisplay(data.accounts, line));
 }
 
 /** The choice in the accounts select, which the filter's account or kinds follow. */
@@ -310,23 +417,56 @@ interface Chosen {
   subject: string;
 }
 
-/* The filter is written into the address, so a reload or a shared link
-   shows the same entries. It replaces the address in place: changing a
-   filter is not a step to go back through. */
-function remember(filter: JournalFilter, path: string): void {
-  history.replaceState(null, "", journalUrl(filter, path));
+/* A changed filter is a new address: the server sends the first page of
+   the entries it shows. */
+function apply(filter: JournalFilter, path: string): void {
+  redirect(journalUrl(filter, path));
 }
 
 function chooseSubject(filter: JournalFilter, chosen: Chosen, path: string): void {
   setSubject(filter, chosen.subject);
-  remember(filter, path);
+  apply(filter, path);
 }
 
-/* A new transaction is built on its own page. */
-function startTransaction(path: string): void {
-  const reference = createTransaction();
+/* The search box of the grid asks the server, so a search finds entries on
+   pages that are not loaded. The address keeps the search, so a reload or a
+   shared link shows the same entries. An answer that arrives after a later
+   search was typed is dropped. */
+function search(data: JournalData, held: Held, text: string): void {
+  if (text.trim() === data.filter.search) {
+    return;
+  }
 
-  redirect(transactionUrl(reference, path));
+  data.filter.search = text.trim();
+  history.replaceState(null, "", journalUrl(data.filter, data.path));
+  held.asked += 1;
+
+  const asked = held.asked;
+  const page = searchJournal(data.filter);
+
+  if (asked !== held.asked) {
+    return;
+  }
+
+  held.lines = page.lines;
+  held.next = page.next;
+  held.totals = page.totals;
+}
+
+function loadOlder(data: JournalData, held: Held): void {
+  const older = moreJournal(data.filter, held.next);
+
+  held.lines = [...held.lines, ...older.lines];
+  held.next = older.next;
+}
+
+/* A new transaction is built on its own page. It is dated the day it is
+   where the person is. */
+function startTransaction(path: string): void {
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+  redirect(transactionUrl(createTransaction(today), path));
 }
 
 /* The page the reader came from, named for the link back to it. */
@@ -342,105 +482,77 @@ function backLabel(filter: JournalFilter): string {
   return "Back";
 }
 
-/* How many entries a filter shows and what they add up to. With every
-   account shown the debits and credits cancel, so only the count is given. */
-function filterTotal(
-  journal: LiveView<JournalLine>,
-  accounts: Account[],
-  filter: JournalFilter,
-): string {
-  const lines = journal.map((line) => line);
-  const count = filteredLines(accounts, lines, filter).length;
-  const entries = count === 1 ? "1 entry" : `${count} entries`;
+/* How many posted entries a filter shows, over every page, and what they
+   add up to the way the statements add them: accounts that go up with a
+   debit total debits less credits, and any other set credits less debits.
+   With every account shown the debits and credits cancel, so only the
+   count is given. */
+function filterTotal(data: JournalData, held: Held): string {
+  const count = held.totals.entries;
+  const entries = count === 1 ? "1 entry" : `${count.toLocaleString("en-US")} entries`;
 
-  if (filter.account === "" && filter.kinds.length === 0) {
+  if (data.filter.account === "" && data.filter.kinds.length === 0) {
     return entries;
   }
 
-  const total = accountingDollars.format(toDollars(filteredTotalCents(accounts, lines, filter)));
+  const shown = filteredAccounts(data.accounts, data.filter);
+  const debits = held.totals.debitCents - held.totals.creditCents;
+  const risesWithDebit = shown.length > 0 && shown.every((account) => {
+    return account.kind === AccountKind.Asset || account.kind === AccountKind.Cogs || account.kind === AccountKind.Expense;
+  });
 
-  return `${entries}, ${total}`;
+  return `${entries}, ${accountingDollars.format(toDollars(risesWithDebit ? debits : -debits))}`;
 }
 
-/* Saves the edited line. The date and memo belong to the transaction, so an
-   edit to either is written to the other lines of that transaction too. */
-function onCellEdit(
-  journal: LiveView<JournalLine>,
-  accounts: Account[],
-  change: CellChange<GridRow>,
-): void {
-  journal.update(editedLine(accounts, change));
+/* Saves the edited line of a draft. The date and memo belong to the
+   transaction, so an edit to either is written to its other lines too. */
+function onCellEdit(data: JournalData, change: CellChange<GridRow>): void {
+  data.drafts.update(editedLine(data.accounts, change));
 
   if (change.key !== "postedOn" && change.key !== "memo") {
     return;
   }
 
-  const siblings = journal.filter((line) => {
+  const siblings = data.drafts.filter((line) => {
     return line.transactionId === change.row.transactionId && line.id !== change.rowId;
   });
 
   for (const sibling of siblings) {
-    journal.update({ ...sibling, [change.key]: change.value });
+    data.drafts.update({ ...sibling, [change.key]: change.value });
   }
 }
 
 /* The rows of the grid and everything that reads one: its columns, its row
    menu, its tone and the handler that saves an edit. */
-function journalTable(
-  journal: LiveView<JournalLine>,
-  accounts: Account[],
-  filter: JournalFilter,
-  path: string,
-) {
-  return dataTable(journalRows(journal, accounts, filter), {
-    columns: journalColumns(accounts, filter, path),
-    actions: journalActions(journal, filter, path),
-    rowTone: (row: GridRow) => rowTone(journal, row),
-    onCellEdit: (change: CellChange<GridRow>) => onCellEdit(journal, accounts, change),
+function journalTable(data: JournalData, held: Held) {
+  return dataTable(journalRows(data, held), {
+    columns: journalColumns(data.accounts, data.filter, data.path),
+    actions: journalActions(data, held),
+    rowTone: (row: GridRow) => (isDraft(row) ? "warning" : ""),
+    onCellEdit: (change: CellChange<GridRow>) => onCellEdit(data, change),
   });
 }
 
-function offBalance(journal: LiveView<JournalLine>): string[] {
-  const off = new Set<string>();
-  const byTransaction = imbalances(journal.map((line) => line));
-
-  for (const line of journal) {
-    if (byTransaction.get(line.transactionId) !== 0) {
-      off.add(line.transactionId);
-    }
-  }
-
-  return [...off];
+function draftCount(data: JournalData, held: Held): number {
+  return new Set(draftLines(data, held).filter(isDraft).map((line) => line.transactionId)).size;
 }
 
-function rowTone(journal: LiveView<JournalLine>, row: GridRow): string {
-  if (offBalance(journal).includes(row.transactionId)) {
-    return "warning";
+function draftSummary(data: JournalData, held: Held): string {
+  const drafts = draftCount(data, held);
+
+  if (drafts === 0) {
+    return `${held.totals.transactions.toLocaleString("en-US")} transactions posted`;
   }
 
-  return "";
-}
-
-function transactionCount(journal: LiveView<JournalLine>): number {
-  return new Set(journal.map((line) => line.transactionId)).size;
-}
-
-function balanceSummary(journal: LiveView<JournalLine>): string {
-  const off = offBalance(journal).length;
-
-  if (off === 0) {
-    return `${transactionCount(journal)} transactions, all balanced`;
+  if (drafts === 1) {
+    return "1 draft not posted";
   }
 
-  if (off === 1) {
-    return "1 transaction out of balance";
-  }
-
-  return `${off} transactions out of balance`;
+  return `${drafts} drafts not posted`;
 }
 
-function balanceVariant(journal: LiveView<JournalLine>): "success" | "warning" {
-  if (offBalance(journal).length === 0) {
+function draftVariant(data: JournalData, held: Held): "success" | "warning" {
+  if (draftCount(data, held) === 0) {
     return "success";
   }
 
@@ -451,14 +563,35 @@ function exportName(): string {
   return `journal-${toDay(new Date())}.csv`;
 }
 
+/* A journal with a filter or a search that shows nothing says so. Only a
+   journal with no entries at all invites the first one. */
+function emptyText(filter: JournalFilter): string {
+  if (isFiltered(filter)) {
+    return "No entries match.";
+  }
+
+  return "No entries yet. Add a transaction to post the first one.";
+}
+
 /**
- * The journal page: every entry in a grid that edits in place, narrowed by
- * account, kind of account and period, with a button that starts a new
- * transaction. data is what load() returns.
+ * The journal page: the drafts and the posted entries in one grid, newest
+ * first, a page of posted entries at a time. A line of a draft edits in
+ * place. A posted line does not: its row menu reverses its transaction.
+ * The entries are narrowed on the server by account, kind of account,
+ * period and search. data is what load() returns.
  */
 <Journal (
   data: JournalData,
   private chosen: Chosen = { subject: subjectOf(data.filter) },
+  private held: Held = {
+    lines: data.posted.lines,
+    next: data.posted.next,
+    totals: data.totals,
+    posted: [],
+    discarded: [],
+    asked: 0,
+    error: "",
+  },
 )>
   <div class="ledger-journal stack is-xl">
     <a e:if={data.filter.back !== ""} class="link-muted row is-sm" href={data.filter.back}>
@@ -476,7 +609,7 @@ function exportName(): string {
       </div>
 
       <div class="cluster is-md items-center">
-        <Badge variant={balanceVariant(data.journal)} dot>{balanceSummary(data.journal)}</Badge>
+        <Badge variant={draftVariant(data, held)} dot>{draftSummary(data, held)}</Badge>
 
         <Button variant="primary" size="sm" onclick={() => startTransaction(data.path)}>
           <Icon name="plus" />
@@ -499,7 +632,7 @@ function exportName(): string {
           type="date"
           name="from"
           value={data.filter.from}
-          onchange={() => remember(data.filter, data.path)}
+          onchange={() => apply(data.filter, data.path)}
         >
       </label>
 
@@ -509,12 +642,12 @@ function exportName(): string {
           type="date"
           name="to"
           value={data.filter.to}
-          onchange={() => remember(data.filter, data.path)}
+          onchange={() => apply(data.filter, data.path)}
         >
       </label>
 
       <span class="ledger-journal-filter-total">
-        {filterTotal(data.journal, data.accounts, data.filter)}
+        {filterTotal(data, held)}
       </span>
 
       <a
@@ -526,17 +659,27 @@ function exportName(): string {
       </a>
     </div>
 
+    <p e:if={held.error !== ""} class="ledger-journal-error" role="alert">{held.error}</p>
+
     <DataGrid
       label="Journal"
-      table={journalTable(data.journal, data.accounts, data.filter, data.path)}
-      density="comfortable"
+      table={journalTable(data, held)}
+      density="default"
       sorting={JOURNAL_ORDER}
       pageSize={50}
       cellSelection
       fillHandle={false}
+      search={data.filter.search}
       searchPlaceholder="Search the journal..."
+      onSearchChange={(text: string) => search(data, held, text)}
       exportFilename={exportName()}
-      emptyText="No entries yet. Add a transaction to post the first one."
+      emptyText={emptyText(data.filter)}
     />
+
+    <div e:if={held.next !== ""} class="ledger-journal-older">
+      <Button variant="outline" size="sm" onclick={() => loadOlder(data, held)}>
+        Load older entries
+      </Button>
+    </div>
   </div>
 </Journal>

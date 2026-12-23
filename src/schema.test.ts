@@ -20,7 +20,6 @@ import {
   JournalLine,
   RuleKind,
   TransactionStatus,
-  postedLines,
 } from "./models";
 import {
   accountBalances,
@@ -33,6 +32,7 @@ import {
   ledgerBalance,
   listAccounts,
   post,
+  postTransaction,
   saveAccount,
 } from "./services";
 
@@ -92,6 +92,7 @@ function line(transactionId: string, code: string, debitCents: number, creditCen
     reference: "",
     postedOn: "2026-12-18",
     memo: "Stripe sale",
+    status: TransactionStatus.Draft,
     accountId: findAccount(code).id,
     debitCents,
     creditCents,
@@ -337,29 +338,10 @@ test("schema", () => {
     assert(err.message.includes("transaction_status"), `got ${err}`);
   });
 
-  test("a posted transaction whose entries do not balance is refused at commit", () => {
+  test("a transaction is inserted as a draft, never as posted", () => {
     setUp();
 
-    const transactionId = sale(5000);
-
-    commitChecks();
-
-    db.query`
-      update ledger.entries
-      set debitCents = 4000
-      where transactionId = ${transactionId}
-        and debitCents > 0
-    `;
-
-    const err = throws(() => commitChecks());
-
-    assert(err.message.includes("do not balance"), `got ${err}`);
-  });
-
-  test("a posted transaction with no entries is refused at commit", () => {
-    setUp();
-
-    db.query`
+    const err = throws(() => db.query`
       insert into ledger.transactions (
         memo,
         status
@@ -367,9 +349,9 @@ test("schema", () => {
         'Empty',
         'posted'
       )
-    `;
+    `);
 
-    throws(() => commitChecks());
+    assert(err.message.includes("A new transaction is a draft"), `got ${err}`);
   });
 
   test("a draft with entries that do not balance commits, and cannot be marked posted", () => {
@@ -391,19 +373,23 @@ test("schema", () => {
 
     commitChecks();
 
-    db.query`
+    const err = throws(() => db.query`
       update ledger.transactions
       set status = 'posted'
       where id = ${draft.id}
-    `;
+    `);
 
-    throws(() => commitChecks());
+    assert(err.message.includes("do not balance"), `got ${err}`);
+    equal(statusOf(draft.id), TransactionStatus.Draft);
   });
 
   test("an entry is a debit or a credit, and neither is negative", () => {
     setUp();
 
-    const transactionId = sale(5000);
+    const draft = findTransaction(createTransaction());
+    const transactionId = draft.id;
+
+    journal.view({ status: TransactionStatus.Draft }).insert(line(transactionId, "1010", 5000, 0));
 
     throws(() => db.query`
       update ledger.entries
@@ -436,45 +422,50 @@ test("schema", () => {
     `);
   });
 
-  test("a transaction written a line at a time is a draft until its lines balance", () => {
+  test("a transaction written a line at a time is a draft until a person posts it", () => {
     setUp();
 
-    const view = journal.view();
+    const view = journal.view({ status: TransactionStatus.Draft });
     const transactionId = crypto.randomUUID();
     const debit = view.insert(line(transactionId, "1010", 10800, 0));
 
     equal(statusOf(transactionId), TransactionStatus.Draft);
-    commitChecks();
 
-    const credit = view.insert(line(transactionId, "4000", 0, 10800));
+    const credit = view.insert(line(transactionId, "4000", 0, 10000));
 
-    equal(statusOf(transactionId), TransactionStatus.Posted);
-    commitChecks();
+    // Out of balance, it cannot be posted.
+    throws(() => postTransaction(transactionId));
+    equal(statusOf(transactionId), TransactionStatus.Draft);
 
-    // A changed amount takes it out of balance, so it is a draft again.
-    view.update({ ...credit, creditCents: 10000 });
-
+    // In balance it is still a draft: balancing does not post it.
+    view.update({ ...credit, creditCents: 10800 });
     equal(statusOf(transactionId), TransactionStatus.Draft);
     commitChecks();
 
-    view.update({ ...debit, debitCents: 10000 });
-
-    equal(statusOf(transactionId), TransactionStatus.Posted);
-
-    view.delete(credit);
-
-    equal(statusOf(transactionId), TransactionStatus.Draft);
+    equal(postTransaction(transactionId).status, TransactionStatus.Posted);
     commitChecks();
+
+    // A posted line is not changed or deleted through the journal.
+    throws(() => view.update({ ...debit, debitCents: 1 }));
+    throws(() => view.delete(credit));
+    throws(() => view.insert(line(transactionId, "1010", 1, 0)));
+    equal(balanceOf("1010"), 10800);
   });
 
-  test("a line of zero does not post a transaction", () => {
+  test("posting a draft drops its lines with no amount", () => {
     setUp();
 
+    const view = journal.view({ status: TransactionStatus.Draft });
     const transactionId = crypto.randomUUID();
 
-    journal.view().insert(line(transactionId, "1010", 0, 0));
+    view.insert(line(transactionId, "1010", 0, 0));
+    throws(() => postTransaction(transactionId));
 
-    equal(statusOf(transactionId), TransactionStatus.Draft);
+    view.insert(line(transactionId, "1010", 900, 0));
+    view.insert(line(transactionId, "4000", 0, 900));
+    postTransaction(transactionId);
+
+    equal(journalEntries().filter((each) => each.transactionId === transactionId).length, 2);
   });
 
   test("balances and statements count posted transactions only", () => {
@@ -482,26 +473,21 @@ test("schema", () => {
     sale(5000);
 
     const draft = crypto.randomUUID();
+    const view = journal.view({ status: TransactionStatus.Draft });
 
-    journal.view().insert(line(draft, "1010", 700, 0));
+    view.insert(line(draft, "1010", 700, 0));
+    view.insert(line(draft, "4000", 0, 700));
 
     equal(balanceOf("1010"), 5000);
     equal(accountBalances().find((each) => each.account.code === "1010")?.entries, 1);
     equal(ledgerBalance("1010", "2026-12-31"), 5000);
-    equal(journalEntries().length, 2);
+    equal(journalEntries().some((each) => each.transactionId === draft), false);
+    equal(journal.view({ status: TransactionStatus.Draft }).filter((each) => each.transactionId === draft).length, 2);
 
-    // The journal's view holds the draft's line, and postedLines leaves it out.
-    const lines = journal.view().map((each) => each);
-
-    equal(lines.length, 3);
-    equal(postedLines(lines).length, 2);
-    equal(postedLines(lines).some((each) => each.transactionId === draft), false);
-
-    journal.view().insert(line(draft, "4000", 0, 700));
+    postTransaction(draft);
 
     equal(balanceOf("1010"), 5700);
-    equal(journalEntries().length, 4);
-    equal(postedLines(journal.view().map((each) => each)).length, 4);
+    equal(journalEntries().filter((each) => each.transactionId === draft).length, 2);
   });
 
   test("a transaction has a source and a sourceId together, or neither", () => {

@@ -2,7 +2,7 @@
    them without editing the package. Only @elements/ui tokens are used. */
 @layer templates {
   .ledger-account-code {
-    color: var(--color-text-muted);
+    color: var(--ink-soft);
     font-variant-numeric: tabular-nums;
   }
 }

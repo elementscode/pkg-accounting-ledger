@@ -7,7 +7,10 @@ export * from "./statement-rows";
 export * from "./comparison";
 export * from "./cash-sources";
 export * from "./overview";
+export * from "./money";
 export * from "./patterns";
+export * from "./reports";
+export * from "./verify";
 export {
   addRules,
   NewRule,
@@ -26,22 +29,36 @@ export {
   saveRule,
 } from "./imports";
 export {
+  JOURNAL_PAGE,
+  JournalPage,
+  ReverseOptions,
   SavedAccount,
   accountBalances,
   addAccounts,
-  balanceSheet,
-  cashFlow,
+  closeBooks,
+  closeBooksThrough,
+  closedThrough,
   createTransaction,
+  discardTransaction,
   findAccount,
   findAccountById,
   findTransaction,
-  incomeStatement,
   journal,
   journalEntries,
+  journalTotals,
+  journalWindow,
   ledgerBalance,
   listAccounts,
+  moreJournal,
   post,
+  postTransaction,
+  reenterTransaction,
+  reopenBooks,
+  reopenBooksThrough,
+  reverse,
+  reverseTransaction,
   saveAccount,
   saveChart,
+  searchJournal,
   saveTransaction,
 } from "./services";

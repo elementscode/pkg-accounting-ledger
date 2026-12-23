@@ -5,7 +5,7 @@ export enum LedgerAction {
   /** Open the ledger's pages and read the accounts, the journal, the statements, the imports and the rules. */
   Read,
 
-  /** Start a transaction, change its date and memo, and add, change or delete a journal line. */
+  /** Start a draft, change it, post it or delete it, and reverse a posted transaction. */
   Post,
 
   /** Add an account, change an account's code, name and kind, and save a chart of accounts. */
@@ -16,6 +16,12 @@ export enum LedgerAction {
 
   /** Add, change and delete the rules that match an imported transaction to an account. */
   ManageRules,
+
+  /** Open the books check page and run the check of the books. */
+  Verify,
+
+  /** Close the books through a day, and reopen them. */
+  Close,
 }
 
 /**
@@ -32,6 +38,21 @@ export enum AccountKind {
   Expense = "expense",
 }
 
+/* The one name of each kind of account, in the words the statements use. */
+const KIND_NAMES: Record<AccountKind, string> = {
+  [AccountKind.Asset]: "Asset",
+  [AccountKind.Liability]: "Liability",
+  [AccountKind.Equity]: "Equity",
+  [AccountKind.Income]: "Revenue",
+  [AccountKind.Cogs]: "Cost of sales",
+  [AccountKind.Expense]: "Operating cost",
+};
+
+/** The kind of an account as a reader names it: "Asset", "Operating cost". */
+export function kindName(kind: AccountKind): string {
+  return KIND_NAMES[kind];
+}
+
 /** Every kind of account, in the order of the chart of accounts. */
 export const ACCOUNT_KINDS: AccountKind[] = [
   AccountKind.Asset,
@@ -45,10 +66,10 @@ export const ACCOUNT_KINDS: AccountKind[] = [
 /**
  * Where a transaction stands. The values are the labels of the Postgres type
  * ledger.transactionStatus. A draft is a transaction a person is still
- * writing in the journal, one line at a time: its entries may be out of
- * balance, and no balance or statement counts them. A posted transaction has
- * entries that balance, and the database refuses a commit that would leave
- * it out of balance.
+ * writing, one line at a time: its entries may be out of balance, it can be
+ * changed and deleted, and no balance or statement counts it. A posted
+ * transaction has entries that balance, and the database refuses every
+ * change to it. It is corrected by a second transaction that reverses it.
  */
 export enum TransactionStatus {
   Draft = "draft",
@@ -110,7 +131,7 @@ export interface PostedLine {
 
 /**
  * A transaction to post. postedOn is a calendar day, "2026-12-14". source and
- * sourceId name the record it came from in another system, such as "stripe"
+ * sourceId name the record it came from in another system, such as "processor"
  * and a charge id. Posting the same source and sourceId again changes
  * nothing and returns the id of the first transaction.
  */
@@ -161,6 +182,9 @@ export interface JournalLine {
   reference: string;
   postedOn: string | Date;
   memo: string;
+
+  /** Where the line's transaction stands. Only a line of a draft can be changed. */
+  status: TransactionStatus;
   accountId: string;
   debitCents: number;
   creditCents: number;
@@ -278,6 +302,12 @@ export interface Transaction {
   postedOn: string;
   memo: string;
   status: TransactionStatus;
+
+  /** The reference of the transaction this one reverses, or null. */
+  reverses: string | null;
+
+  /** The reference of the posted transaction that reverses this one, or null. */
+  reversedBy: string | null;
 }
 
 /** The calendar day of a postedOn value, as "2026-12-01". */
@@ -365,6 +395,7 @@ export function toLine(row: GridRow): JournalLine {
     reference: row.reference,
     postedOn: row.postedOn,
     memo: row.memo,
+    status: row.status,
     accountId: row.accountId,
     debitCents: row.debitCents,
     creditCents: row.creditCents,
@@ -383,7 +414,8 @@ export function accountLabel(account: Account): string {
 /**
  * Which entries of the journal to show: those of one account by its code,
  * or of some kinds of account, dated in a period. An empty field does not
- * narrow the journal. The kind "cash" is the accounts that hold cash. back
+ * narrow the journal. The kind "cash" is the accounts that hold cash. search
+ * keeps the entries whose memo, reference or account name has the text. back
  * does not narrow anything: it is where the reader came from.
  */
 export interface JournalFilter {
@@ -391,6 +423,9 @@ export interface JournalFilter {
   kinds: string[];
   from: string;
   to: string;
+
+  /** Words looked for in the memo, the reference and the account name, or "" for none. */
+  search: string;
 
   /** The page that linked to the journal, to go back to, or "" for none. */
   back: string;
@@ -415,7 +450,7 @@ export interface CompareChoice {
  * one no account has, the import is refused.
  */
 export interface ImportedTransaction {
-  /** The system it came from, such as "bank" or "stripe". */
+  /** The system it came from, such as "bank" or "processor". */
   source: string;
 
   /** Its stable id in that system. */
@@ -517,4 +552,21 @@ export interface Approved {
   importId: string;
   transactionId: string;
   rule?: Rule;
+}
+
+/**
+ * One page of the posted journal lines a filter shows, newest first. next is
+ * what to pass to load the page after it, or "" when this is the last one.
+ */
+export interface JournalWindow {
+  lines: JournalLine[];
+  next: string;
+}
+
+/** What the posted lines of a filter add up to, over every page of them. */
+export interface JournalTotals {
+  entries: number;
+  transactions: number;
+  debitCents: number;
+  creditCents: number;
 }
