@@ -1,0 +1,585 @@
+/** @test tx=false timeout=5m */
+
+import { test, assert, equal, db } from "@elements/app";
+import { approveImport, importTransaction, importTransactions, saveRule } from "./imports";
+import { AccountKind, ImportOutcome, JournalLine, TransactionStatus } from "./models";
+import {
+  closeBooks,
+  createTransaction,
+  findTransaction,
+  journal,
+  post,
+  postTransaction,
+  reopenBooks,
+  reverse,
+  saveTransaction,
+} from "./services";
+import { idOf, openLedger, storedSums } from "./test-books";
+import { verify } from "./verify";
+
+/*
+ * Tests with real commits on separate database connections. This file's
+ * tests are not wrapped in a transaction: each `db.tx()` here checks out its
+ * own connection and commits, so two of them running at once are two
+ * sessions racing, as two requests are.
+ *
+ * What these tests commit is visible to the test files that run beside
+ * them, so it is made to change no total those files could read: every
+ * transaction here moves money between two assets that are neither cash nor
+ * long-term, dated in January 2020, before any day another test uses. The
+ * rows are deleted at the end of each test, with the triggers that protect
+ * posted rows switched off for that one database transaction.
+ */
+
+const FIRST = "1391";
+
+const SECOND = "1392";
+
+const ACCOUNTS = [
+  { code: FIRST, name: "Race Clearing A", kind: AccountKind.Asset },
+  { code: SECOND, name: "Race Clearing B", kind: AccountKind.Asset },
+];
+
+const DAY = "2020-01-15";
+
+const RACERS = 8;
+
+/* Deletes everything this file committed. Only a database owner can switch
+   the triggers off, and it lasts for this one database transaction. */
+function purge(): void {
+  db.tx(() => {
+    db.query`set local session_replication_role = replica`;
+
+    db.query`
+      delete from ledger.imports
+      where source = 'race'
+    `;
+
+    db.query`
+      delete from ledger.rules
+      where pattern like 'race-%'
+    `;
+
+    db.query`
+      delete from ledger.entries
+      where transactionId in (
+        select id
+        from ledger.transactions
+        where memo like 'race%'
+      )
+    `;
+
+    db.query`
+      delete from ledger.transactions
+      where memo like 'race%'
+    `;
+
+    db.query`
+      delete from ledger.accounts
+      where code in (${FIRST}, ${SECOND})
+    `;
+  });
+}
+
+/* Starts from nothing of this file's, with its two accounts and open books. */
+function setUp(): void {
+  purge();
+  openLedger(ACCOUNTS);
+  reopenBooks();
+}
+
+/* What one racer did: the value it returned, or the error it threw. */
+interface Outcome<T> {
+  value?: T;
+  error?: Error;
+}
+
+/* Runs a racer and keeps its error, so one racer's refusal does not stop
+   the others. */
+async function outcomeOf<T>(racer: () => T | Promise<T>): Promise<Outcome<T>> {
+  try {
+    return { value: await racer() };
+  } catch (error) {
+    return { error: error as Error };
+  }
+}
+
+/* Runs racers at the same time, each on its own connection, and returns
+   what each did. */
+async function race<T>(racers: (() => T | Promise<T>)[]): Promise<Outcome<T>[]> {
+  return await Promise.all(racers.map((racer) => outcomeOf(racer)));
+}
+
+/* A transfer of some cents from the second account to the first. */
+function transfer(cents: number, memo: string, source?: string, sourceId?: string): string {
+  return post({
+    postedOn: DAY,
+    memo,
+    source,
+    sourceId,
+    lines: [
+      { code: FIRST, debitCents: cents, creditCents: 0 },
+      { code: SECOND, debitCents: 0, creditCents: cents },
+    ],
+  });
+}
+
+/* How many posted transactions have a memo. */
+function postedWith(memo: string): number {
+  return db.query<{ count: number }>`
+    select count(*)::int as count
+    from ledger.transactions
+    where memo = ${memo}
+      and status = 'posted'
+  `.firstOrThrow().count;
+}
+
+/* The debits less the credits this file's first account holds. */
+function firstBalance(): number {
+  const sums = storedSums(FIRST)[0];
+
+  return sums.debitCents - sums.creditCents;
+}
+
+/* The books hold every rule after a race, and this file's two accounts
+   mirror each other. */
+function booksHold(): void {
+  const report = verify();
+  const broken = report.checks.filter((check) => !check.ok).map((check) => `${check.id}: ${check.ids.join(", ")}`);
+
+  assert(report.ok, `verify() found broken rules: ${broken.join("; ")}`);
+
+  const [first, second] = storedSums("139");
+
+  equal(first.debitCents - first.creditCents, second.creditCents - second.debitCents);
+}
+
+/* A gate a database transaction waits at while it holds its locks. */
+function gate(): { opened: Promise<void>; open: () => void } {
+  let open = () => {};
+
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+
+  return { opened, open };
+}
+
+function pause(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/* Whether a promise is still waiting after a third of a second. */
+async function stillWaiting(pending: Promise<unknown>): Promise<boolean> {
+  let done = false;
+
+  void pending.then(() => { done = true; }, () => { done = true; });
+  await pause(300);
+
+  return !done;
+}
+
+test("concurrency", () => {
+  test("5, 11: eight requests posting one source at once write one transaction, and each gets its id", async () => {
+    setUp();
+
+    const racers = Array.from({ length: RACERS }, (unused, at) => {
+      return async () => transfer(1000 + at, "race same source", "race", "charge-1");
+    });
+
+    const outcomes = await race(racers);
+    const ids = new Set(outcomes.map((outcome) => outcome.value));
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(ids.size, 1);
+    equal(postedWith("race same source"), 1);
+    assert(firstBalance() >= 1000 && firstBalance() < 1000 + RACERS, `the balance is ${firstBalance()}`);
+    booksHold();
+    purge();
+  });
+
+  test("11: many different postings at once all commit, and the books balance", async () => {
+    setUp();
+
+    const racers = Array.from({ length: RACERS * 3 }, (unused, at) => {
+      return async () => transfer(100 + at, "race many", "race", `many-${at}`);
+    });
+
+    const outcomes = await race(racers);
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(postedWith("race many"), RACERS * 3);
+    equal(firstBalance(), Array.from({ length: RACERS * 3 }, (unused, at) => 100 + at).reduce((sum, cents) => sum + cents, 0));
+    booksHold();
+    purge();
+  });
+
+  test("3, 11: eight requests reversing one transaction at once write one reversal", async () => {
+    setUp();
+
+    const id = transfer(5000, "race to reverse");
+
+    const outcomes = await race(Array.from({ length: RACERS }, () => {
+      return async () => reverse(id, { memo: "race reversal" });
+    }));
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(new Set(outcomes.map((outcome) => outcome.value)).size, 1);
+    equal(postedWith("race reversal"), 1);
+    equal(firstBalance(), 0);
+    booksHold();
+    purge();
+  });
+
+  test("6, 11: eight approvals of one import at once post one transaction", async () => {
+    setUp();
+
+    const waiting = importTransaction({
+      source: "race",
+      sourceId: "approve-1",
+      postedOn: DAY,
+      description: "race approval",
+      amountCents: -7000,
+      cashAccountCode: SECOND,
+    });
+
+    const accountId = idOf(FIRST);
+
+    const outcomes = await race(Array.from({ length: RACERS }, () => {
+      return async () => approveImport(waiting.importId ?? "", { accountId, pattern: "" }).transactionId;
+    }));
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(new Set(outcomes.map((outcome) => outcome.value)).size, 1);
+    equal(postedWith("race approval"), 1);
+    equal(firstBalance(), 7000);
+    booksHold();
+    purge();
+  });
+
+  test("6, 11: eight imports of one bank row at once store it once and post it once", async () => {
+    setUp();
+    saveRule({ pattern: "race-rule", accountId: idOf(FIRST) });
+
+    const row = {
+      source: "race",
+      sourceId: "import-1",
+      postedOn: DAY,
+      description: "race-rule import",
+      amountCents: -3000,
+      cashAccountCode: SECOND,
+    };
+
+    const outcomes = await race(Array.from({ length: RACERS }, () => {
+      return async () => importTransactions([row])[0].status;
+    }));
+
+    const statuses = outcomes.map((outcome) => outcome.value);
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(statuses.filter((status) => status === ImportOutcome.Posted).length, 1);
+    equal(statuses.filter((status) => status === ImportOutcome.Duplicate).length, RACERS - 1);
+    equal(firstBalance(), 3000);
+    booksHold();
+    purge();
+  });
+
+  test("11: rules saved for one pattern at once leave one rule", async () => {
+    setUp();
+
+    const accounts = [idOf(FIRST), idOf(SECOND)];
+
+    const outcomes = await race(Array.from({ length: RACERS }, (unused, at) => {
+      return async () => saveRule({ pattern: "race-pattern", accountId: accounts[at % 2] }).id;
+    }));
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(new Set(outcomes.map((outcome) => outcome.value)).size, 1);
+
+    equal(db.query<{ count: number }>`
+      select count(*)::int as count
+      from ledger.rules
+      where lower(pattern) = 'race-pattern'
+    `.firstOrThrow().count, 1);
+
+    purge();
+  });
+
+  test("12: a close of the books waits for a posting that is under way, and the posting is in the closed period before it closes", async () => {
+    setUp();
+
+    const hold = gate();
+
+    // A posting whose database transaction stays open at the gate.
+    const posting = db.txAsync(async () => {
+      const id = await outcomeOf(async () => transfer(900, "race before close"));
+
+      await hold.opened;
+
+      return id.value;
+    });
+
+    await pause(150);
+
+    const closing = outcomeOf(async () => closeBooks("2020-01-31"));
+
+    equal(await stillWaiting(closing), true, "the close did not wait for the posting");
+
+    hold.open();
+
+    const id = await posting;
+
+    equal((await closing).value, "2020-01-31");
+    equal(postedWith("race before close"), 1);
+    assert(typeof id === "string", "the posting did not commit");
+
+    // After the close nothing more is posted in the period.
+    equal((await outcomeOf(async () => transfer(100, "race after close"))).error instanceof Error, true);
+    equal(postedWith("race after close"), 0);
+    booksHold();
+    reopenBooks();
+    purge();
+  });
+
+  test("12: a posting waits for a close that is under way, and is refused when the close commits", async () => {
+    setUp();
+
+    const hold = gate();
+
+    const closing = db.txAsync(async () => {
+      await outcomeOf(async () => closeBooks("2020-01-31"));
+      await hold.opened;
+    });
+
+    await pause(150);
+
+    const posting = outcomeOf(async () => transfer(900, "race during close"));
+
+    equal(await stillWaiting(posting), true, "the posting did not wait for the close");
+
+    hold.open();
+    await closing;
+
+    const outcome = await posting;
+
+    assert(String(outcome.error).includes("books are closed through 2020-01-31"), `got ${outcome.error ?? outcome.value}`);
+    equal(postedWith("race during close"), 0);
+    booksHold();
+    reopenBooks();
+    purge();
+  });
+
+  test("12: postings and a close racing freely leave nothing posted after the close", async () => {
+    setUp();
+
+    const racers: (() => Promise<string>)[] = Array.from({ length: RACERS * 2 }, (unused, at) => {
+      return async () => transfer(10 + at, "race with close", "race", `close-${at}`);
+    });
+
+    racers.splice(RACERS, 0, async () => closeBooks("2020-01-31"));
+
+    const outcomes = await race(racers);
+    const refused = outcomes.filter((outcome) => outcome.error);
+
+    // Each posting committed or was refused for the closed period. None failed another way.
+    equal(refused.filter((outcome) => !String(outcome.error).includes("books are closed")).map((outcome) => String(outcome.error)), []);
+    equal(postedWith("race with close"), RACERS * 2 - refused.length);
+    booksHold();
+    reopenBooks();
+    purge();
+  });
+
+  test("3: a posting of a draft waits for an edit of it that is under way, and sees the edit", async () => {
+    setUp();
+
+    const draft = findTransaction(createTransaction(DAY));
+    const view = journal.view({ transactionId: draft.id });
+
+    saveTransaction({ ...draft, memo: "race draft" });
+
+    const line = (code: string, debitCents: number, creditCents: number): Partial<JournalLine> => ({
+      id: crypto.randomUUID(),
+      transactionId: draft.id,
+      reference: draft.reference,
+      postedOn: DAY,
+      memo: "race draft",
+      status: TransactionStatus.Draft,
+      accountId: idOf(code),
+      debitCents,
+      creditCents,
+      createdAt: new Date(),
+    });
+
+    const debit = view.insert(line(FIRST, 4000, 0));
+
+    view.insert(line(SECOND, 0, 4000));
+
+    const hold = gate();
+
+    // An edit that takes the draft out of balance, held open at the gate.
+    const editing = db.txAsync(async () => {
+      await db.queryAsync`
+        update ledger.entries
+        set debitCents = 4100
+        where id = ${debit.id}
+      `;
+
+      await hold.opened;
+    });
+
+    await pause(150);
+
+    const posting = outcomeOf(async () => postTransaction(draft.id).status);
+
+    equal(await stillWaiting(posting), true, "the posting did not wait for the edit");
+
+    hold.open();
+    await editing;
+
+    // The posting saw the edited amount, and refused the draft.
+    assert((await posting).error instanceof Error, "an unbalanced draft was posted");
+    equal(findTransaction(draft.reference).status, TransactionStatus.Draft);
+    equal(firstBalance(), 0);
+
+    // The other way round: the posting is under way, and the edit waits and is refused.
+    db.query`
+      update ledger.entries
+      set debitCents = 4000
+      where id = ${debit.id}
+    `;
+
+    const second = gate();
+
+    const postingNow = db.txAsync(async () => {
+      await outcomeOf(async () => postTransaction(draft.id));
+      await second.opened;
+    });
+
+    await pause(150);
+
+    const edit = outcomeOf(async () => db.queryAsync`
+      update ledger.entries
+      set debitCents = 1
+      where id = ${debit.id}
+    `);
+
+    equal(await stillWaiting(edit), true, "the edit did not wait for the posting");
+
+    second.open();
+    await postingNow;
+
+    assert(String((await edit).error).includes("is posted"), "an entry of a posted transaction was changed");
+    equal(findTransaction(draft.reference).status, TransactionStatus.Posted);
+    equal(firstBalance(), 4000);
+    booksHold();
+    purge();
+  });
+
+  test("10: a throw after a posting, inside the caller's database transaction, leaves nothing", async () => {
+    setUp();
+
+    const before = findTransaction(createTransaction(DAY));
+
+    db.query`
+      update ledger.transactions
+      set memo = 'race numbered'
+      where id = ${before.id}
+    `;
+
+    const outcome = await outcomeOf(() => db.tx(() => {
+      transfer(2500, "race rolled back", "race", "rolled-back");
+      saveRule({ pattern: "race-rolled-back", accountId: idOf(FIRST) });
+
+      importTransaction({
+        source: "race",
+        sourceId: "rolled-back-import",
+        postedOn: DAY,
+        description: "race-rolled-back import",
+        amountCents: -100,
+        cashAccountCode: SECOND,
+      });
+
+      throw new Error("the app's hook threw");
+    }));
+
+    equal(outcome.error?.message, "the app's hook threw");
+
+    const left = db.query<{ transactions: number; entries: number; rules: number; imports: number }>`
+      select
+        (select count(*) from ledger.transactions where memo like 'race rolled back%' or memo like 'race-rolled-back%')::int as transactions,
+        (select count(*) from ledger.entries e join ledger.accounts a on a.id = e.accountId where a.code in (${FIRST}, ${SECOND}))::int as entries,
+        (select count(*) from ledger.rules where pattern = 'race-rolled-back')::int as rules,
+        (select count(*) from ledger.imports where source = 'race')::int as imports
+    `.firstOrThrow();
+
+    equal(left, { transactions: 0, entries: 0, rules: 0, imports: 0 });
+
+    // The source can be posted afterwards, and the numbers the rolled back
+    // transactions drew are not given again.
+    const id = transfer(2500, "race after rollback", "race", "rolled-back");
+    const after = db.query<{ reference: string }>`
+      select reference
+      from ledger.transactions
+      where id = ${id}
+    `.firstOrThrow();
+
+    assert(Number(after.reference.slice(3)) > Number(before.reference.slice(3)) + 2, `${after.reference} follows ${before.reference}`);
+    booksHold();
+    purge();
+  });
+
+  test("1: with the row triggers switched off, the check at commit still refuses a posted transaction out of balance", async () => {
+    setUp();
+
+    const outcome = await outcomeOf(() => db.tx(() => {
+      // Switching a trigger off is undone with the rest when the commit fails.
+      db.query`alter table ledger.transactions disable trigger transactions_guard`;
+      db.query`alter table ledger.entries disable trigger entries_guard`;
+
+      const id = db.query<{ id: string }>`
+        insert into ledger.transactions (
+          postedOn,
+          memo,
+          status
+        ) values (
+          ${DAY}::date,
+          'race unbalanced',
+          'posted'
+        )
+        returning id
+      `.firstOrThrow().id;
+
+      db.query`
+        insert into ledger.entries (
+          transactionId,
+          accountId,
+          debitCents,
+          creditCents
+        ) values
+          (${id}, ${idOf(FIRST)}, 500, 0),
+          (${id}, ${idOf(SECOND)}, 0, 499)
+      `;
+    }));
+
+    assert(String(outcome.error).includes("do not balance"), `got ${outcome.error}`);
+    equal(postedWith("race unbalanced"), 0);
+    booksHold();
+    purge();
+  });
+
+  test("3: truncate is refused on the entries", async () => {
+    setUp();
+    transfer(100, "race truncate");
+
+    // The transactions table has the same trigger. Truncating it means
+    // locking three tables in turn, which could deadlock with a test file
+    // running beside this one, so only its presence is checked, by verify().
+    const entries = await outcomeOf(() => db.query`truncate ledger.entries`);
+
+    assert(String(entries.error).includes("cannot be truncated"), `got ${entries.error}`);
+    equal(postedWith("race truncate"), 1);
+    equal(firstBalance(), 100);
+    booksHold();
+    purge();
+  });
+});
