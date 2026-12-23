@@ -7,7 +7,7 @@ transactions into journal entries. Money is stored as an integer number of cents
 
 ## Integration
 
-The examples are copied from the reference app `apps/services`, except where
+The examples are copied from the scaffold `apps/services`, except where
 a line says otherwise. `apps/services` also installs `@elements/auth`,
 `@elements/bank-feeds` and `@elements/accounting-invoices`, which the hooks
 below connect to the books.
@@ -18,7 +18,7 @@ below connect to the books.
 elements install @elements/accounting-ledger
 ```
 
-### Config
+### Config Keys
 
 The package reads one section of the app's `config.jsoc`, with one key. The
 key has a default, `"/ledger"`, and works in development and in production as
@@ -55,7 +55,7 @@ The books start with no accounts. An app adds its chart of accounts with
 
 The package has eleven pages. Each is a page of the app, which holds `<html>`
 and the app's layout. This is the journal page of `apps/services`.
-`shellFor`, `Shell`, `SiteLayout` and the favicon are files of that app. The
+`shellFor`, `Shell`, `SiteLayout` and the favicon are files of that scaffold. The
 other pages are written the same way, with the folder, template and data type
 from the table under "Pages".
 
@@ -143,54 +143,6 @@ review page with its banking pages.
 { page: "rules", label: "Rules", href: "/b/books/rules", icon: "list-checks", audience: "finance" },
 { page: "books-check", label: "Books Check", href: "/b/books/books-check", icon: "check-circle", audience: "finance" },
 ```
-
-### The Effect of a Record on the Books
-
-An app page that shows a record of another package, such as an invoice, can
-show what that record did to the books. The page's route reads the effects
-with the `source` and `sourceId` the app posted the record with, and the
-template draws them with `EquationEffect`. The route checks the ledger's
-`Read` action through the app's guard first, so only a person who may read
-the ledger sees the panel.
-
-```ts app/pages/invoices/invoice/index.ts
-import { Request, Response } from "@elements/app";
-import { TransactionEffect, effectsOfSources } from "@elements/accounting-ledger";
-import { AccountingLedgerAction } from "@elements/accounting-ledger/models";
-import load from "@elements/accounting-invoices/pages/invoice";
-import { mayLedger } from "#app/shared/guard";
-import html from "./template";
-
-export default function route(req: Request, res: Response) {
-  const data = load(req, res);
-  let books: TransactionEffect[] | null = null;
-
-  if (mayLedger(AccountingLedgerAction.Read)) {
-    books = effectsOfSources([
-      { source: "invoice", sourceId: data.invoice.id },
-      ...data.invoice.payments.map((payment) => ({ source: "invoice.payment", sourceId: payment.id })),
-    ]);
-  }
-
-  return new html({ data, books });
-}
-```
-
-```ehtml app/pages/invoices/invoice/template.ehtml
-import { Card, CardContent } from "@elements/ui/card";
-import { EquationEffect } from "@elements/accounting-ledger/templates/equation-effect";
-
-<Card e:if={books !== null} title="Books">
-  <CardContent>
-    <EquationEffect effects={books ?? []} path="/b/books" back={`/b/invoices/${data.invoice.id}`} />
-  </CardContent>
-</Card>
-```
-
-`mayLedger` is the app's own function: it returns whether the signed-in
-person has the roles the app's guard table lists for the action. Each panel
-links to the transaction's page and to the equation page at the
-transaction's row, so the app routes both.
 
 ### Hooks
 
@@ -364,6 +316,54 @@ import { CheckBooksJob } from "#app/jobs/check-books";
 
 app.cron("every day at 6am", "check the books", () => new CheckBooksJob().schedule());
 ```
+
+### The Effect of a Record on the Books
+
+An app page that shows a record of another package, such as an invoice, can
+show what that record did to the books. The page's route reads the effects
+with the `source` and `sourceId` the app posted the record with, and the
+template draws them with `EquationEffect`. The route checks the ledger's
+`Read` action through the app's guard first, so only a person who may read
+the ledger sees the panel.
+
+```ts app/pages/invoices/invoice/index.ts
+import { Request, Response } from "@elements/app";
+import { TransactionEffect, effectsOfSources } from "@elements/accounting-ledger";
+import { AccountingLedgerAction } from "@elements/accounting-ledger/models";
+import load from "@elements/accounting-invoices/pages/invoice";
+import { mayLedger } from "#app/shared/guard";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  const data = load(req, res);
+  let books: TransactionEffect[] | null = null;
+
+  if (mayLedger(AccountingLedgerAction.Read)) {
+    books = effectsOfSources([
+      { source: "invoice", sourceId: data.invoice.id },
+      ...data.invoice.payments.map((payment) => ({ source: "invoice.payment", sourceId: payment.id })),
+    ]);
+  }
+
+  return new html({ data, books });
+}
+```
+
+```ehtml app/pages/invoices/invoice/template.ehtml
+import { Card, CardContent } from "@elements/ui/card";
+import { EquationEffect } from "@elements/accounting-ledger/templates/equation-effect";
+
+<Card e:if={books !== null} title="Books">
+  <CardContent>
+    <EquationEffect effects={books ?? []} path="/b/books" back={`/b/invoices/${data.invoice.id}`} />
+  </CardContent>
+</Card>
+```
+
+`mayLedger` is the app's own function: it returns whether the signed-in
+person has the roles the app's guard table lists for the action. Each panel
+links to the transaction's page and to the equation page at the
+transaction's row, so the app routes both.
 
 ## Tables
 
