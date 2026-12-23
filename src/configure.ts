@@ -88,8 +88,12 @@ export async function settleHookAsync<T>(value: T | Promise<T>): Promise<T> {
  * @server
  */
 export function authorize(action: LedgerAction): void {
-  if (settleHook(hooks.authorize?.(action)) !== true) {
+  if (!hooks.authorize) {
     throw new ForbiddenError("@elements/ledger: pass an authorize function to ledger.configure() to allow access.");
+  }
+
+  if (settleHook(hooks.authorize(action)) !== true) {
+    throw new ForbiddenError();
   }
 }
 
