@@ -176,16 +176,25 @@
     grid-row: 1;
   }
 
-  /* NARROW: a card on a phone, or a narrow column. What the transaction is
-     goes above its equation, and the equation is a column of lines: a sign,
-     the name of the term and its change at the end of the line, with the
-     accounts under it. */
-  @container (max-width: 40rem) {
+  /* In a card of middling width what the transaction is goes above its
+     equation, which keeps its three columns. NARROW, a card on a phone: the
+     equation is a column of lines, each a sign, the name of the term and
+     its change at the end of the line, with the accounts under it. */
+  @container (max-width: 56rem) {
     .accounting-ledger-equation-effect-panel {
       grid-template-columns: minmax(0, 1fr);
       row-gap: var(--space-3);
     }
 
+    .accounting-ledger-equation-effect-head {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: var(--space-1) var(--space-4);
+    }
+  }
+
+  @container (max-width: 32rem) {
     .accounting-ledger-equation-effect-terms {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: none;
