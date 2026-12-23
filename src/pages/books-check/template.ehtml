@@ -1,0 +1,167 @@
+import "./style.css";
+import type { BooksCheckData } from "./index";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
+import { Card, CardContent } from "@elements/ui/card";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { closeBooksThrough, reopenBooksThrough } from "../../services";
+import { VerifyCheck, VerifyReport, checkBooks } from "../../verify";
+
+const WHEN: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+
+/* Dates are calendar days held at midnight UTC, so they are shown in UTC. */
+const DAY: Intl.DateTimeFormatOptions = { dateStyle: "long", timeZone: "UTC" };
+
+/** The day typed into the close form, and why the server refused the last change. */
+interface Form {
+  through: string;
+  error: string;
+}
+
+function summary(report: VerifyReport): string {
+  const failed = report.checks.filter((check) => !check.ok).length;
+
+  if (failed === 0) {
+    return "Every check passed";
+  }
+
+  if (failed === 1) {
+    return "1 check failed";
+  }
+
+  return `${failed} checks failed`;
+}
+
+function checked(report: VerifyReport): string {
+  const when = new Date(report.checkedAt).toLocaleString("en-US", WHEN);
+  const transactions = report.transactions.toLocaleString("en-US");
+  const entries = report.entries.toLocaleString("en-US");
+
+  return `Checked ${when}: ${transactions} posted transactions, ${entries} entries.`;
+}
+
+function closedLabel(report: VerifyReport): string {
+  if (report.closedThroughOn === null) {
+    return "No period is closed.";
+  }
+
+  return `Closed through ${new Date(report.closedThroughOn).toLocaleDateString("en-US", DAY)}.`;
+}
+
+/* What fails a check: how many rows, and the first of them. */
+function failing(check: VerifyCheck): string {
+  const named = check.ids.join(", ");
+
+  if (check.failures > check.ids.length) {
+    return `${check.failures} fail. The first: ${named}`;
+  }
+
+  return named;
+}
+
+function again(data: BooksCheckData, form: Form): void {
+  form.error = "";
+
+  try {
+    data.report = checkBooks();
+  } catch (e) {
+    form.error = (e as Error).message;
+  }
+}
+
+function close(data: BooksCheckData, form: Form): void {
+  form.error = "";
+
+  if (form.through === "") {
+    form.error = "Pick the last day of the period to close.";
+
+    return;
+  }
+
+  try {
+    data.report.closedThroughOn = closeBooksThrough(form.through);
+  } catch (e) {
+    form.error = (e as Error).message;
+  }
+}
+
+function reopen(data: BooksCheckData, form: Form): void {
+  form.error = "";
+
+  try {
+    data.report.closedThroughOn = reopenBooksThrough(form.through === "" ? undefined : form.through);
+  } catch (e) {
+    form.error = (e as Error).message;
+  }
+}
+
+/**
+ * The books check page: every rule the ledger keeps, whether the stored
+ * books hold it, and the rows that break it. Below it, the day the books
+ * are closed through. data is what load() returns.
+ */
+<BooksCheck (
+  data: BooksCheckData,
+  private form: Form = { through: "", error: "" },
+)>
+  <div class="ledger-books-check stack is-xl">
+    <header class="cluster is-lg justify-between items-end">
+      <div class="stack is-xs">
+        <p class="eyebrow">General ledger</p>
+        <h1>Books check</h1>
+        <p class="lede">{checked(data.report)}</p>
+      </div>
+
+      <div class="cluster is-md items-center">
+        <Badge e:if={data.report.ok} variant="success" dot>{summary(data.report)}</Badge>
+        <Badge e:else variant="danger" dot>{summary(data.report)}</Badge>
+
+        <Button variant="outline" size="sm" onclick={() => again(data, form)}>Check again</Button>
+      </div>
+    </header>
+
+    <Table label="Checks">
+      <table>
+        <thead>
+          <tr>
+            <TableHead>Rule</TableHead>
+            <TableHead align="end">Result</TableHead>
+          </tr>
+        </thead>
+        <tbody>
+          <tr e:for={check of data.report.checks}>
+            <TableCell>
+              {check.title}
+
+              <p e:if={!check.ok} class="ledger-books-check-ids">{failing(check)}</p>
+            </TableCell>
+            <TableCell align="end">
+              <Badge e:if={check.ok} variant="success">Holds</Badge>
+              <Badge e:else variant="danger">Broken</Badge>
+            </TableCell>
+          </tr>
+        </tbody>
+      </table>
+    </Table>
+
+    <Card
+      title="Closed period"
+      description="No transaction dated on or before the closing day can be posted, so the statements of a closed period stay as they are."
+    >
+      <CardContent>
+        <div class="stack is-md">
+          <p class="ledger-books-check-quiet">{closedLabel(data.report)}</p>
+
+          <div class="ledger-books-check-close">
+            <input type="date" name="through" value={form.through} aria-label="Closing day">
+
+            <Button variant="primary" size="sm" onclick={() => close(data, form)}>Close through this day</Button>
+            <Button variant="outline" size="sm" onclick={() => reopen(data, form)}>Reopen</Button>
+          </div>
+
+          <p e:if={form.error !== ""} class="ledger-books-check-error" role="alert">{form.error}</p>
+        </div>
+      </CardContent>
+    </Card>
+  </div>
+</BooksCheck>

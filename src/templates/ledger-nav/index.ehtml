@@ -9,6 +9,7 @@ export type LedgerPage =
   | "compare"
   | "review"
   | "rules"
+  | "books-check"
   | "";
 
 interface PageLink {
@@ -26,6 +27,7 @@ function links(path: string): PageLink[] {
     { page: "compare", label: "Compare", href: `${path}/statements/compare` },
     { page: "review", label: "Review", href: `${path}/review` },
     { page: "rules", label: "Rules", href: `${path}/rules` },
+    { page: "books-check", label: "Books check", href: `${path}/books-check` },
   ];
 }
 

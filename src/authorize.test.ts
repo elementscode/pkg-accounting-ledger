@@ -4,6 +4,7 @@ import { approveAtOrAbove, approveImport, approveImports, deleteRule, saveRule }
 import { AccountKind, JournalLine, LedgerAction, Transaction, TransactionStatus } from "./models";
 import accountLoad from "./pages/account";
 import accountsLoad from "./pages/accounts";
+import booksCheckLoad from "./pages/books-check";
 import compareLoad from "./pages/compare";
 import journalLoad from "./pages/journal";
 import overviewLoad from "./pages/overview";
@@ -11,15 +12,25 @@ import reviewLoad from "./pages/review";
 import rulesLoad from "./pages/rules";
 import statementsLoad from "./pages/statements";
 import transactionLoad from "./pages/transaction";
+import { noFilter } from "./filter";
 import {
+  closeBooksThrough,
   createTransaction,
+  discardTransaction,
   journal,
   journalEntries,
   listAccounts,
+  moreJournal,
+  postTransaction,
+  reenterTransaction,
+  reopenBooksThrough,
+  reverseTransaction,
   saveAccount,
   saveChart,
   saveTransaction,
+  searchJournal,
 } from "./services";
+import { checkBooks } from "./verify";
 
 const NO_ID = "00000000-0000-4000-8000-000000000000";
 
@@ -35,6 +46,8 @@ const TRANSACTION: Transaction = {
   postedOn: "2026-12-18",
   memo: "Stripe sale",
   status: TransactionStatus.Draft,
+  reverses: null,
+  reversedBy: null,
 };
 
 const LINE: JournalLine = {
@@ -43,6 +56,7 @@ const LINE: JournalLine = {
   reference: "",
   postedOn: "2026-12-18",
   memo: "Stripe sale",
+  status: TransactionStatus.Draft,
   accountId: NO_ID,
   debitCents: 5000,
   creditCents: 0,
@@ -55,6 +69,8 @@ const ACTIONS = [
   LedgerAction.ManageAccounts,
   LedgerAction.Approve,
   LedgerAction.ManageRules,
+  LedgerAction.Verify,
+  LedgerAction.Close,
 ];
 
 /* Every function a browser can reach, under the action it passes to the
@@ -70,14 +86,20 @@ const GUARDED: Record<LedgerAction, Record<string, () => unknown>> = {
     "compare load": () => compareLoad(REQUEST, RESPONSE),
     "review load": () => reviewLoad(REQUEST, RESPONSE),
     "rules load": () => rulesLoad(REQUEST, RESPONSE),
+    searchJournal: () => searchJournal(noFilter()),
+    moreJournal: () => moreJournal(noFilter(), ""),
   },
 
   [LedgerAction.Post]: {
     createTransaction: () => createTransaction(),
     saveTransaction: () => saveTransaction(TRANSACTION),
-    "journal insert": () => journal.view().insert(LINE),
-    "journal update": () => journal.view().update(LINE),
-    "journal delete": () => journal.view().delete(LINE),
+    postTransaction: () => postTransaction(NO_ID),
+    discardTransaction: () => discardTransaction(NO_ID),
+    reverseTransaction: () => reverseTransaction(NO_ID),
+    reenterTransaction: () => reenterTransaction(NO_ID),
+    "journal insert": () => journal.view({ status: TransactionStatus.Draft }).insert(LINE),
+    "journal update": () => journal.view({ status: TransactionStatus.Draft }).update(LINE),
+    "journal delete": () => journal.view({ status: TransactionStatus.Draft }).delete(LINE),
   },
 
   [LedgerAction.ManageAccounts]: {
@@ -95,6 +117,16 @@ const GUARDED: Record<LedgerAction, Record<string, () => unknown>> = {
     saveRule: () => saveRule({ pattern: "AWS", accountId: NO_ID }),
     deleteRule: () => deleteRule(NO_ID),
   },
+
+  [LedgerAction.Verify]: {
+    "books check load": () => booksCheckLoad(REQUEST, RESPONSE),
+    checkBooks: () => checkBooks(),
+  },
+
+  [LedgerAction.Close]: {
+    closeBooksThrough: () => closeBooksThrough("2020-01-31"),
+    reopenBooksThrough: () => reopenBooksThrough("2020-01-31"),
+  },
 };
 
 /* One call of each action that returns when the hook allows it. */
@@ -104,10 +136,12 @@ const ALLOWED: Record<LedgerAction, () => unknown> = {
   [LedgerAction.ManageAccounts]: () => saveChart([]),
   [LedgerAction.Approve]: () => approveImports([]),
   [LedgerAction.ManageRules]: () => deleteRule(NO_ID),
+  [LedgerAction.Verify]: () => checkBooks(),
+  [LedgerAction.Close]: () => reopenBooksThrough("2020-01-31"),
 };
 
 /* Configures the ledger with a hook that refuses one action and allows the
-   other four. */
+   others. */
 function refuse(refused: LedgerAction): void {
   configure({}, {
     authorize: (action) => {
@@ -156,6 +190,14 @@ test("authorize", () => {
 
   test("a hook that refuses ManageRules refuses saveRule and deleteRule and nothing else", () => {
     refusesOnly(LedgerAction.ManageRules);
+  });
+
+  test("a hook that refuses Verify refuses the books check page and its rpc and nothing else", () => {
+    refusesOnly(LedgerAction.Verify);
+  });
+
+  test("a hook that refuses Close refuses closing and reopening the books and nothing else", () => {
+    refusesOnly(LedgerAction.Close);
   });
 
   test("with no hook, every function of every action refuses", () => {
