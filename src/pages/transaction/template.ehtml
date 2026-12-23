@@ -28,6 +28,8 @@ import {
   toLine,
 } from "../../models";
 import { transactionUrl } from "../../accounts";
+import { TransactionEffect, effectOfLines } from "../../equation";
+import { EquationEffect } from "../../templates/equation-effect";
 import {
   discardTransaction,
   postTransaction,
@@ -331,10 +333,39 @@ function backLabel(accounts: Account[], back: string): string {
   return accounts.find((account) => account.code === code)?.name ?? "Accounts";
 }
 
+/* What the transaction does to the equation, worked out from the lines the
+   page holds, so the effect of a draft follows each line as it is typed. */
+function effectsOf(data: TransactionData): TransactionEffect[] {
+  const lines = data.lines.map((line) => line);
+
+  return [{
+    id: data.transaction.id,
+    reference: data.transaction.reference,
+    postedOn: data.transaction.postedOn,
+    memo: data.transaction.memo,
+    status: data.transaction.status,
+    source: null,
+    sourceId: null,
+    reverses: data.transaction.reverses,
+    reversedBy: data.transaction.reversedBy,
+    ...effectOfLines(data.accounts, lines),
+  }];
+}
+
+/* A draft has not changed the equation yet, and the panel says so. */
+function effectNote(transaction: Transaction): string {
+  if (isDraft(transaction)) {
+    return "What posting this draft would change.";
+  }
+
+  return "What this transaction changed.";
+}
+
 /**
- * The page of one transaction: its memo and date, and its entries in a grid
- * with a totals row that says whether they balance. A draft edits in place
- * and has a button that posts it. A posted transaction is read only, with
+ * The page of one transaction: its memo and date, its entries in a grid
+ * with a totals row that says whether they balance, and what the
+ * transaction does to the accounting equation. A draft edits in place and
+ * has a button that posts it. A posted transaction is read only, with
  * buttons that reverse it. data is what load() returns.
  */
 <Transaction (
@@ -476,5 +507,11 @@ function backLabel(accounts: Account[], back: string): string {
         </AlertDialogFooter>
       </AlertDialog>
     </TableFrame>
+
+    <Card title="Equation" description={effectNote(data.transaction)}>
+      <CardContent>
+        <EquationEffect effects={effectsOf(data)} path={data.path} transactionLink={false} />
+      </CardContent>
+    </Card>
   </div>
 </Transaction>

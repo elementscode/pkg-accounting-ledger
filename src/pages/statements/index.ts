@@ -1,6 +1,7 @@
 import { Request, Response } from "@elements/app";
 import { SourcesAndUses } from "../../cash-sources";
 import { authorize, accountingLedgerOptions } from "../../configure";
+import { EquationAmounts, equationTotals } from "../../equation";
 import { AccountingLedgerAction, StatementsChoice } from "../../models";
 import { accountSumsByMonth, cashOnDays, cashSources, postedSpan, statements } from "../../reports";
 import { listAccounts } from "../../services";
@@ -64,6 +65,14 @@ export interface StatementsData {
   equityMonths: EquityMonth[];
   cashPoints: CashPoint[];
   sources: SourcesAndUses;
+
+  /**
+   * The accounting equation at the end of the last day of the period: the
+   * balance of each part, which the balance sheet's header states. day is
+   * that day, "2026-12-31".
+   */
+  equation: EquationAmounts;
+  day: string;
 }
 
 /**
@@ -87,6 +96,7 @@ export default function load(req: Request, res: Response): StatementsData {
   const accounts = listAccounts();
   const all = statements(range);
   const months = accountSumsByMonth({ to: range?.to });
+  const day = range?.to ?? new Date().toISOString().slice(0, 10);
 
   return {
     title: "Financial statements",
@@ -111,5 +121,7 @@ export default function load(req: Request, res: Response): StatementsData {
     equityMonths: equityMonthsFrom(accounts, months, range),
     cashPoints: range ? cashPointsFrom(cashOnDays(range)) : [],
     sources: cashSources(range, `${here}#sources-title`, path),
+    equation: equationTotals(day),
+    day,
   };
 }

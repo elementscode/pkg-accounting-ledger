@@ -36,6 +36,19 @@ export function accountingDollars(cents: number): string {
   return accounting.format(toDollars(cents));
 }
 
+/**
+ * A change in cents as a reader of the equation sees it: "+$450.00" for an
+ * increase, "($450.00)" for a decrease, the way the statements print a
+ * negative amount, and "$0.00" for no change.
+ */
+export function changeDollars(cents: number): string {
+  if (cents > 0) {
+    return `+${accounting.format(toDollars(cents))}`;
+  }
+
+  return accounting.format(toDollars(cents));
+}
+
 /** Cents in accounting notation, rounded to whole dollars: "$1,235", "($589,492)". */
 export function wholeAccountingDollars(cents: number): string {
   return wholeAccounting.format(toDollars(cents));

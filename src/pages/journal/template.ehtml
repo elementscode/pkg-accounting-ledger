@@ -35,6 +35,7 @@ import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
 import { PageHeader } from "@elements/ui/page-header";
 import { TableFrame } from "@elements/ui/table-frame";
+import { Toggle } from "@elements/ui/toggle";
 import { Toolbar } from "@elements/ui/toolbar";
 import { Button, ButtonLink } from "@elements/ui/button";
 import { Badge, BadgeVariant } from "@elements/ui/badge";
@@ -51,16 +52,19 @@ import {
   ACCOUNT_KINDS,
   Account,
   AccountKind,
+  EquationColumn,
   GridRow,
   JournalFilter,
   JournalLine,
   JournalTotals,
   TransactionStatus,
   accountLabel,
+  equationColumn,
   imbalances,
   kindName,
   kindOf,
   sidesOf,
+  sidesOfEffect,
   toCents,
   toDay,
   toDisplay,
@@ -140,6 +144,54 @@ function isDraft(row: GridRow): boolean {
   return row.status === TransactionStatus.Draft;
 }
 
+/* A column of the accounting equation: what each entry changed assets,
+   liabilities or equity by, in the one column its account is in. An entry
+   of a draft is typed there. */
+function equationAmount(accounts: Account[], column: EquationColumn, header: string): EditableColumn<GridRow> {
+  return {
+    key: column,
+    header,
+    type: "currency",
+    cell: (row: GridRow) => signed(row[column] ?? 0),
+    size: 132,
+    editable: (row: GridRow) => isDraft(row) && equationColumn(kindOf(accounts, row.accountId)) === column,
+  };
+}
+
+/* A narrow column with a sign of the equation as its header, so the header
+   row reads Assets = Liabilities + Equity. */
+function signColumn(id: string, sign: string): EditableColumn<GridRow> {
+  return {
+    id,
+    header: sign,
+    align: "center",
+    size: 44,
+    cellSelection: false,
+    sortable: false,
+    searchable: false,
+    filterable: false,
+    hideable: false,
+    pinnable: false,
+    resizable: false,
+    reorderable: false,
+    groupable: false,
+    value: () => "",
+  };
+}
+
+/* The columns that show what each entry did to the accounting equation.
+   They take the place of the Amount column, which says the same thing as
+   one number. */
+function effectColumns(accounts: Account[]): EditableColumn<GridRow>[] {
+  return [
+    equationAmount(accounts, "assets", "Assets"),
+    signColumn("equals", "="),
+    equationAmount(accounts, "liabilities", "Liabilities"),
+    signColumn("plus", "+"),
+    equationAmount(accounts, "equity", "Equity"),
+  ];
+}
+
 function journalColumns(accounts: Account[], filter: JournalFilter, path: string): EditableColumn<GridRow>[] {
   const accountOptions = accounts.map((account) => ({
     value: account.id,
@@ -152,6 +204,15 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
     label: kindName(kind),
     tone: KIND_TONES[kind],
   }));
+
+  const amount: EditableColumn<GridRow> = {
+    key: "amount",
+    header: "Amount",
+    type: "currency",
+    cell: (row: GridRow) => signed(row.amount),
+    size: 140,
+    editable: isDraft,
+  };
 
   return [
     {
@@ -171,7 +232,7 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
     {
       key: "memo",
       header: "Memo",
-      size: 360,
+      size: filter.effect ? 190 : 360,
       editable: isDraft,
       rowHeader: true,
     },
@@ -180,7 +241,7 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
       header: "Account",
       type: "tag",
       options: accountOptions,
-      size: 230,
+      size: filter.effect ? 200 : 230,
       editable: isDraft,
       editor: "select",
       facet: "select",
@@ -196,14 +257,7 @@ function journalColumns(accounts: Account[], filter: JournalFilter, path: string
       sortByOptions: true,
       hidden: true,
     },
-    {
-      key: "amount",
-      header: "Amount",
-      type: "currency",
-      cell: (row: GridRow) => signed(row.amount),
-      size: 140,
-      editable: isDraft,
-    },
+    ...(filter.effect ? effectColumns(accounts) : [amount]),
     {
       key: "debit",
       header: "Debit",
@@ -436,7 +490,20 @@ function editedLine(accounts: Account[], change: CellChange<GridRow>): JournalLi
     return withTypedSide(line, change.key, Math.abs(toCents(Number(change.value ?? 0))));
   }
 
+  if (change.key === "assets" || change.key === "liabilities" || change.key === "equity") {
+    const kind = kindOf(accounts, line.accountId);
+
+    return { ...line, ...sidesOfEffect(kind, toCents(Number(change.value ?? 0))) };
+  }
+
   return { ...line, [change.key]: change.value };
+}
+
+/* Shows or hides what each entry did to the equation. The address keeps
+   the choice, so a reload or a shared link shows the same columns. */
+function showEffect(data: JournalData, held: Held, shown: boolean): void {
+  data.filter.effect = shown;
+  history.replaceState(null, "", journalUrl(askedFilter(data, held), data.path));
 }
 
 /* The rows of the grid: the lines of the drafts, then the posted lines
@@ -740,6 +807,14 @@ function emptyText(filter: JournalFilter): string {
             onchange={() => apply(data, chosen)}
           />
         </Field>
+
+        <Toggle
+          variant="outline"
+          pressed={data.filter.effect === true}
+          onPressedChange={(shown: boolean) => showEffect(data, held, shown)}
+        >
+          Show effect
+        </Toggle>
 
         <ButtonLink
           e:if={isFiltered(data.filter)}

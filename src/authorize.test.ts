@@ -13,6 +13,7 @@ import reviewLoad from "./pages/review";
 import rulesLoad from "./pages/rules";
 import statementsLoad from "./pages/statements";
 import transactionLoad from "./pages/transaction";
+import { parseEquationFilter, refreshEquation } from "./equation";
 import { noFilter } from "./filter";
 import {
   closeBooksThrough,
@@ -90,6 +91,7 @@ const GUARDED: Record<AccountingLedgerAction, Record<string, () => unknown>> = {
     "rules load": () => rulesLoad(REQUEST, RESPONSE),
     searchJournal: () => searchJournal(noFilter()),
     moreJournal: () => moreJournal(noFilter(), ""),
+    refreshEquation: () => refreshEquation(parseEquationFilter({}, "2026-12-15"), true),
   },
 
   [AccountingLedgerAction.Post]: {

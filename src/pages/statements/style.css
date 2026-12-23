@@ -27,6 +27,12 @@
     align-items: start;
   }
 
+  /* The equation the balance sheet proves, across the statement and its
+     chart, as the header of the two. */
+  .accounting-ledger-statements-equation {
+    grid-column: 1 / -1;
+  }
+
   @media (max-width: 60rem) {
     .accounting-ledger-statements-section {
       grid-template-columns: minmax(0, 1fr);

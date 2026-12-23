@@ -17,7 +17,7 @@ const KINDS: string[] = [...ACCOUNT_KINDS, "cash"];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function noFilter(): JournalFilter {
-  return { account: "", kinds: [], from: "", to: "", search: "", back: "" };
+  return { account: "", kinds: [], from: "", to: "", search: "", back: "", effect: false };
 }
 
 export function isFiltered(filter: JournalFilter): boolean {
@@ -38,14 +38,17 @@ function day(value: unknown): string {
 export function parseFilter(query: Record<string, unknown>): JournalFilter {
   const kinds = String(query.kinds ?? "").split(",");
 
-  return {
+  const filter: JournalFilter = {
     account: /^\d{4}$/.test(String(query.account ?? "")) ? String(query.account) : "",
     kinds: kinds.filter((kind) => KINDS.includes(kind)),
     from: day(query.from),
     to: day(query.to),
     search: String(query.q ?? "").trim().slice(0, 100),
     back: ownPage(query.back),
+    effect: query.effect === "1",
   };
+
+  return filter;
 }
 
 /**
@@ -91,6 +94,10 @@ export function journalUrl(filter: Partial<JournalFilter>, path: string): string
 
   if (filter.back) {
     parts.push(`back=${encodeURIComponent(filter.back)}`);
+  }
+
+  if (filter.effect) {
+    parts.push("effect=1");
   }
 
   if (parts.length === 0) {

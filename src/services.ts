@@ -1,5 +1,6 @@
 import { LiveTable, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import { authorize } from "./configure";
+import { announcePosted } from "./live";
 import {
   ACCOUNT_KINDS,
   Account,
@@ -215,7 +216,9 @@ export function post(posting: Posting): string {
     throw new ValidationError("A posting names a source and a sourceId together, or neither.");
   }
 
-  return db.tx(() => {
+  let written = false;
+
+  const id = db.tx(() => {
     const accountIds = accountIdsByCode(kept.map((line) => line.code));
 
     // The unique source and sourceId decide which of two requests posts.
@@ -254,9 +257,16 @@ export function post(posting: Posting): string {
     })));
 
     markPosted(draft.id);
+    written = true;
 
     return draft.id;
   });
+
+  if (written) {
+    announcePosted(id);
+  }
+
+  return id;
 }
 
 interface BalanceRow extends Account {
@@ -703,7 +713,11 @@ function postDraft(transactionId: string): Transaction {
 export function postTransaction(transactionId: string): Transaction {
   authorize(AccountingLedgerAction.Post);
 
-  return postDraft(transactionId);
+  const posted = postDraft(transactionId);
+
+  announcePosted(posted.id);
+
+  return posted;
 }
 
 /**
@@ -767,7 +781,9 @@ export function openDay(day: string): string {
  * @server
  */
 export function reverse(transactionId: string, options: ReverseOptions = {}): string {
-  return db.tx(() => {
+  let written = false;
+
+  const id = db.tx(() => {
     const original = transactionById(transactionId);
 
     if (original.status !== TransactionStatus.Posted) {
@@ -825,9 +841,16 @@ export function reverse(transactionId: string, options: ReverseOptions = {}): st
     `;
 
     markPosted(draft.id);
+    written = true;
 
     return draft.id;
   });
+
+  if (written) {
+    announcePosted(id);
+  }
+
+  return id;
 }
 
 /**

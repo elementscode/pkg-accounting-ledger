@@ -1,0 +1,123 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* The equation in large figures, each term a label over its balance, with
+     the signs of the equation between the terms. */
+  .accounting-ledger-equation-band {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .accounting-ledger-equation-band.card {
+    padding: var(--surface-padding);
+  }
+
+  .accounting-ledger-equation-band-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .accounting-ledger-equation-band-head > h2 {
+    margin: 0;
+  }
+
+  .accounting-ledger-equation-band-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .accounting-ledger-equation-band-terms {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3) var(--space-6);
+  }
+
+  .accounting-ledger-equation-band-term {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-6);
+    min-width: 0;
+  }
+
+  .accounting-ledger-equation-band-figure {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .accounting-ledger-equation-band-amount,
+  .accounting-ledger-equation-band-sign {
+    font-family: var(--font-heading);
+    font-size: var(--text-3xl);
+    line-height: var(--leading-tight);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .accounting-ledger-equation-band-amount {
+    font-weight: var(--weight-semibold);
+    letter-spacing: var(--tracking-heading);
+    white-space: nowrap;
+  }
+
+  .accounting-ledger-equation-band-sign {
+    color: var(--ink-dim);
+  }
+
+  .accounting-ledger-equation-band-figure:hover .accounting-ledger-equation-band-amount {
+    text-decoration: underline;
+    text-decoration-thickness: from-font;
+    text-underline-offset: 0.2em;
+  }
+
+  /* Five terms need more room than three, so the expanded form is set
+     smaller, and a term never parts from the sign before it. */
+  .accounting-ledger-equation-band[data-view="expanded"] .accounting-ledger-equation-band-amount,
+  .accounting-ledger-equation-band[data-view="expanded"] .accounting-ledger-equation-band-sign {
+    font-size: var(--text-xl);
+  }
+
+  .accounting-ledger-equation-band[data-view="expanded"] .accounting-ledger-equation-band-terms,
+  .accounting-ledger-equation-band[data-view="expanded"] .accounting-ledger-equation-band-term {
+    column-gap: var(--space-3);
+  }
+
+  /* PHONE. The terms are a column: a sign, then a label with its balance at
+     the end of the line. */
+  @media (max-width: 40rem) {
+    .accounting-ledger-equation-band-terms {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--space-2);
+    }
+
+    .accounting-ledger-equation-band .accounting-ledger-equation-band-term {
+      display: grid;
+      grid-template-columns: 1.25rem minmax(0, 1fr);
+      align-items: baseline;
+      column-gap: var(--space-2);
+    }
+
+    .accounting-ledger-equation-band-figure {
+      grid-column: 2;
+      flex-direction: row;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-3);
+    }
+
+    .accounting-ledger-equation-band .accounting-ledger-equation-band-amount,
+    .accounting-ledger-equation-band .accounting-ledger-equation-band-sign {
+      font-size: var(--text-xl);
+    }
+  }
+}

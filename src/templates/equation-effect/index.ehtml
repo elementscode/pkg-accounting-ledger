@@ -1,0 +1,190 @@
+import "./style.css";
+import { Badge } from "@elements/ui/badge";
+import { Icon } from "@elements/ui/icon";
+import { transactionUrl } from "../../accounts";
+import {
+  EquationAmounts,
+  EquationTerm,
+  TransactionEffect,
+  equationAtUrl,
+  equationDifferenceCents,
+  equationTerms,
+  netEffect,
+  termCents,
+  termEffectCents,
+} from "../../equation";
+import { TransactionStatus } from "../../models";
+import { changeDollars, plainDollars } from "../../money";
+
+/* Dates are calendar days held at midnight UTC, so they are shown in UTC. */
+const MEDIUM_DAY: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
+
+const TERMS = equationTerms("basic");
+
+function dayText(day: string): string {
+  return new Date(day).toLocaleDateString("en-US", MEDIUM_DAY);
+}
+
+function isDraft(effect: TransactionEffect): boolean {
+  return effect.status === TransactionStatus.Draft;
+}
+
+/* What the transaction is called: its memo, or its reference when nobody
+   has described it yet. */
+function titleOf(effect: TransactionEffect): string {
+  if (effect.memo !== "") {
+    return effect.memo;
+  }
+
+  return isDraft(effect) ? `Draft ${effect.reference}` : `Transaction ${effect.reference}`;
+}
+
+/** One account under a term: its name and what it changed the term by. */
+interface AccountLine {
+  code: string;
+  name: string;
+  amount: string;
+}
+
+function accountsOf(term: EquationTerm, effect: TransactionEffect): AccountLine[] {
+  const touched = effect.entries.filter((entry) => term.parts.includes(entry.part));
+
+  return touched.map((entry) => ({
+    code: entry.code,
+    name: entry.name,
+    amount: changeDollars(termEffectCents(term, entry.part, entry.cents)),
+  }));
+}
+
+/* A term no account of the transaction is in reads as untouched. A term the
+   transaction moved value inside, such as from one asset to another, shows
+   a change of zero in full ink with both accounts under it. */
+function amountClass(term: EquationTerm, effect: TransactionEffect): (string | false)[] {
+  return [
+    "accounting-ledger-equation-effect-amount",
+    accountsOf(term, effect).length === 0 && "is-untouched",
+  ];
+}
+
+function netClass(term: EquationTerm, net: EquationAmounts): (string | false)[] {
+  return [
+    "accounting-ledger-equation-effect-amount",
+    termCents(term, net) === 0 && "is-untouched",
+  ];
+}
+
+/* The parts of the equation as a sentence, for a reader who cannot see the
+   columns: "Assets +$450.00 = Liabilities $0.00 + Equity +$450.00". */
+function spoken(change: EquationAmounts): string {
+  return TERMS.map((term) => `${term.sign} ${term.label} ${changeDollars(termCents(term, change))}`.trim()).join(" ");
+}
+
+/**
+ * What transactions did to the accounting equation. Each transaction is one
+ * panel: what it is, its reference and day, and Assets = Liabilities +
+ * Equity with what it changed each by and the accounts it changed under
+ * each, a mark that it balances, and a link that opens the equation page at
+ * its row. A reversed transaction names the transaction that reverses it. A
+ * draft is marked as one and shows what posting it would change, with the
+ * difference while its entries do not balance. Several transactions are
+ * drawn in the order given, with a line for what they change together.
+ * effects is what effectsOfSource, effectsOfSources or effectOfTransaction
+ * returns. path is where the app routes the ledger's pages, and back is the
+ * page a transaction opened from here returns to. With transactionLink
+ * false the reference is plain text, for the page of the transaction
+ * itself. empty is the one line shown when there are no effects.
+ */
+<EquationEffect (
+  effects: TransactionEffect[],
+  path: string,
+  back: string = "",
+  transactionLink: boolean = true,
+  empty: string = "Nothing has been posted for this record yet.",
+)>
+  <div class="accounting-ledger-equation-effect">
+    <p e:if={effects.length === 0} class="accounting-ledger-equation-effect-empty">{empty}</p>
+
+    <article
+      e:for={effect of effects}
+      class="accounting-ledger-equation-effect-panel"
+      data-status={effect.status}
+      aria-label={`${titleOf(effect)}: ${spoken(effect.change)}`}
+    >
+      <div class="accounting-ledger-equation-effect-head">
+        <p class="accounting-ledger-equation-effect-title">{titleOf(effect)}</p>
+
+        <p class="accounting-ledger-equation-effect-meta">
+          <a
+            e:if={transactionLink}
+            class="link-action font-mono"
+            href={transactionUrl(effect.reference, path, back)}
+          >{effect.reference}</a>
+          <span e:else class="font-mono">{effect.reference}</span>
+          <span>{dayText(effect.postedOn)}</span>
+        </p>
+
+        <p e:if={effect.reversedBy} class="accounting-ledger-equation-effect-meta">
+          <span>Reversed by</span>
+          <a class="link-action font-mono" href={transactionUrl(effect.reversedBy ?? "", path, back)}>{effect.reversedBy}</a>
+        </p>
+
+        <p e:if={effect.reverses} class="accounting-ledger-equation-effect-meta">
+          <span>Reverses</span>
+          <a class="link-action font-mono" href={transactionUrl(effect.reverses ?? "", path, back)}>{effect.reverses}</a>
+        </p>
+
+        <p class="accounting-ledger-equation-effect-state">
+          <Badge e:if={isDraft(effect)} variant="warning" dot>Draft</Badge>
+
+          <span e:if={effect.entries.length === 0} class="accounting-ledger-equation-effect-none">No entries yet</span>
+          <span e:elseif={equationDifferenceCents(effect.change) === 0} class="accounting-ledger-equation-effect-check">
+            <Icon name="check" size={14} />
+            Balanced
+          </span>
+          <span e:else class="accounting-ledger-equation-effect-off">
+            {`Off by ${plainDollars(Math.abs(equationDifferenceCents(effect.change)))}`}
+          </span>
+
+          <a e:if={!isDraft(effect)} class="link-action" href={equationAtUrl(effect.reference, path)}>Open in the equation</a>
+        </p>
+      </div>
+
+      <div class="accounting-ledger-equation-effect-terms">
+        <div class="accounting-ledger-equation-effect-term" e:for={term of TERMS}>
+          <span class="accounting-ledger-equation-effect-sign" aria-hidden="true">{term.sign}</span>
+          <span class="accounting-ledger-equation-effect-label eyebrow">{term.label}</span>
+          <span class={amountClass(term, effect)}>{changeDollars(termCents(term, effect.change))}</span>
+
+          <ul class="accounting-ledger-equation-effect-accounts">
+            <li e:for={account of accountsOf(term, effect)}>
+              <span>{account.name}</span>
+              <span class="accounting-ledger-equation-effect-part">{account.amount}</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </article>
+
+    <div
+      e:if={effects.length > 1}
+      class="accounting-ledger-equation-effect-panel is-net"
+      role="group"
+      aria-label={`Net change: ${spoken(netEffect(effects))}`}
+    >
+      <div class="accounting-ledger-equation-effect-head">
+        <p class="accounting-ledger-equation-effect-title">Net change</p>
+        <p class="accounting-ledger-equation-effect-meta">
+          <span>{`${effects.length} transactions`}</span>
+        </p>
+      </div>
+
+      <div class="accounting-ledger-equation-effect-terms">
+        <div class="accounting-ledger-equation-effect-term" e:for={term of TERMS}>
+          <span class="accounting-ledger-equation-effect-sign" aria-hidden="true">{term.sign}</span>
+          <span class="accounting-ledger-equation-effect-label eyebrow">{term.label}</span>
+          <span class={netClass(term, netEffect(effects))}>{changeDollars(termCents(term, netEffect(effects)))}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</EquationEffect>

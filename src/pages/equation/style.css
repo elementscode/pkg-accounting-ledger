@@ -1,84 +1,6 @@
 @layer reset, tokens, base, components, templates, utilities, overrides;
 
 @layer templates {
-  /* THE BAND: the equation in large figures, each term a label over its
-     balance, with the signs of the equation between the terms. */
-  .accounting-ledger-equation-band {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-    padding: var(--surface-padding);
-  }
-
-  .accounting-ledger-equation-band-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2) var(--space-4);
-  }
-
-  .accounting-ledger-equation-band-head > h2 {
-    margin: 0;
-  }
-
-  .accounting-ledger-equation-terms {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: var(--space-3) var(--space-6);
-  }
-
-  .accounting-ledger-equation-term {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--space-6);
-    min-width: 0;
-  }
-
-  .accounting-ledger-equation-figure {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    min-width: 0;
-    color: inherit;
-    text-decoration: none;
-  }
-
-  .accounting-ledger-equation-amount,
-  .accounting-ledger-equation-sign {
-    font-family: var(--font-heading);
-    font-size: var(--text-3xl);
-    line-height: var(--leading-tight);
-    font-variant-numeric: tabular-nums lining-nums;
-  }
-
-  .accounting-ledger-equation-amount {
-    font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-heading);
-    white-space: nowrap;
-  }
-
-  .accounting-ledger-equation-sign {
-    color: var(--ink-dim);
-  }
-
-  .accounting-ledger-equation-figure:hover .accounting-ledger-equation-amount {
-    text-decoration: underline;
-    text-decoration-thickness: from-font;
-    text-underline-offset: 0.2em;
-  }
-
-  /* Five terms need more room than three, so the expanded form is set
-     smaller, and a term never parts from the sign before it. */
-  .accounting-ledger-equation[data-view="expanded"] :is(.accounting-ledger-equation-amount, .accounting-ledger-equation-sign) {
-    font-size: var(--text-xl);
-  }
-
-  .accounting-ledger-equation[data-view="expanded"] :is(.accounting-ledger-equation-terms, .accounting-ledger-equation-term) {
-    column-gap: var(--space-3);
-  }
-
   /* THE FILTERS: the From and To fields are as wide as a date. */
   @media (min-width: 40.0625rem) {
     .accounting-ledger-equation .accounting-ledger-equation-day {
@@ -255,34 +177,36 @@
     font-weight: var(--weight-semibold);
   }
 
-  /* PHONE. The terms of the band are a column: a sign, then a label with
-     its balance at the end of the line. */
+  /* The row a link opened the page at is marked, and stays clear of the
+     header that stays in view over the rows. */
+  .accounting-ledger-equation-sheet .is-transaction {
+    scroll-margin-block-start: var(--space-20);
+  }
+
+  .accounting-ledger-equation-sheet .is-transaction.is-at {
+    background: var(--accent-soft);
+  }
+
+  .accounting-ledger-equation-sheet .is-transaction.is-at > tr > td:first-child {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  /* A row that arrived while the page was open is tinted for a moment. With
+     reduced motion it is drawn like any other row. */
+  @media (prefers-reduced-motion: no-preference) {
+    .accounting-ledger-equation-sheet .is-transaction.is-new {
+      transition: background-color calc(var(--duration-slower) * 6) var(--ease-out);
+    }
+
+    @starting-style {
+      .accounting-ledger-equation-sheet .is-transaction.is-new {
+        background-color: var(--success-soft);
+      }
+    }
+  }
+
+  /* PHONE. */
   @media (max-width: 40rem) {
-    .accounting-ledger-equation-terms {
-      flex-direction: column;
-      align-items: stretch;
-      gap: var(--space-2);
-    }
-
-    .accounting-ledger-equation .accounting-ledger-equation-term {
-      display: grid;
-      grid-template-columns: 1.25rem minmax(0, 1fr);
-      align-items: baseline;
-      column-gap: var(--space-2);
-    }
-
-    .accounting-ledger-equation-figure {
-      grid-column: 2;
-      flex-direction: row;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: var(--space-3);
-    }
-
-    .accounting-ledger-equation .accounting-ledger-equation-band :is(.accounting-ledger-equation-amount, .accounting-ledger-equation-sign) {
-      font-size: var(--text-xl);
-    }
-
     /* The worksheet is a list of cards, one for each transaction: the day
        and the reference, the memo, then a line for each column of the
        equation with its change and the balance after it. The page scrolls,

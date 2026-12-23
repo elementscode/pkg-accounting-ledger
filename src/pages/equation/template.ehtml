@@ -2,7 +2,6 @@ import "./style.css";
 import "../../list.css";
 import type { EquationData } from "./index";
 import { redirect } from "@elements/app";
-import { Badge } from "@elements/ui/badge";
 import { Button, ButtonLink } from "@elements/ui/button";
 import { Field } from "@elements/ui/field";
 import { Icon } from "@elements/ui/icon";
@@ -18,13 +17,19 @@ import {
   EquationAmounts,
   EquationPart,
   EquationRow,
+  EquationTerm,
   EquationView,
   dayBefore,
   equationDifferenceCents,
+  equationRowId,
+  equationTerms,
   equationUrl,
-  equityCents,
   kindsOfPart,
+  refreshEquation,
+  termCents,
+  termEffectCents,
 } from "../../equation";
+import { EquationBand } from "../../templates/equation-band";
 import { journalUrl } from "../../filter";
 import { Account, kindGroupName } from "../../models";
 import { accountingDollars } from "../../money";
@@ -36,34 +41,11 @@ const LIST = "accounting-ledger-equation-list";
 /* Dates are calendar days held at midnight UTC, so they are shown in UTC. */
 const MEDIUM_DAY: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
 
-/**
- * One column of the equation: a part of it, or equity as a whole. sign is
- * the sign written before it: none for assets, "=" for the first column on
- * the right of the equation, then "+" or "−".
- */
-interface Column {
-  id: EquationPart | "equity";
-  label: string;
-  sign: string;
-  parts: EquationPart[];
-}
-
-const BASIC: Column[] = [
-  { id: "assets", label: "Assets", sign: "", parts: ["assets"] },
-  { id: "liabilities", label: "Liabilities", sign: "=", parts: ["liabilities"] },
-  { id: "equity", label: "Equity", sign: "+", parts: ["capital", "revenue", "expenses"] },
-];
-
-const EXPANDED: Column[] = [
-  BASIC[0],
-  BASIC[1],
-  { id: "capital", label: "Capital", sign: "+", parts: ["capital"] },
-  { id: "revenue", label: "Revenue", sign: "+", parts: ["revenue"] },
-  { id: "expenses", label: "Expenses", sign: "−", parts: ["expenses"] },
-];
+/* A column of the worksheet is a term of the equation. */
+type Column = EquationTerm;
 
 function columnsOf(view: EquationView): Column[] {
-  return view === "expanded" ? EXPANDED : BASIC;
+  return equationTerms(view);
 }
 
 function money(cents: number): string {
@@ -74,24 +56,12 @@ function day(value: string): string {
   return new Date(value).toLocaleDateString("en-US", MEDIUM_DAY);
 }
 
-/* The amount of a column: a part as it is, and equity as capital and
-   revenue less expenses. */
 function amountOf(column: Column, amounts: EquationAmounts): number {
-  if (column.id === "equity") {
-    return equityCents(amounts);
-  }
-
-  return amounts[`${column.id}Cents`];
+  return termCents(column, amounts);
 }
 
-/* What an account's change does to its column. In the equity column an
-   expense that went up takes away from equity. */
 function effectOf(column: Column, part: EquationPart, cents: number): number {
-  if (column.id === "equity" && part === "expenses") {
-    return -cents;
-  }
-
-  return cents;
+  return termEffectCents(column, part, cents);
 }
 
 /* The entries behind the balance of a column at the end of a day: the
@@ -275,6 +245,61 @@ function chooseView(data: EquationData, view: string, press: { cancel(): void })
   redirect(equationUrl({ ...data.filter, view }, data.path));
 }
 
+/** What the page keeps while it reads its rows again. */
+interface Live {
+  /** The ids of the rows that arrived since the page loaded, which are marked for a moment. */
+  fresh: string[];
+
+  /** True while the rows are being read again. */
+  reading: boolean;
+
+  /** True when a transaction was posted while the rows were being read, so they are read once more. */
+  again: boolean;
+}
+
+/* A transaction was posted, here or in another session. The page reads its
+   page of the worksheet again: a new row is added where it belongs, which
+   on the last page is the end, and the balances of the band follow. The
+   rows already drawn stay where they are, so nothing on the page moves.
+   Several postings close together are read once after the last. */
+function onPosted(data: EquationData, live: Live): void {
+  if (live.reading) {
+    live.again = true;
+
+    return;
+  }
+
+  live.reading = true;
+
+  try {
+    const known = new Set(data.sheet.rows.map((row) => row.id));
+    const read = refreshEquation(data.filter, data.follows);
+
+    live.fresh = read.sheet.rows.filter((row) => !known.has(row.id)).map((row) => row.id);
+    data.filter = read.filter;
+    data.sheet = read.sheet;
+  } catch (e) {
+    // The page keeps the rows it has. The next posting reads them again.
+  }
+
+  live.reading = false;
+
+  if (live.again) {
+    live.again = false;
+    onPosted(data, live);
+  }
+}
+
+/* The classes of a transaction's rows: the one a link opened the page at is
+   marked, and so is one that arrived while the page was open. */
+function rowClass(data: EquationData, live: Live, row: EquationRow): (string | false)[] {
+  return [
+    "is-transaction",
+    row.reference === data.at && "is-at",
+    live.fresh.includes(row.id) && "is-new",
+  ];
+}
+
 /**
  * The accounting equation worksheet: a band that states the equation with
  * the balances at the end of the period, and one page of the period's
@@ -286,8 +311,13 @@ function chooseView(data: EquationData, view: string, press: { cancel(): void })
  */
 <Equation (
   data: EquationData,
+  private live: Live = { fresh: [], reading: false, again: false },
 )>
-  <div class="accounting-ledger-equation stack is-xl" data-view={data.filter.view}>
+  <div
+    class="accounting-ledger-equation stack is-xl"
+    data-view={data.filter.view}
+    oninit={() => data.changes.on("notify", () => onPosted(data, live))}
+  >
     <PageHeader
       label="General ledger"
       title={data.title}
@@ -306,25 +336,14 @@ function chooseView(data: EquationData, view: string, press: { cancel(): void })
       </ToggleGroup>
     </PageHeader>
 
-    <section class="card accounting-ledger-equation-band" aria-labelledby="accounting-ledger-equation-band-title">
-      <div class="accounting-ledger-equation-band-head">
-        <h2 class="eyebrow" id="accounting-ledger-equation-band-title">{`Balances on ${day(data.filter.to)}`}</h2>
-
-        <Badge e:if={equationDifferenceCents(data.sheet.closing) === 0} variant="success" dot>In balance</Badge>
-        <Badge e:else variant="danger" dot>{`Out of balance by ${money(equationDifferenceCents(data.sheet.closing))}`}</Badge>
-      </div>
-
-      <div class="accounting-ledger-equation-terms">
-        <div class="accounting-ledger-equation-term" e:for={column of columnsOf(data.filter.view)}>
-          <span class="accounting-ledger-equation-sign" e:if={column.sign !== ""}>{column.sign}</span>
-
-          <a class="accounting-ledger-equation-figure" href={entriesUrl(data, column, data.filter.to)}>
-            <span class="eyebrow">{column.label}</span>
-            <span class="accounting-ledger-equation-amount">{money(amountOf(column, data.sheet.closing))}</span>
-          </a>
-        </div>
-      </div>
-    </section>
+    <EquationBand
+      class="card"
+      amounts={data.sheet.closing}
+      day={data.filter.to}
+      path={data.path}
+      view={data.filter.view}
+      back={data.here}
+    />
 
     <TableFrame
       id={LIST}
@@ -432,7 +451,8 @@ function chooseView(data: EquationData, view: string, press: { cancel(): void })
 
           <tbody
             e:for={row of data.sheet.rows}
-            class="is-transaction"
+            id={equationRowId(row.reference)}
+            class={rowClass(data, live, row)}
             style={`--lines: ${columnsOf(data.filter.view).length}`}
             data-change="Change"
           >

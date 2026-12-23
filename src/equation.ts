@@ -1,5 +1,16 @@
-import { Sql, ValidationError, db, sql } from "@elements/app";
-import { ACCOUNT_KINDS, AccountKind, TransactionStatus, risesWithDebit, signedCents } from "./models";
+import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
+import { authorize } from "./configure";
+import { postedSpan } from "./reports";
+import {
+  ACCOUNT_KINDS,
+  Account,
+  AccountKind,
+  AccountingLedgerAction,
+  Sides,
+  TransactionStatus,
+  risesWithDebit,
+  signedCents,
+} from "./models";
 
 /*
  * The accounting equation worksheet: every posted transaction as one row,
@@ -485,4 +496,336 @@ export function equationUrl(filter: EquationFilter, path: string): string {
   }
 
   return `${path}/equation?${parts.join("&")}`;
+}
+
+/** One page of the worksheet read again, and the filter it was read with. */
+export interface EquationRefresh {
+  filter: EquationFilter;
+  sheet: EquationWindow;
+}
+
+/**
+ * Reads a page of the equation worksheet again, for an equation page that
+ * was told a transaction was posted. follows is true when the page's
+ * address named no last day, so its period ends on the day of the last
+ * posted transaction: the period then ends on that day as it is now.
+ *
+ * @rpc
+ */
+export function refreshEquation(filter: EquationFilter, follows: boolean): EquationRefresh {
+  authorize(AccountingLedgerAction.Read);
+
+  const lastDay = postedSpan().period?.to ?? filter.to;
+  const to = follows && lastDay > filter.to ? lastDay : filter.to;
+  const sheet = equationRows({ ...filter, to });
+
+  return { filter: { ...filter, to, page: sheet.page }, sheet };
+}
+
+/**
+ * One term of the equation as a page writes it: a part of it, or equity as
+ * a whole. sign is the sign written before the term: none for assets, "="
+ * for the first term on the right of the equation, then "+" or "−".
+ */
+export interface EquationTerm {
+  id: EquationPart | "equity";
+  label: string;
+  sign: string;
+  parts: EquationPart[];
+}
+
+const BASIC_TERMS: EquationTerm[] = [
+  { id: "assets", label: "Assets", sign: "", parts: ["assets"] },
+  { id: "liabilities", label: "Liabilities", sign: "=", parts: ["liabilities"] },
+  { id: "equity", label: "Equity", sign: "+", parts: ["capital", "revenue", "expenses"] },
+];
+
+const EXPANDED_TERMS: EquationTerm[] = [
+  BASIC_TERMS[0],
+  BASIC_TERMS[1],
+  { id: "capital", label: "Capital", sign: "+", parts: ["capital"] },
+  { id: "revenue", label: "Revenue", sign: "+", parts: ["revenue"] },
+  { id: "expenses", label: "Expenses", sign: "−", parts: ["expenses"] },
+];
+
+/** The terms of the equation in a form: three in the basic form, five in the expanded form. */
+export function equationTerms(view: EquationView = "basic"): EquationTerm[] {
+  return view === "expanded" ? EXPANDED_TERMS : BASIC_TERMS;
+}
+
+/** The amount of a term, in cents: a part as it is, and equity as capital and revenue less expenses. */
+export function termCents(term: EquationTerm, amounts: EquationAmounts): number {
+  if (term.id === "equity") {
+    return equityCents(amounts);
+  }
+
+  return amounts[`${term.id}Cents`];
+}
+
+/**
+ * What a change to an account does to its term, in cents. Under equity an
+ * expense that went up takes away from equity.
+ */
+export function termEffectCents(term: EquationTerm, part: EquationPart, cents: number): number {
+  if (term.id === "equity" && part === "expenses") {
+    return -cents;
+  }
+
+  return cents;
+}
+
+/**
+ * What one transaction does to the accounting equation: what it changes
+ * each part by and the accounts it changes. postedOn is a calendar day,
+ * "2026-12-14". A draft has what it would change when it is posted, and its
+ * change may leave the equation out of balance until its last line is
+ * written. source and sourceId name the record the transaction was posted
+ * from, or are null.
+ */
+export interface TransactionEffect {
+  id: string;
+  reference: string;
+  postedOn: string;
+  memo: string;
+  status: TransactionStatus;
+  source: string | null;
+  sourceId: string | null;
+
+  /** The reference of the transaction this one reverses, or null. */
+  reverses: string | null;
+
+  /** The reference of the posted transaction that reverses this one, or null. */
+  reversedBy: string | null;
+  change: EquationAmounts;
+  entries: EquationEntry[];
+}
+
+/** A record of another package that transactions were posted from. */
+export interface SourceRecord {
+  source: string;
+  sourceId: string;
+}
+
+/** A debit or a credit on an account, by the account's id. */
+export interface AccountSides extends Sides {
+  accountId: string;
+}
+
+/**
+ * What lines do to the equation together, worked out from the lines
+ * themselves: the change to each part, and each account they change, in the
+ * order of the chart. A page that holds the lines of a draft shows its
+ * effect with this as the lines are typed. A line on an account the chart
+ * does not have is left out.
+ */
+export function effectOfLines(accounts: Account[], lines: AccountSides[]): Pick<TransactionEffect, "change" | "entries"> {
+  const change = { ...NOTHING };
+  const entries: EquationEntry[] = [];
+
+  for (const account of [...accounts].sort((a, b) => a.code.localeCompare(b.code))) {
+    const own = lines.filter((line) => line.accountId === account.id);
+    const debitCents = own.reduce((sum, line) => sum + line.debitCents, 0);
+    const creditCents = own.reduce((sum, line) => sum + line.creditCents, 0);
+    const cents = signedCents(account.kind, { debitCents, creditCents });
+    const part = EQUATION_PARTS[account.kind];
+
+    if (cents !== 0) {
+      change[`${part}Cents`] += cents;
+      entries.push({ code: account.code, name: account.name, part, cents });
+    }
+  }
+
+  return { change, entries };
+}
+
+/** What several transactions change each part of the equation by together. */
+export function netEffect(effects: TransactionEffect[]): EquationAmounts {
+  return effects.reduce((sum, effect) => added(sum, effect.change), { ...NOTHING });
+}
+
+interface EffectRow extends EquationAmounts {
+  id: string;
+  reference: string;
+  postedOn: string;
+  memo: string;
+  status: TransactionStatus;
+  source: string | null;
+  sourceId: string | null;
+  reverses: string | null;
+  reversedBy: string | null;
+}
+
+/* The effect of each transaction a where clause over t finds, oldest first
+   by day, then reference, then id. */
+function effectsWhere(filter: Sql): TransactionEffect[] {
+  const rows = db.query<EffectRow>`
+    select
+      t.id,
+      t.reference,
+      t.postedOn::text as postedOn,
+      t.memo,
+      t.status,
+      t.source,
+      t.sourceId,
+      original.reference as reverses,
+      reversal.reference as reversedBy,
+      ${partSum("assets")}::float8 as assetsCents,
+      ${partSum("liabilities")}::float8 as liabilitiesCents,
+      ${partSum("capital")}::float8 as capitalCents,
+      ${partSum("revenue")}::float8 as revenueCents,
+      ${partSum("expenses")}::float8 as expensesCents
+    from accountingLedger.transactions t
+    left join accountingLedger.entries e on e.transactionId = t.id
+    left join accountingLedger.accounts a on a.id = e.accountId
+    left join accountingLedger.transactions original on original.id = t.reversesId
+    left join accountingLedger.transactions reversal on reversal.reversesId = t.id
+      and reversal.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    ${filter}
+    group by
+      t.id,
+      original.reference,
+      reversal.reference
+    order by
+      t.postedOn,
+      t.reference,
+      t.id
+  `.all();
+
+  const entries = entriesOf(rows.map((row) => row.id));
+
+  return rows.map((row) => ({
+    id: row.id,
+    reference: row.reference,
+    postedOn: row.postedOn,
+    memo: row.memo,
+    status: row.status,
+    source: row.source,
+    sourceId: row.sourceId,
+    reverses: row.reverses,
+    reversedBy: row.reversedBy,
+    change: {
+      assetsCents: row.assetsCents,
+      liabilitiesCents: row.liabilitiesCents,
+      capitalCents: row.capitalCents,
+      revenueCents: row.revenueCents,
+      expensesCents: row.expensesCents,
+    },
+    entries: entries.get(row.id) ?? [],
+  }));
+}
+
+/**
+ * What the transaction with an id does to the equation. A draft has what it
+ * would do when it is posted. Throws a not-found error when no transaction
+ * has the id.
+ *
+ * @server
+ */
+export function effectOfTransaction(id: string): TransactionEffect {
+  const found = effectsWhere(sql`where t.id = ${id}`);
+
+  if (found.length === 0) {
+    throw new NotFoundError("No such transaction.");
+  }
+
+  return found[0];
+}
+
+/**
+ * What every posted transaction of some source records did to the
+ * equation, oldest first by day, then reference. A transaction that
+ * reverses one of them is listed too, so a voided invoice shows its issue
+ * and the reversal. A record nothing was posted for adds nothing, and no
+ * records give an empty list. A draft is never listed.
+ *
+ * @server
+ */
+export function effectsOfSources(records: SourceRecord[]): TransactionEffect[] {
+  if (records.length === 0) {
+    return [];
+  }
+
+  return effectsWhere(sql`
+    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and t.id in (
+        with named as (
+          select own.id
+          from accountingLedger.transactions own
+          join unnest(
+            ${records.map((record) => record.source)}::text[],
+            ${records.map((record) => record.sourceId)}::text[]
+          ) as wanted (source, sourceId) on wanted.source = own.source
+            and wanted.sourceId = own.sourceId
+        )
+        select named.id
+        from named
+        union all
+        select undone.id
+        from accountingLedger.transactions undone
+        join named on named.id = undone.reversesId
+      )
+  `);
+}
+
+/**
+ * What the posted transaction of one source record did to the equation,
+ * with the transaction that reverses it when there is one. source and
+ * sourceId are the ones the app posted with. An empty list when nothing was
+ * posted for the record.
+ *
+ * @server
+ */
+export function effectsOfSource(source: string, sourceId: string): TransactionEffect[] {
+  return effectsOfSources([{ source, sourceId }]);
+}
+
+/** The id of the row of a transaction on the equation page, which a link to it names. */
+export function equationRowId(reference: string): string {
+  return `accounting-ledger-equation-${reference}`;
+}
+
+/**
+ * The equation url that opens the worksheet at one posted transaction: the
+ * page of the worksheet that has its row, with the row in view and marked.
+ * path is where the app routes the ledger's pages.
+ */
+export function equationAtUrl(reference: string, path: string): string {
+  return `${path}/equation?at=${encodeURIComponent(reference)}#${equationRowId(reference)}`;
+}
+
+/**
+ * The period and page of the worksheet that has the row of a posted
+ * transaction, by its reference, or null when no posted transaction has
+ * it. The period is the year of the transaction, to the day of the last
+ * posted transaction when that is in the same year. lastDay is that day.
+ *
+ * @server
+ */
+export function equationPlaceOf(reference: string, lastDay: string): Pick<EquationFilter, "from" | "to" | "page"> | null {
+  const found = db.query<{ postedOn: string; before: number }>`
+    select
+      t.postedOn::text as postedOn,
+      (
+        select count(*)
+        from accountingLedger.transactions earlier
+        where earlier.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+          and earlier.postedOn >= date_trunc('year', t.postedOn)::date
+          and (earlier.postedOn, earlier.reference, earlier.id) < (t.postedOn, t.reference, t.id)
+      )::int as before
+    from accountingLedger.transactions t
+    where t.reference = ${reference}
+      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+  `.first();
+
+  if (!found) {
+    return null;
+  }
+
+  const year = found.postedOn.slice(0, 4);
+
+  return {
+    from: `${year}-01-01`,
+    to: lastDay.startsWith(year) ? lastDay : `${year}-12-31`,
+    page: Math.floor(found.before / EQUATION_PAGE) + 1,
+  };
 }

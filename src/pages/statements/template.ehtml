@@ -8,6 +8,7 @@ import { BarChart } from "@elements/ui/chart-bar";
 import { PageHeader } from "@elements/ui/page-header";
 import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
 import { CashSources } from "../../templates/cash-sources";
+import { EquationBand } from "../../templates/equation-band";
 import { StatementTable } from "../../templates/statement-table";
 import { axisDollars, tooltipDollars } from "../../money";
 import { Span, cashDayUrl, equityMonthUrl, incomeMonthUrl } from "../../statement-rows";
@@ -152,6 +153,15 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
     </section>
 
     <section class="accounting-ledger-statements-section" aria-labelledby="balance-title">
+      <EquationBand
+        class="card accounting-ledger-statements-equation"
+        amounts={data.equation}
+        day={data.day}
+        path={data.path}
+        back={`${data.here}#balance-title`}
+        href={`${data.path}/equation`}
+      />
+
       <Card
         title="Balance sheet"
         titleId="balance-title"

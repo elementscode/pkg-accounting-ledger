@@ -144,6 +144,54 @@ review page with its banking pages.
 { page: "books-check", label: "Books Check", href: "/b/books/books-check", icon: "check-circle", audience: "finance" },
 ```
 
+### The Effect of a Record on the Books
+
+An app page that shows a record of another package, such as an invoice, can
+show what that record did to the books. The page's route reads the effects
+with the `source` and `sourceId` the app posted the record with, and the
+template draws them with `EquationEffect`. The route checks the ledger's
+`Read` action through the app's guard first, so only a person who may read
+the ledger sees the panel.
+
+```ts app/pages/invoices/invoice/index.ts
+import { Request, Response } from "@elements/app";
+import { TransactionEffect, effectsOfSources } from "@elements/accounting-ledger";
+import { AccountingLedgerAction } from "@elements/accounting-ledger/models";
+import load from "@elements/accounting-invoices/pages/invoice";
+import { mayLedger } from "#app/shared/guard";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  const data = load(req, res);
+  let books: TransactionEffect[] | null = null;
+
+  if (mayLedger(AccountingLedgerAction.Read)) {
+    books = effectsOfSources([
+      { source: "invoice", sourceId: data.invoice.id },
+      ...data.invoice.payments.map((payment) => ({ source: "invoice.payment", sourceId: payment.id })),
+    ]);
+  }
+
+  return new html({ data, books });
+}
+```
+
+```ehtml app/pages/invoices/invoice/template.ehtml
+import { Card, CardContent } from "@elements/ui/card";
+import { EquationEffect } from "@elements/accounting-ledger/templates/equation-effect";
+
+<Card e:if={books !== null} title="Books">
+  <CardContent>
+    <EquationEffect effects={books ?? []} path="/b/books" back={`/b/invoices/${data.invoice.id}`} />
+  </CardContent>
+</Card>
+```
+
+`mayLedger` is the app's own function: it returns whether the signed-in
+person has the roles the app's guard table lists for the action. Each panel
+links to the transaction's page and to the equation page at the
+transaction's row, so the app routes both.
+
 ### Hooks
 
 `authorize` decides who may take each action. The package allows an action
@@ -690,6 +738,39 @@ are temporary equity accounts: revenue adds to equity and an expense takes
 away from it. `equationUrl(filter, path)` builds the address of the equation
 page and `parseEquationFilter(query, lastDay)` reads it.
 
+The effect of a transaction is what it changed each part of the equation
+by. Each function below adds it up in Postgres, as an integer count of
+cents, with the same `EQUATION_PARTS`.
+
+- `effectsOfSource(source: string, sourceId: string): TransactionEffect[]`
+  returns the posted transaction of one source record, and the transaction
+  that reverses it when there is one. `source` and `sourceId` are the ones
+  the app posted with. A record nothing was posted for gives an empty list.
+- `effectsOfSources(records: SourceRecord[]): TransactionEffect[]` returns
+  the same for several records in one call, oldest first by day, then
+  reference: an invoice with each of its payments, or an order with each of
+  its refunds. A draft is never listed.
+- `effectOfTransaction(id: string): TransactionEffect` returns the effect of
+  one transaction by its id. A draft has what it would change when it is
+  posted, and its change may leave the equation out of balance.
+- `effectOfLines(accounts, lines)` works the same change out from lines a
+  page holds, with no query, so a page shows the effect of a draft as its
+  lines are typed. `netEffect(effects)` adds the changes of several
+  transactions.
+- `equationAtUrl(reference, path)` builds the address that opens the
+  equation page at the row of one posted transaction, and
+  `equationPlaceOf(reference, lastDay)` returns the period and page of the
+  worksheet that has the row.
+- `refreshEquation(filter, follows)` is the `@rpc` function the equation
+  page calls to read its page of the worksheet again after a transaction is
+  posted. It checks `Read`.
+
+A `TransactionEffect` has the transaction's `id`, `reference`, `postedOn`,
+`memo`, `status`, `source` and `sourceId`, the references `reverses` and
+`reversedBy`, `change` (an `EquationAmounts`) and `entries` (each account
+changed, with its part and its change in cents). `changeDollars(cents)`
+prints a change: `+$450.00`, `($450.00)` or `$0.00`.
+
 `incomeRows`, `balanceRows` and `cashRows` turn a statement into the rows
 `StatementTable` prints. Every function that builds a link takes the `path`
 the app routes the ledger under as a required argument, and `back` where
@@ -819,8 +900,8 @@ template.
 | Page folder | Template | Data type | Route under `path` | What `load` checks and reads |
 |---|---|---|---|---|
 | `overview` | `<Overview>` | `OverviewData` | `/` | `Read`. |
-| `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries on the server: `account`, `kinds`, `from`, `to`, `q` for a search, and `back`. |
-| `equation` | `<Equation>` | `EquationData` | `/equation` | `Read`. The query picks the rows: `from` and `to` for the period, `account`, `q` for a search of the reference and the memo, `view=expanded` for equity in its parts, and `page`. With no period it shows the year of the last posted transaction. |
+| `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries on the server: `account`, `kinds`, `from`, `to`, `q` for a search, and `back`. `effect=1` shows what each entry changed assets, liabilities and equity by, in three columns in place of the Amount column. |
+| `equation` | `<Equation>` | `EquationData` | `/equation` | `Read`. The query picks the rows: `from` and `to` for the period, `account`, `q` for a search of the reference and the memo, `view=expanded` for equity in its parts, and `page`. With no period it shows the year of the last posted transaction. `at` is the reference of a posted transaction: the page shows the page of the worksheet that has its row, and marks the row. |
 | `transaction` | `<Transaction>` | `TransactionData` | `/transactions/:reference` | `Read`. Throws a not-found error when no transaction has `req.params.reference`. |
 | `accounts` | `<Accounts>` | `AccountsData` | `/accounts` | `Read`. |
 | `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. The `page` query picks a page of the register. Throws a not-found error when no account has `req.params.code`. |
@@ -846,6 +927,21 @@ liabilities and equity by and a row of the balances after it, with a check
 that assets equal liabilities plus equity. At 40rem and narrower each
 transaction is a card with a line for each part of the equation.
 
+The equation page updates when a transaction is posted in another session.
+Every function that posts a transaction (`post`, `postTransaction`,
+`reverse`) notifies a `Channel` with the transaction's id after its write.
+The equation page listens to the channel and calls `refreshEquation`, which
+reads the page of the worksheet again: the new row is added, on the last
+page at the end, and the balances of the band change. The rows already
+drawn stay where they are. A new row is tinted for about two seconds, and
+not at all for a person who asked for reduced motion.
+
+The page of one transaction shows its `EquationEffect` under its entries.
+For a draft the panel is marked as a draft and follows each line as it is
+typed, with the difference while the entries do not balance. The statements
+page states the equation above its balance sheet with `EquationBand`, for
+the last day of the period.
+
 Every page is built from the page templates of `@elements/ui`: `PageHeader`
 for the title, `TableFrame` around each table, `Toolbar` for the controls
 over a table, `FormSection` for a form and `DetailList` for the facts of one
@@ -859,3 +955,14 @@ Smaller templates an app can use in its own page:
 | `StatementTable` | `@elements/accounting-ledger/templates/statement-table` | `rows` from `incomeRows`, `balanceRows` or `cashRows`, `label` |
 | `ComparisonTable` | `@elements/accounting-ledger/templates/comparison-table` | `comparison` from `incomeComparisonOf`, `balanceComparisonOf` or `cashComparisonOf`, `label` |
 | `CashSources` | `@elements/accounting-ledger/templates/cash-sources` | `cash` from `cashSources` |
+| `EquationEffect` | `@elements/accounting-ledger/templates/equation-effect` | `effects` from `effectsOfSource`, `effectsOfSources` or `effectOfTransaction`, `path`, `back`, `transactionLink` (false on the transaction's own page), `empty` (the line shown for no effects) |
+| `EquationBand` | `@elements/accounting-ledger/templates/equation-band` | `amounts` from `equationTotals(day)`, `day`, `path`, `view`, `back`, `href` (the equation page, for a link to it), `class` |
+
+`EquationEffect` draws one panel for each transaction: what the transaction
+is, its reference and day, then Assets = Liabilities + Equity with the
+change to each and the accounts changed under each, a mark that the
+transaction balances, and a link that opens the equation page at its row. A
+reversed transaction names the transaction that reverses it. Several
+transactions end with a line for their net change. The panels lay
+themselves out by the width they are given: in a card narrower than 40rem
+each term of the equation is a line.

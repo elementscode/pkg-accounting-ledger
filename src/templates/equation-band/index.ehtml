@@ -1,0 +1,71 @@
+import "./style.css";
+import { Badge } from "@elements/ui/badge";
+import {
+  EquationAmounts,
+  EquationTerm,
+  EquationView,
+  equationDifferenceCents,
+  equationTerms,
+  kindsOfPart,
+  termCents,
+} from "../../equation";
+import { journalUrl } from "../../filter";
+import { accountingDollars } from "../../money";
+
+/* Dates are calendar days held at midnight UTC, so they are shown in UTC. */
+const MEDIUM_DAY: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
+
+function dayText(day: string): string {
+  return new Date(day).toLocaleDateString("en-US", MEDIUM_DAY);
+}
+
+/* The entries behind the balance of a term at the end of the day: the
+   journal of its kinds of account up to that day. */
+function entriesUrl(term: EquationTerm, day: string, path: string, back: string): string {
+  const kinds = term.parts.flatMap((part) => kindsOfPart(part));
+
+  return journalUrl({ kinds, to: day, back }, path);
+}
+
+/**
+ * The accounting equation stated with balances: Assets = Liabilities +
+ * Equity, each term a label over its balance at the end of a day, and a
+ * mark that says whether the equation holds. amounts is what
+ * equationTotals(day) returns. Each balance links to the journal entries
+ * behind it, and back is the page those entries offer as the way back.
+ * With an href the band has a link to the equation page. path is where the
+ * app routes the ledger's pages.
+ */
+<EquationBand (
+  amounts: EquationAmounts,
+  day: string,
+  path: string,
+  view: EquationView = "basic",
+  back: string = "",
+  href: string = "",
+  class: string = "",
+)>
+  <section class={`accounting-ledger-equation-band ${class}`} data-view={view} aria-label="Accounting equation">
+    <div class="accounting-ledger-equation-band-head">
+      <h2 class="eyebrow">{`Balances on ${dayText(day)}`}</h2>
+
+      <div class="accounting-ledger-equation-band-state">
+        <Badge e:if={equationDifferenceCents(amounts) === 0} variant="success" dot>In balance</Badge>
+        <Badge e:else variant="danger" dot>{`Out of balance by ${accountingDollars(equationDifferenceCents(amounts))}`}</Badge>
+
+        <a e:if={href !== ""} class="link-action" href={href}>Open the equation</a>
+      </div>
+    </div>
+
+    <div class="accounting-ledger-equation-band-terms">
+      <div class="accounting-ledger-equation-band-term" e:for={term of equationTerms(view)}>
+        <span class="accounting-ledger-equation-band-sign" e:if={term.sign !== ""}>{term.sign}</span>
+
+        <a class="accounting-ledger-equation-band-figure" href={entriesUrl(term, day, path, back)}>
+          <span class="eyebrow">{term.label}</span>
+          <span class="accounting-ledger-equation-band-amount">{accountingDollars(termCents(term, amounts))}</span>
+        </a>
+      </div>
+    </div>
+  </section>
+</EquationBand>

@@ -473,6 +473,12 @@ export interface JournalFilter {
 
   /** The page that linked to the journal, to go back to, or "" for none. */
   back: string;
+
+  /**
+   * True to show what each entry did to the accounting equation, in columns
+   * for assets, liabilities and equity. It narrows nothing.
+   */
+  effect?: boolean;
 }
 
 /** The span the statements show, and which quarter or month of it by id. */
