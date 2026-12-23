@@ -345,7 +345,11 @@ test("imports", () => {
 
     assert(review.includes("3 transactions waiting"), "the page does not say how many are waiting");
     assert(review.includes("Showing 1 to 1 of 3"), "the page does not say which imports it shows");
-    assert(review.includes("href='/books/review?page=2'"), "no link to the second page");
+    assert(review.includes("href='/books/review?page=2#accounting-ledger-review-list'"), "no link to the second page");
+    assert(review.includes("id='accounting-ledger-review-list'"), "the list the page links name is not on the page");
+    assert(review.includes("data-review-approve="), "the Approve button does not name its import");
+    assert(review.includes("accounting-ledger-review-rule is-held"), "a row holds no room for its rule pattern");
+    assert(!review.includes("Approved"), "an import that waits is shown as approved");
 
     assert(review.includes("AWS Monthly Bill"), "the description is not listed");
     assert(review.includes("($899.83)"), "the amount is not listed");

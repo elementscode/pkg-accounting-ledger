@@ -1,4 +1,6 @@
 import "./style.css";
+import "../../errors.css";
+import "../../list.css";
 import type { ReviewData } from "./index";
 import { redirect } from "@elements/app";
 import { Button, ButtonLink } from "@elements/ui/button";
@@ -11,16 +13,22 @@ import { Toolbar } from "@elements/ui/toolbar";
 import { approveAtOrAbove, approveImport } from "../../imports";
 import { Account, Approval, ImportStatus, PendingImport } from "../../models";
 import { accountingDollars } from "../../money";
-import { Alert } from "@elements/ui/alert";
 import { derivePattern } from "../../patterns";
 
 /* The value of the account select that stands for the proposed account. */
 const NEW = "new";
 
+/* The id of the list of imports, which the address of a page of it names,
+   so the list is in view when that page opens. */
+const LIST = "accounting-ledger-review-list";
+
 /**
  * One import as the page works on it: the account the person has chosen,
  * the rule pattern they can edit, and whether its box is ticked. choice is
- * an account id, NEW for the proposed account, or "" for none yet.
+ * an account id, NEW for the proposed account, or "" for none yet. busy is
+ * true while the server is asked to approve it. done is true once it is
+ * approved: the row then stays where it is, with nothing left to press, so
+ * no other row moves under a pointer that is pressing here.
  */
 interface ReviewRow {
   id: string;
@@ -29,12 +37,15 @@ interface ReviewRow {
   pattern: string;
   selected: boolean;
   error: string;
+  busy: boolean;
+  done: boolean;
 }
 
-/** What the controls over the table hold. */
+/** What the controls over the table hold. busy is true while several are being approved. */
 interface Bulk {
   confidence: string;
   error: string;
+  busy: boolean;
 }
 
 const CONFIDENCES = [
@@ -68,6 +79,8 @@ function toRow(item: PendingImport): ReviewRow {
     pattern: derivePattern(item.description),
     selected: false,
     error: "",
+    busy: false,
+    done: false,
   };
 }
 
@@ -132,49 +145,63 @@ function approvalOf(row: ReviewRow): Approval {
   return { accountId: row.choice };
 }
 
-/* The address of a page of the waiting imports. The first page has no query. */
+/* The address of a page of the waiting imports, at the list. The first page
+   has no query. */
 function reviewUrl(path: string, page: number): string {
   if (page <= 1) {
-    return `${path}/review`;
+    return `${path}/review#${LIST}`;
   }
 
-  return `${path}/review?page=${page}`;
+  return `${path}/review?page=${page}#${LIST}`;
 }
 
-/* An approved import no longer waits: it leaves the count, and the list
-   when it is on this page. */
-function remove(data: ReviewData, rows: ReviewRow[], id: string): void {
-  const at = rows.findIndex((row) => row.id === id);
+/* An approved import no longer waits: it leaves the count. Its row, when it
+   is on this page, stays where it is and is marked done, so the rows under
+   it do not move up while a person is pressing in the list. */
+function resolve(data: ReviewData, rows: ReviewRow[], id: string): void {
+  const row = rows.find((each) => each.id === id);
 
   data.waiting -= 1;
 
-  if (at !== -1) {
-    rows.splice(at, 1);
+  if (row) {
+    row.done = true;
+    row.selected = false;
+    row.error = "";
   }
 }
 
 /* When every import of this page is approved and more wait, the server
    sends the imports that now make up this page. */
 function showNext(data: ReviewData, rows: ReviewRow[]): void {
-  if (rows.length === 0 && data.waiting > 0) {
+  if (rows.every((row) => row.done) && data.waiting > 0) {
     redirect(reviewUrl(data.path, data.page));
   }
 }
 
-/* Posts one import to the chosen account and takes it off the list. A
-   refusal stays on the row. */
+/* Posts one import to the chosen account and marks its row done. A refusal
+   stays on the row. A row that is being approved, or is approved, takes no
+   second press. */
 function approveRow(data: ReviewData, rows: ReviewRow[], row: ReviewRow): void {
+  if (row.busy || row.done) {
+    return;
+  }
+
   if (row.choice === "") {
     row.error = "Pick an account.";
     return;
   }
 
+  row.busy = true;
+  row.error = "";
+
   try {
     approveImport(row.id, approvalOf(row));
-    remove(data, rows, row.id);
+    resolve(data, rows, row.id);
   } catch (e) {
     row.error = (e as Error).message;
   }
+
+  row.busy = false;
 }
 
 function approveOne(data: ReviewData, rows: ReviewRow[], row: ReviewRow): void {
@@ -182,34 +209,56 @@ function approveOne(data: ReviewData, rows: ReviewRow[], row: ReviewRow): void {
   showNext(data, rows);
 }
 
-function selectedCount(rows: ReviewRow[]): number {
-  return rows.filter((row) => row.selected).length;
+function approveLabel(row: ReviewRow): string {
+  if (row.done) {
+    return "Approved";
+  }
+
+  return "Approve";
 }
 
-function approveSelected(data: ReviewData, rows: ReviewRow[]): void {
+function selectedCount(rows: ReviewRow[]): number {
+  return rows.filter((row) => row.selected && !row.done).length;
+}
+
+function approveSelected(data: ReviewData, rows: ReviewRow[], bulk: Bulk): void {
+  if (bulk.busy) {
+    return;
+  }
+
+  bulk.busy = true;
+
   for (const row of rows.filter((each) => each.selected)) {
     approveRow(data, rows, row);
   }
 
+  bulk.busy = false;
   showNext(data, rows);
 }
 
 /* Posts every import whose suggestion is at least as sure as the chosen
    confidence, as it was suggested. */
 function approveSure(data: ReviewData, rows: ReviewRow[], bulk: Bulk): void {
+  if (bulk.busy) {
+    return;
+  }
+
+  bulk.busy = true;
   bulk.error = "";
 
   try {
     for (const approved of approveAtOrAbove(Number(bulk.confidence))) {
-      remove(data, rows, approved.importId);
+      resolve(data, rows, approved.importId);
     }
   } catch (e) {
     bulk.error = (e as Error).message;
-
-    return;
   }
 
-  showNext(data, rows);
+  bulk.busy = false;
+
+  if (bulk.error === "") {
+    showNext(data, rows);
+  }
 }
 
 function sureCount(rows: ReviewRow[], bulk: Bulk): number {
@@ -218,9 +267,16 @@ function sureCount(rows: ReviewRow[], bulk: Bulk): number {
   return rows.filter((row) => {
     const item = row.item;
 
-    return item.status === ImportStatus.Review && item.accountId !== null && item.newAccount === null &&
+    return !row.done && item.status === ImportStatus.Review && item.accountId !== null && item.newAccount === null &&
       (item.confidence ?? 0) >= least;
   }).length;
+}
+
+/* The rows the frame counts: the imports that wait, and never fewer than
+   the rows this page still shows, so the table stays when the last import
+   is approved. */
+function shownTotal(data: ReviewData, rows: ReviewRow[]): number {
+  return Math.max(data.waiting, rows.length);
 }
 
 /* How many imports wait, over every page. */
@@ -242,19 +298,21 @@ function waitingCount(waiting: number): string {
 <Review (
   data: ReviewData,
   private rows: ReviewRow[] = data.imports.map(toRow),
-  private bulk: Bulk = { confidence: "0.9", error: "" },
+  private bulk: Bulk = { confidence: "0.9", error: "", busy: false },
 )>
   <div class="accounting-ledger-review stack is-xl">
     <PageHeader label="Imports" title={data.title} description={waitingCount(data.waiting)}>
       <ButtonLink slot="actions" variant="outline" href={`${data.path}/rules`}>Rules</ButtonLink>
     </PageHeader>
 
-    <Alert e:if={bulk.error !== ""} variant="danger" description={bulk.error} />
+    <p class="accounting-ledger-page-error" role="alert">{bulk.error}</p>
 
     <TableFrame
+      id={LIST}
+      class="accounting-ledger-list accounting-ledger-row-errors"
       page={data.page}
       pageSize={data.pageSize}
-      total={data.waiting}
+      total={shownTotal(data, rows)}
       href={(page: number) => reviewUrl(data.path, page)}
       paginationLabel="Pages of imports"
       emptyTitle="Nothing is waiting for review"
@@ -270,6 +328,7 @@ function waitingCount(waiting: number): string {
           slot="actions"
           variant="outline"
           disabled={sureCount(rows, bulk) === 0}
+          focusableWhenDisabled
           onclick={() => approveSure(data, rows, bulk)}
         >
           Approve all at or above ({sureCount(rows, bulk)})
@@ -279,7 +338,8 @@ function waitingCount(waiting: number): string {
           slot="actions"
           variant="outline"
           disabled={selectedCount(rows) === 0}
-          onclick={() => approveSelected(data, rows)}
+          focusableWhenDisabled
+          onclick={() => approveSelected(data, rows, bulk)}
         >
           Approve selected ({selectedCount(rows)})
         </Button>
@@ -302,9 +362,14 @@ function waitingCount(waiting: number): string {
             </tr>
           </thead>
           <tbody>
-            <tr e:for={row of rows}>
+            <tr e:for={row of rows} data-review-row={row.id} data-done={row.done ? "" : undefined}>
               <TableCell>
-                <input type="checkbox" checked={row.selected} aria-label={`Select ${row.item.description}`}>
+                <input
+                  type="checkbox"
+                  checked={row.selected}
+                  disabled={row.done}
+                  aria-label={`Select ${row.item.description}`}
+                >
               </TableCell>
               <TableCell>{day(row.item)}</TableCell>
               <TableCell wrap>
@@ -318,23 +383,39 @@ function waitingCount(waiting: number): string {
               </TableCell>
               <TableCell align="end" class="accounting-ledger-review-amount">{money(row.item.amountCents)}</TableCell>
               <TableCell>
-                <div class="accounting-ledger-review-account">
+                <div class="accounting-ledger-review-account accounting-ledger-row-field">
                   <NativeSelect
                     value={row.choice}
                     options={accountOptions(data.accounts, row.item)}
                     aria-label="Account"
+                    disabled={row.done}
                   />
 
-                  <label e:if={savesRule(row)} class="accounting-ledger-review-rule">
+                  <label class={["accounting-ledger-review-rule", !savesRule(row) && "is-held"]}>
                     Save a rule for descriptions that contain
-                    <Input value={row.pattern} aria-label="Rule pattern" />
+                    <Input
+                      size="sm"
+                      value={row.pattern}
+                      aria-label="Rule pattern"
+                      disabled={row.done || !savesRule(row)}
+                    />
                   </label>
 
-                  <Alert e:if={row.error !== ""} variant="danger" description={row.error} />
+                  <p class="accounting-ledger-row-error" role="alert" title={row.error}>{row.error}</p>
                 </div>
               </TableCell>
               <TableCell align="end">
-                <Button variant="primary" size="sm" onclick={() => approveOne(data, rows, row)}>Approve</Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  class="accounting-ledger-review-approve"
+                  disabled={row.done}
+                  focusableWhenDisabled
+                  data-review-approve={row.id}
+                  onclick={() => approveOne(data, rows, row)}
+                >
+                  {approveLabel(row)}
+                </Button>
               </TableCell>
             </tr>
           </tbody>

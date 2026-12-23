@@ -22,6 +22,24 @@
     font-size: var(--text-label);
   }
 
+  /* The rule pattern keeps its room in every row while it is not shown, so
+     choosing another account changes no row's height. */
+  .accounting-ledger-review-rule.is-held {
+    visibility: hidden;
+  }
+
+  /* "Approve" and "Approved" take the same room, so the button keeps its
+     width when its import is approved. */
+  .accounting-ledger-review-approve {
+    min-width: 5.75rem;
+  }
+
+  /* An approved import stays in its row, set back, until the page shows the
+     next imports. */
+  .accounting-ledger-review tr[data-done] td {
+    color: var(--ink-soft);
+  }
+
   /* The description with the reason for the suggested account under it.
      The reason has the description's width, so a row stays a few lines tall
      and the Approve button stays on the page. */
