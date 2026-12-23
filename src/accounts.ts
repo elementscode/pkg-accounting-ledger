@@ -1,4 +1,11 @@
-import { Account, AccountBalance, AccountKind, risesWithDebit } from "./models";
+import {
+  ACCOUNT_KINDS,
+  Account,
+  AccountBalance,
+  AccountKind,
+  kindGroupName,
+  risesWithDebit,
+} from "./models";
 
 /** The accounts of one kind, such as every asset, and what they add up to. */
 export interface AccountGroup {
@@ -8,14 +15,6 @@ export interface AccountGroup {
   totalCents: number;
 }
 
-const GROUPS: [AccountKind, string][] = [
-  [AccountKind.Asset, "Assets"],
-  [AccountKind.Liability, "Liabilities"],
-  [AccountKind.Equity, "Equity"],
-  [AccountKind.Income, "Revenue"],
-  [AccountKind.Cogs, "Cost of sales"],
-  [AccountKind.Expense, "Operating costs"],
-];
 
 /**
  * The page of one account: its entries with a running balance. path is
@@ -43,11 +42,11 @@ export function transactionUrl(reference: string, path: string, back: string = "
  * asset, a debt in a liability, sales in revenue, spending in a cost.
  */
 export function chartFromBalances(balances: AccountBalance[]): AccountGroup[] {
-  return GROUPS.map(([kind, label]) => {
+  return ACCOUNT_KINDS.map((kind) => {
     const ofKind = balances.filter((balance) => balance.account.kind === kind);
     const totalCents = ofKind.reduce((sum, balance) => sum + balance.cents, 0);
 
-    return { id: kind, label, accounts: ofKind, totalCents };
+    return { id: kind, label: kindGroupName(kind), accounts: ofKind, totalCents };
   });
 }
 

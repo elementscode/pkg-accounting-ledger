@@ -1,4 +1,13 @@
-import { ACCOUNT_KINDS, Account, AccountKind, JournalFilter, JournalLine, risesWithDebit, toDay } from "./models";
+import {
+  ACCOUNT_KINDS,
+  Account,
+  AccountKind,
+  JournalFilter,
+  JournalLine,
+  kindGroupName,
+  risesWithDebit,
+  toDay,
+} from "./models";
 import { isCash } from "./statements";
 
 /* The words the kinds filter takes: each kind of account, and "cash" for the
@@ -161,15 +170,15 @@ export function filteredTotalCents(accounts: Account[], lines: JournalLine[], fi
   return -debits;
 }
 
-const KIND_NAMES: Record<string, string> = {
-  [AccountKind.Asset]: "assets",
-  [AccountKind.Liability]: "liabilities",
-  [AccountKind.Equity]: "equity",
-  [AccountKind.Income]: "revenue",
-  [AccountKind.Cogs]: "cost of sales",
-  [AccountKind.Expense]: "operating costs",
-  cash: "cash",
-};
+/* A word of the kinds filter as a reader names it: "Assets", or "Cash" for
+   the accounts that hold cash. */
+function kindWord(kind: string): string {
+  if (kind === "cash") {
+    return "Cash";
+  }
+
+  return kindGroupName(kind as AccountKind);
+}
 
 /** What a filter shows, in words: "License Subscriptions", or "Revenue, cost of sales". */
 export function filterSubject(accounts: Account[], filter: JournalFilter): string {
@@ -181,7 +190,7 @@ export function filterSubject(accounts: Account[], filter: JournalFilter): strin
     return "Every account";
   }
 
-  const names = filter.kinds.map((kind) => KIND_NAMES[kind]).join(", ");
+  const names = filter.kinds.map((kind) => kindWord(kind).toLowerCase()).join(", ");
 
   return names.charAt(0).toUpperCase() + names.slice(1);
 }
@@ -193,14 +202,11 @@ export interface SubjectOption {
   group?: string;
 }
 
+/* The groups the statements use: cash, each kind of account, and the three
+   kinds that make up net income. */
 const GROUPS: [string, string][] = [
-  ["kinds:cash", "Cash"],
-  ["kinds:asset", "Assets"],
-  ["kinds:liability", "Liabilities"],
-  ["kinds:equity", "Equity"],
-  ["kinds:income", "Revenue"],
-  ["kinds:cogs", "Cost of sales"],
-  ["kinds:expense", "Operating costs"],
+  ["kinds:cash", kindWord("cash")],
+  ...ACCOUNT_KINDS.map((kind): [string, string] => [`kinds:${kind}`, kindWord(kind)]),
   ["kinds:income,cogs,expense", "Net income"],
 ];
 

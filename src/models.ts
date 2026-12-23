@@ -53,6 +53,21 @@ export function kindName(kind: AccountKind): string {
   return KIND_NAMES[kind];
 }
 
+/* The one name of the accounts of each kind together. */
+const KIND_GROUP_NAMES: Record<AccountKind, string> = {
+  [AccountKind.Asset]: "Assets",
+  [AccountKind.Liability]: "Liabilities",
+  [AccountKind.Equity]: "Equity",
+  [AccountKind.Income]: "Revenue",
+  [AccountKind.Cogs]: "Cost of sales",
+  [AccountKind.Expense]: "Operating costs",
+};
+
+/** The accounts of a kind as a reader names them together: "Assets", "Operating costs". */
+export function kindGroupName(kind: AccountKind): string {
+  return KIND_GROUP_NAMES[kind];
+}
+
 /** Every kind of account, in the order of the chart of accounts. */
 export const ACCOUNT_KINDS: AccountKind[] = [
   AccountKind.Asset,
