@@ -26,13 +26,13 @@ test("saveChart", () => {
   });
 
   test("it saves every account and returns the chart", () => {
-    configure({}, { authorize: () => {} });
+    configure({}, { authorize: () => true });
 
     equal(saveChart(CHART).map((account) => account.code).join(", "), "1010, 6120");
   });
 
   test("saving again renames an account and adds none", () => {
-    configure({}, { authorize: () => {} });
+    configure({}, { authorize: () => true });
     saveChart(CHART);
 
     const chart = saveChart([{ code: "1010", name: "Wells Fargo Checking", kind: AccountKind.Asset }]);
@@ -42,7 +42,7 @@ test("saveChart", () => {
   });
 
   test("a code used twice saves nothing", () => {
-    configure({}, { authorize: () => {} });
+    configure({}, { authorize: () => true });
 
     throws(() => saveChart([...CHART, { code: "1010", name: "Savings", kind: AccountKind.Asset }]));
     equal(saveChart([]).length, 0);

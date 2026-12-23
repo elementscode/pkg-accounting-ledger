@@ -16,12 +16,13 @@ export interface LedgerOptions {
 export interface LedgerHooks {
   /**
    * Decides whether the current session may take an action in the ledger.
-   * It throws to refuse. Every page function, every `@rpc` function and
-   * every write to the journal calls it first with the action it performs.
-   * A hook that takes no argument allows or refuses every action alike.
-   * With no `authorize` passed, they refuse.
+   * It returns true to allow. Anything else refuses: false, no return
+   * value, a throw, or no `authorize` passed at all. Every page function,
+   * every `@rpc` function and every write to the journal calls it first
+   * with the action it performs. A hook that takes no argument allows or
+   * refuses every action alike. It may return a promise.
    */
-  authorize?: (action: LedgerAction) => unknown;
+  authorize?: (action: LedgerAction) => boolean | Promise<boolean>;
 
   /**
    * Suggests the account an imported transaction belongs to, from the
@@ -78,18 +79,18 @@ export async function settleHookAsync<T>(value: T | Promise<T>): Promise<T> {
 
 /**
  * Throws unless the app's `authorize` hook allows the current session to
- * take the action. The hook's answer is waited for, so a hook that reads
- * the user's roles from the database refuses before anything is loaded or
- * written.
+ * take the action. The ledger decides, and only an answer of true allows:
+ * no hook, false, no return value or any other value refuses. An error the
+ * hook throws passes through as it is. The hook's answer is waited for, so
+ * a hook that reads the user's roles from the database refuses before
+ * anything is loaded or written.
  *
  * @server
  */
 export function authorize(action: LedgerAction): void {
-  if (!hooks.authorize) {
+  if (settleHook(hooks.authorize?.(action)) !== true) {
     throw new ForbiddenError("@elements/ledger: pass an authorize function to ledger.configure() to allow access.");
   }
-
-  settleHook(hooks.authorize(action));
 }
 
 /** @server */

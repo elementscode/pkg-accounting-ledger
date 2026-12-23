@@ -60,7 +60,7 @@ function hosting(transaction: ImportedTransaction, accounts: Account[]): Classif
 
 function setUp(classify?: (t: ImportedTransaction, accounts: Account[]) => Classification | Promise<Classification>): void {
   asked = [];
-  configure({}, { authorize: () => {}, classify });
+  configure({}, { authorize: () => true, classify });
   addAccounts(CHART);
 }
 

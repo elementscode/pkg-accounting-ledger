@@ -43,7 +43,7 @@ const CHART = [
 ];
 
 function setUp(classify?: (t: ImportedTransaction, accounts: Account[]) => Classification): void {
-  configure({}, { authorize: () => {}, classify });
+  configure({}, { authorize: () => true, classify });
   addAccounts(CHART);
 }
 
@@ -106,7 +106,7 @@ function balanceOf(code: string): number {
 
 test("schema", () => {
   test("every kind of account is stored and read back as its enum member", () => {
-    configure({}, { authorize: () => {} });
+    configure({}, { authorize: () => true });
 
     ACCOUNT_KINDS.forEach((kind, index) => {
       saveAccount({ code: `9${index}00`, name: `Account ${kind}`, kind });

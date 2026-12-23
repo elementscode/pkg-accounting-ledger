@@ -148,6 +148,8 @@ function refuse(refused: LedgerAction): void {
       if (action === refused) {
         throw new ForbiddenError(`refused ${LedgerAction[action]}`);
       }
+
+      return true;
     },
   });
 }
@@ -218,6 +220,8 @@ test("authorize", () => {
     configure({}, {
       authorize: () => {
         asked++;
+
+        return true;
       },
     });
 
@@ -228,8 +232,59 @@ test("authorize", () => {
     equal(asked, ACTIONS.length);
   });
 
+  test("a hook that returns nothing refuses every function of every action", () => {
+    // An app written for the old rule, where not throwing allowed.
+    configure({}, { authorize: (() => {}) as unknown as () => boolean });
+
+    for (const action of ACTIONS) {
+      for (const [name, call] of Object.entries(GUARDED[action])) {
+        const err = throws(call);
+
+        assert(err instanceof ForbiddenError, `${name} threw ${err}`);
+      }
+    }
+  });
+
+  test("an async hook that returns true allows every action", async () => {
+    configure({}, {
+      authorize: async () => {
+        await Promise.resolve();
+
+        return true;
+      },
+    });
+
+    for (const action of ACTIONS) {
+      await ALLOWED[action]();
+    }
+  });
+
+  test("an async hook that returns false refuses every function of every action", async () => {
+    configure({}, {
+      authorize: async () => {
+        await Promise.resolve();
+
+        return false;
+      },
+    });
+
+    for (const action of ACTIONS) {
+      for (const [name, call] of Object.entries(GUARDED[action])) {
+        let refused: unknown = null;
+
+        try {
+          await call();
+        } catch (error) {
+          refused = error;
+        }
+
+        assert(refused instanceof ForbiddenError, `${name} was not refused: ${refused}`);
+      }
+    }
+  });
+
   test("an async hook that refuses after a wait refuses every function of every action, and nothing is written", async () => {
-    configure({}, { authorize: () => {} });
+    configure({}, { authorize: () => true });
 
     const accountsBefore = listAccounts().length;
     const entriesBefore = journalEntries().length;

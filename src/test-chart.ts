@@ -35,7 +35,7 @@ export const TEST_CHART: NewAccount[] = [
  * @server
  */
 export function seedChart(path?: string): void {
-  configure(path ? { path } : {}, { authorize: () => {} });
+  configure(path ? { path } : {}, { authorize: () => true });
   addAccounts(TEST_CHART);
 }
 

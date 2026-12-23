@@ -94,7 +94,7 @@ function refusedWith(words: string, statement: () => unknown): void {
 /* Configures a classify hook that proposes a new account with the code 6210. */
 function configureProposal(): void {
   configure({}, {
-    authorize: () => {},
+    authorize: () => true,
     classify: () => ({
       accountId: "",
       confidence: 0.8,

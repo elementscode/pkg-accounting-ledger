@@ -89,6 +89,9 @@ ledger.configure(config.ledger, {
       default:
         requireFinance();
     }
+
+    // Only true allows. Each check above throws when the person may not.
+    return true;
   },
 
   classify: (transaction, accounts) => {
@@ -113,7 +116,7 @@ interface LedgerOptions {
 }
 
 interface LedgerHooks {
-  authorize?: (action: LedgerAction) => unknown;
+  authorize?: (action: LedgerAction) => boolean | Promise<boolean>;
 
   classify?: (
     transaction: ImportedTransaction,
@@ -122,13 +125,16 @@ interface LedgerHooks {
 }
 ```
 
-- `authorize` throws to refuse the current session. Every page function,
-  every `@rpc` function and every write to the `journal` LiveTable calls
-  `authorize` first, with the `LedgerAction` it performs. The `switch` in the
-  example above gives each action its own check. A hook written with no
-  parameter, `authorize: () => requireFinance()`, applies one check to every
-  action. When the app passes no `authorize`, each guarded function throws
-  `ForbiddenError`.
+- `authorize` returns `true` to allow the current session. The ledger
+  decides, and only `true` allows: `false`, no return value, any other value
+  and a missing `authorize` each make the guarded function throw
+  `ForbiddenError`. An error that `authorize` throws passes through
+  unchanged, so a hook can throw `AuthError` to send a signed-out person to
+  sign in. `authorize` may return a promise, and the ledger waits for it.
+  Every page function, every `@rpc` function and every write to the
+  `journal` LiveTable calls `authorize` first, with the `LedgerAction` it
+  performs. The `switch` in the example above gives each action its own
+  check. A hook written with no parameter applies one check to every action.
 - `classify` returns the account an imported transaction belongs to. The
   ledger calls `classify` only for a transaction that no saved rule matches.
   `classify` may return a promise.

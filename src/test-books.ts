@@ -120,7 +120,7 @@ export function storedSums(prefix: string, from: string = "0001-01-01", to: stri
  * @server
  */
 export function openLedger(accounts: NewAccount[]): void {
-  configure({}, { authorize: () => {} });
+  configure({}, { authorize: () => true });
   addAccounts(accounts);
 }
 
