@@ -567,6 +567,25 @@ test("concurrency", () => {
     purge();
   });
 
+  test("verify() finds a trigger that was switched off", async () => {
+    setUp();
+
+    let found: string[] = [];
+
+    // The switch is undone when this database transaction is rolled back.
+    await outcomeOf(() => db.tx(() => {
+      db.query`alter table ledger.entries disable trigger entries_guard`;
+
+      found = verify().checks.find((check) => check.id === "guards")?.ids ?? [];
+
+      throw new Error("roll back");
+    }));
+
+    equal(found, ["entries_guard"]);
+    booksHold();
+    purge();
+  });
+
   test("3: truncate is refused on the entries", async () => {
     setUp();
     transfer(100, "race truncate");
