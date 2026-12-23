@@ -583,6 +583,65 @@ test("concurrency", () => {
     purge();
   });
 
+  test("4: a change of an account's kind waits for an entry being written to it, and is refused when the entry commits", async () => {
+    setUp();
+
+    const hold = gate();
+
+    // A draft with an entry on the first account, held open at the gate.
+    const writing = db.txAsync(async () => {
+      const draft = (await db.queryAsync<{ id: string }>`
+        insert into ledger.transactions (
+          postedOn,
+          memo,
+          status
+        ) values (
+          ${DAY}::date,
+          'race kind',
+          'draft'
+        )
+        returning id
+      `).firstOrThrow();
+
+      await db.queryAsync`
+        insert into ledger.entries (
+          transactionId,
+          accountId,
+          debitCents
+        ) values (
+          ${draft.id},
+          (select id from ledger.accounts where code = ${FIRST}),
+          100
+        )
+      `;
+
+      await hold.opened;
+    });
+
+    await pause(150);
+
+    const changing = outcomeOf(async () => db.queryAsync`
+      update ledger.accounts
+      set kind = 'liability'
+      where code = ${FIRST}
+    `);
+
+    equal(await stillWaiting(changing), true, "the change of kind did not wait for the entry");
+
+    hold.open();
+    await writing;
+
+    assert(String((await changing).error).includes("has entries"), "an account with an entry changed its kind");
+
+    equal(db.query<{ kind: string }>`
+      select kind
+      from ledger.accounts
+      where code = ${FIRST}
+    `.firstOrThrow().kind, AccountKind.Asset);
+
+    purge();
+  });
+
   test("verify() finds a trigger that was switched off", async () => {
     setUp();
 
