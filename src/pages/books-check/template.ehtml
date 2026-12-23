@@ -1,6 +1,6 @@
 import "./style.css";
+import "../../errors.css";
 import type { BooksCheckData } from "./index";
-import { Alert } from "@elements/ui/alert";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
@@ -23,6 +23,9 @@ const DAY: Intl.DateTimeFormatOptions = { dateStyle: "long", timeZone: "UTC" };
 interface Form {
   through: string;
   error: string;
+
+  /** True while a change is with the server. */
+  busy: boolean;
 }
 
 function summary(report: VerifyReport): string {
@@ -67,22 +70,41 @@ function failing(check: VerifyCheck): string {
   return named;
 }
 
-function again(data: BooksCheckData, form: Form): void {
+/* Takes the page for one change. False while another is with the server,
+   so a second press does nothing. */
+function begin(form: Form): boolean {
+  if (form.busy) {
+    return false;
+  }
+
+  form.busy = true;
   form.error = "";
+
+  return true;
+}
+
+function again(data: BooksCheckData, form: Form): void {
+  if (!begin(form)) {
+    return;
+  }
 
   try {
     data.report = checkBooks();
   } catch (e) {
     form.error = (e as Error).message;
   }
+
+  form.busy = false;
 }
 
 function close(data: BooksCheckData, form: Form): void {
-  form.error = "";
-
   if (form.through === "") {
     form.error = "Pick the last day of the period to close.";
 
+    return;
+  }
+
+  if (!begin(form)) {
     return;
   }
 
@@ -91,16 +113,22 @@ function close(data: BooksCheckData, form: Form): void {
   } catch (e) {
     form.error = (e as Error).message;
   }
+
+  form.busy = false;
 }
 
 function reopen(data: BooksCheckData, form: Form): void {
-  form.error = "";
+  if (!begin(form)) {
+    return;
+  }
 
   try {
     data.report.closedThroughOn = reopenBooksThrough(form.through === "" ? undefined : form.through);
   } catch (e) {
     form.error = (e as Error).message;
   }
+
+  form.busy = false;
 }
 
 /**
@@ -110,7 +138,7 @@ function reopen(data: BooksCheckData, form: Form): void {
  */
 <BooksCheck (
   data: BooksCheckData,
-  private form: Form = { through: "", error: "" },
+  private form: Form = { through: "", error: "", busy: false },
 )>
   <div class="accounting-ledger-books-check stack is-xl">
     <PageHeader label="General ledger" title={data.title} description={checked(data.report)}>
@@ -164,7 +192,7 @@ function reopen(data: BooksCheckData, form: Form): void {
             <Input type="date" name="through" value={form.through} />
           </Field>
 
-          <Alert e:if={form.error !== ""} variant="danger" description={form.error} />
+          <p class="accounting-ledger-form-error" role="alert">{form.error}</p>
         </FormSection>
 
         <FormFooter>

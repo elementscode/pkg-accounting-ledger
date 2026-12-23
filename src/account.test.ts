@@ -166,8 +166,9 @@ test("account", () => {
     assert(page.includes("$313.75"), "the balance is not of the whole account");
     assert(page.includes("$113.25"), "the balance after the first entry of the page is wrong");
     assert(page.includes("Showing 101 to 200 of 250"), "the page does not say which entries it shows");
-    assert(page.includes("href='/books/accounts/6400'"), "no link to the first page");
-    assert(page.includes("href='/books/accounts/6400?page=3'"), "no link to the third page");
+    assert(page.includes("href='/books/accounts/6400#accounting-ledger-account-list'"), "no link to the first page");
+    assert(page.includes("href='/books/accounts/6400?page=3#accounting-ledger-account-list'"), "no link to the third page");
+    assert(page.includes("id='accounting-ledger-account-list'"), "the list the page links name is not on the page");
     assert(page.includes("back=%2Fbooks%2Faccounts%2F6400%3Fpage%3D2"), "a transaction does not come back to the page");
     assert(!page.includes("Office payment 250<"), "an entry of the first page is on the second");
 

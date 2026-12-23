@@ -1,0 +1,52 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* The line a form's refused save is explained on. It keeps its height
+     while empty, so a message never moves the button under it. */
+  .accounting-ledger-form-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  /* The line a refused action of the page is explained on, directly under
+     the page header. It is drawn in the gap the page already leaves there
+     and takes no room of its own, so a message moves nothing. */
+  .stack.is-xl > .accounting-ledger-page-error {
+    position: relative;
+    inset-block-start: var(--space-1);
+    height: 0;
+    margin: 0;
+    margin-block-start: calc(-1 * var(--space-8));
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+  }
+
+  /* What a row's message hangs under: the control it is about. */
+  .accounting-ledger-row-field {
+    position: relative;
+  }
+
+  /* The line a row's refused save is explained on. It hangs under the row's
+     control, in the room the row's cells leave under their controls, so a
+     message changes no row's height and no column's width. */
+  .accounting-ledger-row-error {
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--danger-ink);
+    font-size: var(--text-caption);
+    line-height: var(--leading-snug);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  /* A row with such a line leaves room for it under its controls. */
+  .accounting-ledger-row-errors tbody td {
+    padding-block-end: calc(var(--leading-snug) * var(--text-caption) + var(--space-1));
+  }
+}

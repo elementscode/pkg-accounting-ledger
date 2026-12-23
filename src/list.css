@@ -1,0 +1,10 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* A list whose filters and pages are addresses. The address of a filter
+     or a page names the list, so the browser opens the page with the list in
+     view, a little under the top of the window. */
+  .accounting-ledger-list {
+    scroll-margin-top: var(--space-4);
+  }
+}
