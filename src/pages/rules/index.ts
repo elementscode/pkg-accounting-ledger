@@ -9,8 +9,11 @@ import { listAccounts } from "../../services";
  * `<Rules>` as `links`, so the app's routes decide every one.
  */
 export interface RulesLinks {
-  /** The review page. */
-  review: string;
+  /**
+   * The review page. Null in an app that does not route it: the Review
+   * button is then not drawn.
+   */
+  review: string | null;
 }
 
 /** What the rules page shows. */

@@ -334,6 +334,13 @@ test("equation effects", () => {
     );
     equal(strayLinks(html), [], "every link of the template comes from its links");
 
+    const unlinked = new EquationEffect({ effects, links: { ...LINKS, equation: null }, back }).toHtml();
+
+    assert(!unlinked.includes("Open in the equation"), "with no equation link the panel still offers the equation");
+    assert(unlinked.includes("Balanced"), "with no equation link the panel lost its balance mark");
+    assert(unlinked.includes(LINKS.transaction(sale)), "with no equation link the panel lost its transaction link");
+    assert(!unlinked.includes(equationAtQuery(sale).replace(/&/g, "&amp;")), "the equation's query is written with no address");
+
     const one = new EquationEffect({ effects: [effects[0]], links: LINKS, transactionLink: false }).toHtml();
 
     assert(!one.includes("Net change"), "one transaction has a net line");
@@ -465,6 +472,13 @@ test("equation effects", () => {
     assert(page.includes(`href='${LINKS.journal}'`), "the page does not go back to the journal of the links");
     equal(strayLinks(page), [], "every link of the page comes from its links");
 
+    const unlinked = new Transaction({ data, links: { ...LINKS, equation: null } }).toHtml();
+
+    assert(unlinked.includes("What this transaction changed."), "with no equation link the panel is not drawn");
+    assert(unlinked.includes("+$113.31"), "with no equation link the change to assets is not shown");
+    assert(!unlinked.includes("Open in the equation"), "with no equation link the panel still offers the equation");
+    assert(!unlinked.includes(LINKS.equation), "the address of the equation page is written");
+
     const draft = findTransaction(effectOfTransaction(rawDraft("2026-12-21", [["1010", 30000, 0], ["4000", 0, 25000]])).reference);
     const drawn = new Transaction({
       data: transactionLoad(request({}, { reference: draft.reference }), RESPONSE),
@@ -506,6 +520,13 @@ test("equation effects", () => {
     assert(page.includes("Balances on Dec 31, 2026"), "the balance sheet's header does not state the equation");
     assert(page.includes("Open the equation"), "the band does not link to the equation page");
     assert(page.includes(`href='${LINKS.equation}'`), "the band does not open the equation page of the links");
+
+    const unlinked = new Statements({ data, links: { ...LINKS, equation: null } }).toHtml();
+
+    assert(unlinked.includes("Balances on Dec 31, 2026"), "with no equation link the band is not drawn");
+    assert(unlinked.includes("In balance"), "with no equation link the band lost its mark");
+    assert(!unlinked.includes("Open the equation"), "with no equation link the band still offers the equation");
+    assert(!unlinked.includes(LINKS.equation), "the address of the equation page is written");
   });
 
   test("the band states the three balances and says when they do not balance", () => {

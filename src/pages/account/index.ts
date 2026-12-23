@@ -12,8 +12,11 @@ import { yearEndingOn } from "../../statements";
  * them to `<Account>` as `links`, so the app's routes decide every one.
  */
 export interface AccountLinks {
-  /** The chart of accounts page. */
-  accounts: string;
+  /**
+   * The chart of accounts page. Null in an app that does not route it: the
+   * page then draws no link back.
+   */
+  accounts: string | null;
 
   /** The page of one transaction, by its reference, such as "TX-0002". */
   transaction: (reference: string) => string;

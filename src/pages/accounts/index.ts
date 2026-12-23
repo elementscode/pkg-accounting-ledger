@@ -9,8 +9,11 @@ import { accountBalances } from "../../services";
  * them to `<Accounts>` as `links`, so the app's routes decide every one.
  */
 export interface AccountsLinks {
-  /** The page of one account, by its code, such as "1000". */
-  account: (code: string) => string;
+  /**
+   * The page of one account, by its code, such as "1000". Null in an app
+   * that does not route it: an account's name is then drawn as text.
+   */
+  account: ((code: string) => string) | null;
 }
 
 /** What the chart of accounts page shows. */

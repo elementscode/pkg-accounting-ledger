@@ -147,7 +147,13 @@ function spoken(change: EquationAmounts): string {
             {`Off by ${plainDollars(Math.abs(equationDifferenceCents(effect.change)))}`}
           </span>
 
-          <a e:if={!isDraft(effect)} class="link-action" href={links.equation + equationAtQuery(effect.reference)}>Open in the equation</a>
+          <a
+            e:if={!isDraft(effect) && links.equation !== null}
+            class="link-action"
+            href={(links.equation ?? "") + equationAtQuery(effect.reference)}
+          >
+            Open in the equation
+          </a>
         </p>
       </div>
 

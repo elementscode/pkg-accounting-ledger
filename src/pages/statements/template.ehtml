@@ -162,7 +162,7 @@ function choosePeriod(data: StatementsData, period: string, press: { cancel(): v
         day={data.day}
         journal={links.journal}
         back={backTo(data.here, "Statements", "balance-title")}
-        equation={links.equation}
+        equation={links.equation ?? ""}
       />
 
       <Card

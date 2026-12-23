@@ -33,8 +33,11 @@ export interface StatementsLinks {
   /** The journal page. */
   journal: string;
 
-  /** The equation page. */
-  equation: string;
+  /**
+   * The equation page. Null in an app that does not route it: the band over
+   * the balance sheet then has no "Open the equation" link.
+   */
+  equation: string | null;
 }
 
 /** One period of the chosen span, and the query of the page for it. */

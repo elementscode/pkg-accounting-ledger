@@ -363,6 +363,25 @@ test("imports", () => {
     assert(review.includes(`href='${LINKS.equation}?at=`), "a row does not open the equation page of the links");
     equal(strayLinks(review), [], "every link of the review page comes from its links");
 
+    const alone = new Review({
+      data: {
+        title: "Review",
+        accounts: listAccounts(),
+        imports: listPendingImports(1),
+        waiting: 3,
+        page: 1,
+        pageSize: 1,
+      },
+      links: { rules: null, equation: null },
+    }).toHtml();
+
+    assert(alone.includes("AWS Monthly Bill"), "with no links the description is not listed");
+    assert(alone.includes("data-review-approve="), "with no links the Approve button is not drawn");
+    assert(!alone.includes(">Rules<"), "with no rules link the Rules button is drawn");
+    assert(!alone.includes("View effect"), "with no equation link a row offers its effect");
+    assert(!alone.includes("/app-routes/"), "with no links an address of another page is written");
+    assert(!alone.includes("href='?at="), "the equation's query is written with no address");
+
     const saved = listRulesPage();
 
     const rules = new Rules({
@@ -381,6 +400,22 @@ test("imports", () => {
     equal(strayLinks(rules), [], "every link of the rules page comes from its links");
     assert(rules.includes("ACME PAYROLL"), "the rule is not listed");
     assert(rules.includes("1 rule"), "the rules are not counted");
+
+    const rulesAlone = new Rules({
+      data: {
+        title: "Rules",
+        accounts: listAccounts(),
+        rules: saved.rules,
+        total: saved.total,
+        page: saved.page,
+        pageSize: RULES_PAGE,
+      },
+      links: { review: null },
+    }).toHtml();
+
+    assert(rulesAlone.includes("ACME PAYROLL"), "with no review link the rule is not listed");
+    assert(!rulesAlone.includes(">Review<"), "with no review link the Review button is drawn");
+    assert(!rulesAlone.includes("/app-routes/"), "with no review link an address of another page is written");
   });
 
   test("the rules and the waiting imports are read a page at a time, in an order that does not change", () => {

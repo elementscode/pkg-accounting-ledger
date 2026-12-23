@@ -478,8 +478,11 @@ export interface EquationEffectLinks {
   /** The page of one transaction, by its reference, such as "TX-0002". */
   transaction: (reference: string) => string;
 
-  /** The equation page. */
-  equation: string;
+  /**
+   * The equation page. Null in an app that does not route it: a panel then
+   * has no "Open in the equation" link.
+   */
+  equation: string | null;
 }
 
 /**

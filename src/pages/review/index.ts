@@ -9,11 +9,17 @@ import { listAccounts } from "../../services";
  * `<Review>` as `links`, so the app's routes decide every one.
  */
 export interface ReviewLinks {
-  /** The rules page. */
-  rules: string;
+  /**
+   * The rules page. Null in an app that does not route it: the Rules button
+   * is then not drawn.
+   */
+  rules: string | null;
 
-  /** The equation page. */
-  equation: string;
+  /**
+   * The equation page. Null in an app that does not route it: an approved
+   * row then has no "View effect" link.
+   */
+  equation: string | null;
 }
 
 /** What the review page shows. */

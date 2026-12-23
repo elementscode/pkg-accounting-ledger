@@ -246,9 +246,14 @@ function changeButton(change: AccountForm): HTMLElement | null {
             </tr>
             <tr e:for={balance of group.accounts}>
               <TableCell>
-                <a class="link-action accounting-ledger-accounts-name" href={links.account(balance.account.code)}>
+                <a
+                  e:if={links.account !== null}
+                  class="link-action accounting-ledger-accounts-name"
+                  href={links.account(balance.account.code)}
+                >
                   {balance.account.name}
                 </a>
+                <span e:else class="accounting-ledger-accounts-name">{balance.account.name}</span>
               </TableCell>
               <TableCell class="accounting-ledger-accounts-code">{balance.account.code}</TableCell>
               <TableCell align="end">{balance.entries}</TableCell>

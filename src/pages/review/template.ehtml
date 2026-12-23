@@ -310,7 +310,9 @@ function waitingCount(waiting: number): string {
 )>
   <div class="accounting-ledger-review stack is-xl">
     <PageHeader label="Imports" title={data.title} description={waitingCount(data.waiting)}>
-      <ButtonLink slot="actions" variant="outline" href={links.rules}>Rules</ButtonLink>
+      <ButtonLink e:if={links.rules !== null} slot="actions" variant="outline" href={links.rules ?? ""}>
+        Rules
+      </ButtonLink>
     </PageHeader>
 
     <p class="accounting-ledger-page-error" role="alert">{bulk.error}</p>
@@ -426,8 +428,9 @@ function waitingCount(waiting: number): string {
                 </Button>
 
                 <a
+                  e:if={links.equation !== null}
                   class={["accounting-ledger-review-effect", "link-action", !row.done && "is-held"]}
-                  href={links.equation + equationAtQuery(row.reference)}
+                  href={(links.equation ?? "") + equationAtQuery(row.reference)}
                 >
                   View effect
                 </a>

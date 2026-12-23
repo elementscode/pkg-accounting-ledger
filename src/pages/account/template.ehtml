@@ -73,7 +73,7 @@ function openUrl(data: AccountData, links: AccountLinks, row: RegisterEntry): st
       label={kindName(data.account.kind)}
       title={data.title}
       description={entryCount(data.entries)}
-      backHref={links.accounts}
+      backHref={links.accounts ?? ""}
       backText="Accounts"
     />
 

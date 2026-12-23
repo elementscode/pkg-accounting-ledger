@@ -5,7 +5,7 @@ import load from "./pages/accounts";
 import { Accounts } from "./pages/accounts/template";
 import { post } from "./services";
 import { RESPONSE, request, seedChart, writeDraft } from "./test-chart";
-import { LINKS, strayLinks } from "./test-links";
+import { LINKS, hrefsOf, strayLinks } from "./test-links";
 
 const BANK: Account = { id: "bank", code: "1000", name: "Operating Bank", kind: AccountKind.Asset };
 
@@ -53,6 +53,19 @@ test("accounts", () => {
     assert(page.includes(`href='${LINKS.account("1000")}'`), "the bank links to its register");
     equal(strayLinks(page), [], "every link of the page comes from its links");
     assert(page.includes("Operating costs"), "the groups are named");
+  });
+
+  test("with no account link the page writes each account's name as text", () => {
+    seedChart();
+
+    const page = new Accounts({ data: load(request(), RESPONSE), links: { account: null } }).toHtml();
+
+    assert(
+      /<span class='accounting-ledger-accounts-name'>(<!--.*?-->)?Operating Bank/.test(page),
+      "the bank's name is not drawn as text",
+    );
+    assert(!page.includes("/app-routes/"), "a link to the page of one account is written");
+    equal(hrefsOf(page), [], "the page links nowhere");
   });
 
   test("the page has the balance of each account from its posted entries, and no draft", () => {

@@ -39,6 +39,17 @@ test("account", () => {
     assert(page.includes(`href='${LINKS.accounts}'`), "the page links back to the chart of accounts");
   });
 
+  test("with no accounts link the page draws no link back", () => {
+    seedChart();
+
+    const data = load(request({}, { code: "1000" }), RESPONSE);
+    const page = new Account({ data, links: { ...LINKS, accounts: null } }).toHtml();
+
+    assert(page.includes(">Operating Bank</h1>"), "the page is headed by the account");
+    assert(!page.includes("page-header-back"), "the page has a link back to a page the app does not have");
+    assert(!page.includes(LINKS.accounts), "the address of the accounts page is written");
+  });
+
   test("an entry links to its transaction, which comes back to this account", () => {
     seedChart();
 
