@@ -192,7 +192,7 @@ test("integrity", () => {
     equal(journalEntries().length, before);
   });
 
-  test("2: an entry is a debit or a credit in whole cents, never both and never negative", () => {
+  test("2: an entry is a debit or a credit in integer cents, never both and never negative", () => {
     openLedger(BOOKS);
 
     const draft = rawDraft("2026-12-02", [["1010", 5000, 0], ["4000", 0, 5000]]);

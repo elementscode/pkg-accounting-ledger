@@ -14,9 +14,10 @@ Every table has `id`, `createdAt` and `updatedAt`.
 
 | Table | Columns |
 |---|---|
-| `ledger.accounts` | The chart of accounts: `code` (unique), `name`, `kind` (`ledger.accountKind`). |
-| `ledger.transactions` | One dated event: `postedOn`, `reference` (`TX-0001`, unique), `memo`, `status` (`ledger.transactionStatus`), and `source` with `sourceId`, which are both null or both set and unique together. |
-| `ledger.entries` | The lines of a transaction: `transactionId` (deleted with the transaction), `accountId`, `debitCents`, `creditCents`. An entry is a debit or a credit, and neither is negative. |
+| `ledger.accounts` | The chart of accounts: `code` (four digits, unique), `name`, `kind` (`ledger.accountKind`). |
+| `ledger.books` | One row: `closedThroughOn`, the day the books are closed through, and `closedAt`, when that day was last set. |
+| `ledger.transactions` | One dated event: `postedOn`, `reference` (`TX-0001`, unique), `memo`, `status` (`ledger.transactionStatus`), `source` with `sourceId`, which are both null or both set and unique together, and `reversesId`, the posted transaction this one reverses. |
+| `ledger.entries` | The lines of a transaction: `transactionId` (deleted with a draft), `accountId`, `debitCents`, `creditCents`. An entry is a debit or a credit, and neither is negative. |
 | `ledger.rules` | A description `pattern` (unique without regard to case), its `kind` (`ledger.ruleKind`) and the `accountId` it maps to. |
 | `ledger.imports` | Each imported transaction: `source` and `sourceId` (unique together), `postedOn`, `description`, `amountCents`, `cashAccountId`, `status` (`ledger.importStatus`), the suggested `accountId`, `confidence` and `reason`, the proposed account in `newAccountCode`, `newAccountName` and `newAccountKind` (`ledger.accountKind`), and `transactionId`. |
 
@@ -36,35 +37,156 @@ returns the `enum` member, such as `AccountKind.Asset`.
 | `ledger.accountKind` | `AccountKind` | `asset`, `liability`, `equity`, `income`, `cogs`, `expense` |
 | `ledger.transactionStatus` | `TransactionStatus` | `draft`, `posted` |
 | `ledger.ruleKind` | `RuleKind` | `contains`, `exact` |
-| `ledger.importStatus` | `ImportStatus` | `pending`, `review`, `posted` |
+| `ledger.importStatus` | `ImportStatus` | `pending`, `review`, `posted`, `withdrawn` |
 
 `ImportOutcome` (`posted`, `review`, `duplicate`) is the `status` of an
 `ImportResult`. It is not a column.
 
-## Drafts and posted transactions
+## Integrity
 
-The debits and credits of a posted transaction are equal and more than zero.
-A constraint trigger checks this when a database transaction commits, for
-every transaction whose entries or status the database transaction wrote, and
-refuses the commit when a posted transaction is out of balance.
+What the ledger guarantees about the books, for the person who owns them:
 
-`post` writes a posted transaction. A transaction a person writes on the
-journal page or the transaction page is saved one line at a time, so it is
-out of balance until its last line is saved. That transaction is a draft.
-Each write of a line sets the status of its transaction in the same database
-transaction: `posted` when the entries balance, `draft` when the entries do
-not. A changed amount that takes a posted transaction out of balance makes
-the transaction a draft until another line balances it.
+- Every posted transaction balances. Its debits equal its credits.
+- A posted transaction is never changed and never deleted. A mistake is
+  corrected by a second transaction that reverses the first, and both stay
+  in the journal.
+- A payment, a bank transaction or any other record of another system is
+  posted once, even when two requests post it at the same moment or a job
+  runs twice.
+- A posting is written in full or not at all. When an error stops a posting
+  after its first entry, the transaction and that entry are removed.
+- Once the books are closed through a day, no transaction is posted on or
+  before that day, so the statements of a closed period stay as they are.
+- Every balance and every statement is added up from the posted entries each
+  time it is read. No total is stored that could disagree with the entries.
+- Money is an integer number of cents everywhere it is stored or added.
+- A day is the calendar day that was given. No time zone moves it.
+- The books can be checked at any time: the books check runs every rule
+  against what is stored and names each row that breaks one.
 
-`accountBalances`, `ledgerBalance`, `journalEntries` and the three statement
-functions count the entries of posted transactions only. The journal page and
-the transaction page show a draft and how far it is from balancing. The other
-pages count posted transactions only, with `postedLines(lines)`, which picks
-the lines of the posted transactions out of the journal lines a page holds.
+How the ledger keeps them:
 
-An account whose code is below `1100` is cash. An asset whose code is `1500`
-or above is a long-term asset, and buying one is investing in the cash flow
-statement.
+- The rules are held by the database, with constraints and triggers on the
+  ledger's tables. A statement typed into a database shell and a bug in an
+  app are refused the same way the package's own code is. A person who owns
+  the database can switch a trigger off, and the books check reports a
+  trigger that is missing or off.
+- `INVARIANTS.md` in this package lists each rule, the constraint, trigger
+  or function that holds the rule, the tests that prove it, and what each
+  trigger costs for a posting.
+- The tests try to break each rule with plain SQL. A randomized test runs
+  the same random operations against the ledger and against a small
+  reference ledger in memory (`src/test-model.ts`), and compares every
+  account after each operation. Another test file races real database
+  connections: posts of one source, approvals of one import, a posting
+  against a close of the books, and an edit of a draft against its posting.
+
+## Drafts, posted transactions and reversals
+
+A transaction is a draft or posted (`TransactionStatus`).
+
+- `post` writes a posted transaction in one call. This is how an app writes
+  to the ledger.
+- A transaction a person writes on the journal page or the transaction page
+  is a draft. Its lines are saved one at a time, so the lines are out of
+  balance until the last one is saved. A draft is changed and deleted freely,
+  and no balance or statement counts a draft. The person posts the draft
+  with the Post button (`postTransaction`), which the ledger refuses while
+  the lines do not balance or the date is in a closed period.
+- A posted transaction is read only on every page. `reverse(transactionId)`
+  posts a second transaction with the same entries, each debit a credit and
+  each credit a debit, that names the first. The two together change no
+  balance. The pages offer Reverse, and Reverse and re-enter, which also
+  starts a draft with the same lines to correct and post.
+- A transaction is reversed once. Reversing it again returns the first
+  reversal. A reversal is not reversed.
+
+`accountBalances`, `ledgerBalance`, `journalEntries`, the statement functions
+and every page count the entries of posted transactions only.
+
+## Closed periods
+
+`closeBooks("2026-11-30")` closes the books through a day. After that, no
+transaction dated on or before the day is posted. `closedThrough()` returns
+the day, or null. `reopenBooks(day)` moves the day back, and `reopenBooks()`
+opens every period. The books check page has the same three as buttons.
+
+A reversal, a correction of an import, and an import that arrives late are
+each dated their own day when that day is open, and the first open day when
+it is closed.
+
+## Cash
+
+Cash is the posted balance of the asset accounts whose code is below `1100`.
+Every statement, function and page of the ledger counts cash by that rule. Those
+are the bank accounts and a payment processor's balance that is on its way
+to a bank account. A credit card is a liability, and what the card owes is
+not taken off cash. An imported bank transaction that waits for review is
+not posted, so it is not in cash.
+
+- `cashOn(day)` returns the cash held at the end of a day, in cents. It is
+  the number the cash flow statement ends with on that day.
+- `cashByMonth({ from, to })` returns `{ month, inCents, outCents, closingCents }`
+  for each month that has a transaction that touches a cash account. A
+  transfer between two cash accounts is neither in nor out.
+- `cashAccounts()` returns the accounts that hold cash.
+- `unpostedImportCents()` returns the sum of the signed amounts of the
+  imports that wait. A bank counts those transactions and the books do not
+  yet, so this is the difference between the bank's balance and `cashOn`
+  that review will close. An app shows it as a figure of its own, never as
+  cash.
+
+An asset whose code is `1500` or above is a long-term asset, and buying one
+is investing in the cash flow statement. An account code is four digits.
+
+## Checking the books every day
+
+`verify()` runs every rule against the stored books and returns a
+`VerifyReport`: `ok`, and for each check its `id`, `title`, `ok`, `failures`,
+the first twenty `ids` that fail, and `milliseconds`. `verify` writes
+nothing. Each check is one query over the posted entries, so the time grows
+in step with the number of entries: 3,000 transactions with 6,000 entries
+take 30 to 80 milliseconds on a development machine. After a bulk load, run
+`analyze` on `ledger.transactions` and `ledger.entries` first, so Postgres
+plans the queries for the size the tables now have.
+
+An app runs it from a daily job and tells a person when a check fails:
+
+```ts
+// app/jobs/check-books.ts
+import { Job } from "@elements/app";
+import * as ledger from "@elements/ledger";
+import { tellBookkeeper } from "#app/shared/books/alerts";
+
+export class CheckBooksJob extends Job {
+  run() {
+    const report = ledger.verify();
+
+    if (!report.ok) {
+      // The app's own function: an email, a message, a row on a page.
+      tellBookkeeper(report.checks.filter((check) => !check.ok));
+    }
+  }
+}
+```
+
+```ts
+// index.ts
+app.cron("every day at 6am", "check the books", () => new CheckBooksJob().schedule());
+```
+
+`elements man jobs` has the rules for jobs and cron. When a check fails:
+
+1. Stop posting to the books until the cause is known.
+2. Open the books check page. Each failing check names the transactions,
+   entries or imports that break it.
+3. The check named `guards` means a trigger or constraint is missing or
+   switched off. Apply the package's migration again, which creates each
+   one, and run the check again.
+4. For any other check, the rows were written while a trigger was off, or
+   by a restore of older data. Find when with `updatedAt` on the rows, and
+   restore the ledger's tables from the last backup that passes the check.
+   Do not edit a posted row to make a check pass.
 
 ## The `index.ts` edits
 
@@ -144,15 +266,22 @@ interface LedgerHooks {
 
 | `LedgerAction` | Allows | Functions that pass it to `authorize` |
 |---|---|---|
-| `Read` | Opening the ledger's pages, which read the accounts, the journal, the statements, the imports and the rules. | The `load` function of every page |
-| `Post` | Starting a transaction, changing its date and memo, and adding, changing or deleting a journal line. | `createTransaction`, `saveTransaction`, and the `insert`, `update` and `delete` of the `journal` LiveTable |
+| `Read` | Opening the ledger's pages, which read the accounts, the journal, the statements, the imports and the rules. | The `load` function of every page but the books check, `searchJournal`, `moreJournal` |
+| `Post` | Starting a draft, changing it, posting it or deleting it, and reversing a posted transaction. | `createTransaction`, `saveTransaction`, `postTransaction`, `discardTransaction`, `reverseTransaction`, `reenterTransaction`, and the `insert`, `update` and `delete` of the `journal` LiveTable |
 | `ManageAccounts` | Adding an account, changing an account, and saving a chart of accounts. | `saveAccount`, `saveChart` |
 | `Approve` | Approving imported transactions, which posts their journal entries. | `approveImport`, `approveImports`, `approveAtOrAbove` |
 | `ManageRules` | Adding, changing and deleting rules. | `saveRule`, `deleteRule` |
+| `Verify` | Opening the books check page and running the check. | The `load` function of the `books-check` page, `checkBooks` |
+| `Close` | Closing the books through a day, and reopening them. | `closeBooksThrough`, `reopenBooksThrough` |
+
+The enum's numbers are `Read` 0 to `Close` 6. `Verify` and `Close` were added
+after the first five, so a hook written before them reaches its `default`
+branch for both.
 
 A browser receives the rows of `journal` only through a view that a page
-function opened with `journal.view()`, after the page function called
-`authorize(LedgerAction.Read)`. App code that calls `journal.view()` in its
+function opened with `journal.view({ status })` or
+`journal.view({ transactionId })`, after the page function called
+`authorize(LedgerAction.Read)`. App code that opens a view in its
 own route or `@rpc` function checks access in that route or function first.
 The server functions without the `@rpc` build tag, such as `post` and
 `importTransaction`, do not call `authorize`. Browser code cannot call them,
@@ -242,27 +371,33 @@ not-found error, or set a status, cookie or header. Every `load` returns
 | Page folder | Template | Data type | Route under `path` | What `load` checks and reads |
 |---|---|---|---|---|
 | `overview` | `<Overview>` | `OverviewData` | `/` | `Read`. |
-| `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries: `account`, `kinds`, `from`, `to`, `back`. |
+| `journal` | `<Journal>` | `JournalData` | `/journal` | `Read`. The query narrows the entries on the server: `account`, `kinds`, `from`, `to`, `q` for a search, and `back`. |
 | `transaction` | `<Transaction>` | `TransactionData` | `/transactions/:reference` | `Read`. Throws a not-found error when no transaction has `req.params.reference`. |
 | `accounts` | `<Accounts>` | `AccountsData` | `/accounts` | `Read`. |
-| `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. Throws a not-found error when no account has `req.params.code`. |
+| `account` | `<Account>` | `AccountData` | `/accounts/:code` | `Read`. The `page` query picks a page of the register. Throws a not-found error when no account has `req.params.code`. |
 | `statements` | `<Statements>` | `StatementsData` | `/statements` | `Read`. The query picks the period: `span` and `period`. |
 | `compare` | `<Compare>` | `CompareData` | `/statements/compare` | `Read`. The `span` query is `month` or `quarter`. |
 | `review` | `<Review>` | `ReviewData` | `/review` | `Read`. |
 | `rules` | `<Rules>` | `RulesData` | `/rules` | `Read`. |
+| `books-check` | `<BooksCheck>` | `BooksCheckData` | `/books-check` | `Verify`. Runs `verify()`. |
 
 Each template links to the other pages at these paths under `path`, so the
 app routes its pages at the same paths.
+
+No page sends the journal to the browser. `load` adds up balances and
+statements in Postgres and returns the finished rows. The journal page holds
+the lines of the drafts, which a person edits in place, and one page of 200
+posted lines, newest first, with a button that loads the 200 before them.
+The account page shows 100 entries of the register a page. The review page
+shows the oldest 200 imports that wait and says how many wait in all.
 
 Smaller templates an app can use in its own page:
 
 | Template | Import | Attributes |
 |---|---|---|
-| `AccountList` | `@elements/ledger/templates/account-list` | `balances` from `accountBalances()`, `path` |
 | `StatementTable` | `@elements/ledger/templates/statement-table` | `rows` from `incomeRows`, `balanceRows` or `cashRows`, `label` |
-| `ComparisonTable` | `@elements/ledger/templates/comparison-table` | `comparison` from `incomeComparison`, `balanceComparison` or `cashComparison`, `label` |
-| `CashSources` | `@elements/ledger/templates/cash-sources` | `cash` from `sourcesAndUses` |
-| `LedgerNav` | `@elements/ledger/templates/ledger-nav` | `path`, `active` |
+| `ComparisonTable` | `@elements/ledger/templates/comparison-table` | `comparison` from `incomeComparisonOf`, `balanceComparisonOf` or `cashComparisonOf`, `label` |
+| `CashSources` | `@elements/ledger/templates/cash-sources` | `cash` from `cashSources` |
 
 ## Posting
 
@@ -272,8 +407,17 @@ Smaller templates an app can use in its own page:
   `post` throws when it has only one. Posting the same `source` and
   `sourceId` again returns the first transaction id. Inside the caller's
   `db.tx()`, the transaction is part of the caller's database transaction.
+  A line whose debit and credit are both 0 is left out, and any other line
+  that is not a debit or a credit of an integer number of cents makes `post`
+  throw. `postedOn` is a calendar day, `"2026-12-14"`.
+- `reverse(transactionId: string, options?: { postedOn?: string; memo?: string }): string`
+  posts the reversal of a posted transaction and returns its id.
+- `closeBooks(through: string): string`, `reopenBooks(through?: string): string | null`,
+  `closedThrough(): string | null` and `openDay(day: string): string` are in
+  Closed periods above.
 - `addAccounts(accounts: NewAccount[]): void` adds accounts. An account
-  whose code exists takes the new name and kind.
+  whose code exists takes the new name and kind. A new kind is refused for
+  an account that has entries.
 - `listAccounts(): Account[]` returns the chart of accounts in code order.
 - `findAccount(code: string): Account` returns the account with a code, or
   throws.
@@ -287,16 +431,32 @@ Smaller templates an app can use in its own page:
   by its reference, with its `status`.
 - `journalEntries(range?: { from?: string; to?: string }): JournalLine[]`
   returns the journal lines of the posted transactions dated in a period.
-- `journal` is the `LiveTable<JournalLine>` the pages read and write. Its
-  `insert`, `update` and `delete` call `authorize(LedgerAction.Post)` and set
-  the status of the line's transaction. `journal.view()` holds the lines of
-  drafts too.
-- `postedLines(lines: JournalLine[]): JournalLine[]` returns the lines of the
-  posted transactions among every line of the journal.
-- `createTransaction(): string` (`@rpc`) starts a draft transaction with no
-  lines and returns its reference.
-- `saveTransaction(transaction: Transaction): void` (`@rpc`) saves a
-  transaction's date and memo.
+- `journalWindow(filter: JournalFilter, after?: string): JournalWindow`
+  returns one page of the posted lines a filter shows, newest first, and
+  `next`, which is passed as `after` to read the page before it.
+  `journalTotals(filter)` returns the count and sums of every page.
+  `searchJournal` and `moreJournal` are the `@rpc` forms the journal page
+  calls.
+- `journal` is the `LiveTable<JournalLine>` the pages write drafts through.
+  Its `insert`, `update` and `delete` call `authorize(LedgerAction.Post)` and
+  refuse a line of a posted transaction.
+  `journal.view({ status: TransactionStatus.Draft })` is the lines of the
+  drafts and `journal.view({ transactionId })` the lines of one transaction.
+- `createTransaction(postedOn?: string): string` (`@rpc`) starts a draft
+  with no lines and returns its reference. The journal page passes the
+  calendar day where the person is.
+- `saveTransaction(transaction: Transaction): void` (`@rpc`) saves a draft's
+  date and memo.
+- `postTransaction(transactionId: string): Transaction` (`@rpc`) posts a
+  draft. `discardTransaction(transactionId: string): void` (`@rpc`) deletes
+  a draft.
+- `reverseTransaction(transactionId: string): string` (`@rpc`) reverses a
+  posted transaction and returns the reference of the reversal.
+  `reenterTransaction(transactionId: string): string` (`@rpc`) also starts a
+  draft with the same lines and returns the draft's reference.
+- `closeBooksThrough(through)` and `reopenBooksThrough(through?)` are the
+  `@rpc` forms of `closeBooks` and `reopenBooks`. `checkBooks()` is the
+  `@rpc` form of `verify()`.
 - `saveChart(accounts: NewAccount[]): Account[]` (`@rpc`) saves a chart of
   accounts in one call, for a setup page. Every account is checked before any
   is saved, and an account whose code exists takes the new name and kind.
@@ -314,23 +474,44 @@ Smaller templates an app can use in its own page:
   a period by the indirect method, with the cash held before `range.from` as
   the opening cash.
 
-The same statements can be computed from lines the caller already has:
-`incomeStatementOf(accounts, lines)`, `balanceSheetOf(accounts, lines)`,
+Each of the three adds the entries up in Postgres. The equity of a balance
+sheet ends with a line the ledger works out, named "Net income to date"
+(`NET_INCOME_TO_DATE`): every posted entry of income less every posted entry
+of cost up to the day of the sheet. The ledger never moves income into an
+equity account, so that line is what the company has earned since its books
+began, and it is a different line from an equity account named Retained
+Earnings.
+
+- `firstEntryOn(): string | null` returns the day of the first posted
+  transaction. `postedSpan()` returns the first and last posted day and the
+  number of posted transactions.
+- `statements(range?)` returns the three statements of a period from one
+  query. `accountSums(range?)` and `accountSumsByMonth(range?)` return the
+  sums the statements are built from.
+- `cashOn`, `cashByMonth` and `cashAccounts` are in Cash above.
+  `cashOnDays(range?)` returns the cash held at the end of each day, and
+  `cashSources(range, back, path)` where cash came from and where cash went.
+- `latestTransactions(count)`, `accountRegister(account, page)` and
+  `accountBalanceOnDays(account, range?)` are what the overview and account
+  pages read.
+
+`incomeRows`, `balanceRows` and `cashRows` turn a statement into the rows
+`StatementTable` prints. Every function that builds a link takes the `path`
+the app routes the ledger under as a required argument, and `back` where
+the function has one: `incomeRows(income, range, back, path)`,
+`journalUrl(filter, path)`, `transactionUrl(reference, path, back?)`,
+`accountUrl(code, path)`, `statementsUrl(span, period, path)` and
+`compareUrl(span, path)`.
+
+The statements can still be computed from journal lines the caller already
+has: `incomeStatementOf(accounts, lines)`, `balanceSheetOf(accounts, lines)`,
 `cashFlowOf(accounts, lines, openingCashCents)` and
-`statementsOf(accounts, lines, range?)`. `incomeRows`, `balanceRows` and
-`cashRows` turn a statement into the rows `StatementTable` prints.
-`periodChoices(lines, span)` lists the months, quarters or year to date that
-have entries. `incomeComparison`, `balanceComparison` and `cashComparison`
-return a statement with a column for each month or quarter.
-`sourcesAndUses(accounts, lines, range?)` returns where cash came from and
-where cash went. `incomeMonths`, `equityMonths` and `cashPoints` return the
-chart data of the statements page.
+`statementsOf(accounts, lines, range?)`.
 
 ## Import and rules
 
 - `importTransaction(transaction: ImportedTransaction): ImportResult`
-  imports one transaction. The package also exports `importTransaction`
-  under the name `import`, so an app can write `ledger.import(t)`.
+  imports one transaction.
 - `importTransactions(transactions: ImportedTransaction[], options?: { classify?: boolean }): ImportResult[]`
   stores every row in one database transaction and posts the rows a rule
   matches. After that database transaction commits, `importTransactions`
@@ -363,8 +544,31 @@ chart data of the statements page.
 5. An account that `classify` proposed in `newAccount` is created only when
    the person approves with `createNewAccount: true`.
 
-- `listPendingImports(): PendingImport[]` returns the imports that are not
-  posted. Each has `cashAccountId` and the code that account has now in
+6. An import whose day is in a closed period posts on the first open day.
+
+A bank can change or take back a transaction it reported before:
+
+- `findImport(source: string, sourceId: string): ImportState | undefined`
+  returns the import of a source record: its `id`, `status`, `postedOn`,
+  `description`, `amountCents`, `accountId` and `transactionId`.
+- `correctImport(source, sourceId, change: { postedOn?, description?, amountCents? }): ImportState`
+  applies a change. An import that waits takes the new values. A posted
+  import is corrected in one database transaction: `reverse` reverses its
+  transaction, and a second transaction posts the new amount to the same
+  account with a memo that names the first. Each of the two is dated its
+  own day, or the first open day when that day is in a closed period, so a
+  closed period keeps its numbers. The same change a second time writes
+  nothing. A new description alone does not reverse a posted import.
+- `withdrawImport(source, sourceId): ImportState` gives the import the
+  status `withdrawn`. The row stays, so the record is not imported again.
+  A posted import has its transaction reversed first. Withdrawing a second
+  time changes nothing, and a withdrawn import cannot be corrected or
+  approved.
+
+- `listPendingImports(limit?: number): PendingImport[]` returns the imports
+  with the status `pending` or `review`, oldest first.
+  `countPendingImports(): number` returns how many there are. Each has
+  `cashAccountId` and the code that account has now in
   `cashAccountCode`. `accountId`, `confidence`, `reason` and `newAccount` are
   null when the import has no suggestion.
 - `approveImport(importId: string, approval?: Approval): Approved` (`@rpc`)
@@ -394,7 +598,7 @@ call `classify` through a function that redirects to an async function.
 ```ts
 bankFeeds.configure(config.bankFeeds, {
   onTransaction: (t) => {
-    ledger.import({
+    ledger.importTransaction({
       source: "bank",
       sourceId: t.id,
       postedOn: t.postedOn,
@@ -402,6 +606,19 @@ bankFeeds.configure(config.bankFeeds, {
       amountCents: t.amountCents,
       cashAccountCode: "1010",
     });
+  },
+
+  // The bank changed a transaction it reported before, or took it back.
+  onTransactionChanged: (t) => {
+    ledger.correctImport("bank", t.id, {
+      postedOn: t.postedOn,
+      description: t.description,
+      amountCents: t.amountCents,
+    });
+  },
+
+  onTransactionRemoved: (t) => {
+    ledger.withdrawImport("bank", t.id);
   },
 });
 ```
