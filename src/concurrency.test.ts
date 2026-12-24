@@ -2,14 +2,31 @@
 
 import { test, assert, equal, db } from "@elements/app";
 import { configure } from "./configure";
-import { addRules, approveImport, importTransaction, importTransactions, saveRule } from "./imports";
-import { AccountKind, ImportOutcome, JournalLine, PaymentFor, STANDARD_CHART, TransactionStatus } from "./models";
+import {
+  addRules,
+  approveImport,
+  approveImports,
+  correctImport,
+  importTransaction,
+  importTransactions,
+  saveRule,
+} from "./imports";
+import {
+  AccountKind,
+  ImportOutcome,
+  JournalLine,
+  NewAccount,
+  PaymentFor,
+  STANDARD_CHART,
+  TransactionStatus,
+} from "./models";
 import { postPayment, postPayout, postRefund } from "./postings";
 import {
   addAccounts,
   addStandardChart,
   closeBooks,
   createTransaction,
+  discardTransaction,
   findTransaction,
   journal,
   post,
@@ -56,6 +73,17 @@ const STANDARD_CODES = STANDARD_CHART.map((account) => account.code);
    two racers to meet at the right moment, so one run proves little. */
 const CHART_ROUNDS = 20;
 
+/* How many times each race of two writers that take the same locks in
+   opposite orders is run. */
+const ROUNDS = 50;
+
+/* The first and the last of the chart's codes. A racer that changes the
+   kind of the chart's accounts takes them from the first to the last, and a
+   racer that writes to them takes the last and then the first. */
+const KIND_FIRST = CHART_CODES[0];
+
+const KIND_LAST = CHART_CODES[CHART_CODES.length - 1];
+
 /* The patterns of the rules that racers add in opposite orders. */
 const RULE_PATTERNS = ["race-rule-a", "race-rule-b", "race-rule-c", "race-rule-d", "race-rule-e", "race-rule-f"];
 
@@ -71,7 +99,9 @@ const DAY = "2020-01-15";
 const RACERS = 8;
 
 /* Deletes everything this file committed. Only a database owner can switch
-   the triggers off, and it lasts for this one database transaction. */
+   the triggers off, and it lasts for this one database transaction. A
+   reversal and a correction of an import name the first transaction before
+   its memo, so a memo is this file's when it has "race" anywhere in it. */
 function purge(): void {
   db.tx(() => {
     db.query`set local session_replication_role = replica`;
@@ -91,13 +121,13 @@ function purge(): void {
       where transactionId in (
         select id
         from accountingLedger.transactions
-        where memo like 'race%'
+        where memo like '%race%'
       )
     `;
 
     db.query`
       delete from accountingLedger.transactions
-      where memo like 'race%'
+      where memo like '%race%'
     `;
 
     db.query`
@@ -217,6 +247,146 @@ async function stillWaiting(pending: Promise<unknown>): Promise<boolean> {
   await pause(300);
 
   return !done;
+}
+
+/* The chart of the racers' codes, each account of one kind. */
+function chartOf(kind: AccountKind): NewAccount[] {
+  return CHART_CODES.map((code) => ({ code, name: `Race ${code}`, kind }));
+}
+
+/* A racer that starts some milliseconds after the others, so the rounds of
+   a race do not all meet at the same statement. */
+function late<T>(milliseconds: number, racer: () => T | Promise<T>): () => Promise<T> {
+  return async () => {
+    await pause(milliseconds);
+
+    return await racer();
+  };
+}
+
+/* The errors of racers as text, without the refusals a race may end in. A
+   racer that Postgres stopped for a deadlock is always among them. */
+function errorsBut(outcomes: Outcome<unknown>[], ...refusals: string[]): string[] {
+  return outcomes
+    .filter((outcome) => outcome.error)
+    .map((outcome) => String(outcome.error))
+    .filter((text) => !refusals.some((refusal) => text.includes(refusal)));
+}
+
+/* Runs a race ROUNDS times and stops at the first round a racer failed in.
+   Each round returns the errors of its racers. */
+async function rounds(round: (at: number) => Promise<string[]>): Promise<void> {
+  try {
+    for (let at = 0; at < ROUNDS; at++) {
+      const errors = await round(at);
+
+      equal(errors, [], `round ${at + 1} of ${ROUNDS}`);
+
+      if (errors.length > 0) {
+        break;
+      }
+    }
+  } finally {
+    purge();
+  }
+}
+
+/* Checks the books after every tenth round of a race. The check reads
+   every posted transaction, and a round leaves the same kind of rows each
+   time. */
+function holdsAt(round: number): void {
+  if (round % 10 === 9) {
+    booksHold();
+  }
+}
+
+/* Races one call of addAccounts that changes the kind of the six chart
+   accounts, lowest code first, against writers that use the last of them
+   and then the first. Before each round the six are assets with no entry,
+   and `prepare` writes what the writers need. A writer that commits first
+   leaves an entry, and the change of kind is then refused, which is
+   invariant 4 and no failure. */
+async function kindsAgainst(
+  prepare: () => void | Promise<void>,
+  writers: (() => unknown | Promise<unknown>)[],
+): Promise<void> {
+  await rounds(async (round) => {
+    setUp();
+    addAccounts(chartOf(AccountKind.Asset));
+    await prepare();
+
+    const outcomes = await race<unknown>([
+      late(round % 3, () => addAccounts(chartOf(AccountKind.Liability))),
+      ...writers.map((writer, at) => late(at % 3, writer)),
+    ]);
+
+    holdsAt(round);
+
+    return errorsBut(outcomes, "has entries");
+  });
+}
+
+/* Stores a bank row that waits for review with a suggested account, as a
+   classify hook leaves it. */
+function waitingImport(sourceId: string, postedOn: string, cashCode: string, suggestedCode: string): void {
+  importTransactions([{
+    source: "race",
+    sourceId,
+    postedOn,
+    description: "race waiting",
+    amountCents: -200,
+    cashAccountCode: cashCode,
+  }], { classify: false });
+
+  db.query`
+    update accountingLedger.imports
+    set
+      status = 'review',
+      accountId = ${idOf(suggestedCode)}
+    where source = 'race'
+      and sourceId = ${sourceId}
+  `;
+}
+
+/* The ids of this file's imports whose sourceId starts with a prefix. */
+function waitingIds(prefix: string): string[] {
+  return db.query<{ id: string }>`
+    select id
+    from accountingLedger.imports
+    where source = 'race'
+      and sourceId like ${prefix} || '%'
+    order by sourceId
+  `.all().map((row) => row.id);
+}
+
+/* A draft with a debit and a credit of 4,000 cents and a line with no
+   amount, written through the journal as a page writes it. */
+function draftWith(memo: string) {
+  const draft = findTransaction(createTransaction(DAY));
+  const view = journal.view({ transactionId: draft.id });
+
+  saveTransaction({ ...draft, memo });
+
+  const line = (code: string, debitCents: number, creditCents: number): Partial<JournalLine> => ({
+    id: crypto.randomUUID(),
+    transactionId: draft.id,
+    reference: draft.reference,
+    postedOn: DAY,
+    memo,
+    status: TransactionStatus.Draft,
+    accountId: idOf(code),
+    debitCents,
+    creditCents,
+    createdAt: new Date(),
+  });
+
+  return {
+    id: draft.id,
+    view,
+    debit: view.insert(line(FIRST, 4000, 0)),
+    credit: view.insert(line(SECOND, 0, 4000)),
+    blank: view.insert(line(FIRST, 0, 0)),
+  };
 }
 
 test("concurrency", () => {
@@ -1063,6 +1233,210 @@ test("concurrency", () => {
     } finally {
       purge();
     }
+  });
+
+  test("11: a posting does not wait for a posting that is under way, to the same accounts or to others", async () => {
+    setUp();
+    addAccounts(chartOf(AccountKind.Asset));
+
+    const hold = gate();
+
+    // A posting whose database transaction stays open at the gate.
+    const first = db.txAsync(async () => {
+      const id = await outcomeOf(async () => transfer(900, "race held open"));
+
+      await hold.opened;
+
+      return id.value;
+    });
+
+    await pause(150);
+
+    const same = outcomeOf(async () => transfer(100, "race beside one held open"));
+
+    const others = outcomeOf(async () => post({
+      postedOn: DAY,
+      memo: "race beside one held open",
+      lines: [
+        { code: KIND_LAST, debitCents: 100, creditCents: 0 },
+        { code: KIND_FIRST, debitCents: 0, creditCents: 100 },
+      ],
+    }));
+
+    equal(await stillWaiting(Promise.all([same, others])), false, "a posting waited for another posting");
+    equal(postedWith("race beside one held open"), 2);
+    equal(postedWith("race held open"), 0);
+
+    hold.open();
+
+    assert(typeof await first === "string", "the posting held open did not commit");
+    equal(postedWith("race held open"), 1);
+    booksHold();
+    purge();
+  });
+
+  test("4, 11: a change of the kind of six accounts at once with postings to the last and the first of them", async () => {
+    await kindsAgainst(() => {}, Array.from({ length: 4 }, () => () => post({
+      postedOn: DAY,
+      memo: "race kinds posting",
+      lines: [
+        { code: KIND_LAST, debitCents: 700, creditCents: 0 },
+        { code: KIND_FIRST, debitCents: 0, creditCents: 700 },
+      ],
+    })));
+  });
+
+  test("4, 11: a change of the kind of six accounts at once with an import that a rule posts", async () => {
+    await kindsAgainst(() => {
+      saveRule({ pattern: "race-kind", accountId: idOf(KIND_FIRST) });
+    }, Array.from({ length: 3 }, (unused, at) => () => importTransaction({
+      source: "race",
+      sourceId: `kind-import-${at}`,
+      postedOn: DAY,
+      description: "race-kind import",
+      amountCents: -300,
+      cashAccountCode: KIND_LAST,
+    }).status));
+  });
+
+  test("4, 11: a change of the kind of six accounts at once with a batch of imports that rules post", async () => {
+    await kindsAgainst(() => {
+      saveRule({ pattern: "race-kind-high", accountId: idOf("1397") });
+      saveRule({ pattern: "race-kind-low", accountId: idOf(KIND_FIRST) });
+    }, Array.from({ length: 2 }, (unused, at) => () => importTransactions([
+      {
+        source: "race",
+        sourceId: `kind-batch-${at}-1`,
+        postedOn: DAY,
+        description: "race-kind-high import",
+        amountCents: -300,
+        cashAccountCode: KIND_LAST,
+      },
+      {
+        source: "race",
+        sourceId: `kind-batch-${at}-2`,
+        postedOn: DAY,
+        description: "race-kind-low import",
+        amountCents: -300,
+        cashAccountCode: "1394",
+      },
+    ]).length));
+  });
+
+  test("4, 11: a change of the kind of six accounts at once with an approval of several imports", async () => {
+    await kindsAgainst(() => {
+      waitingImport("kind-approve-1", "2020-01-10", KIND_LAST, "1397");
+      waitingImport("kind-approve-2", "2020-01-11", "1394", KIND_FIRST);
+    }, Array.from({ length: 2 }, () => () => approveImports(waitingIds("kind-approve-")).length));
+  });
+
+  test("4, 11: a change of the kind of six accounts at once with rules added for the last and the first of them", async () => {
+    await kindsAgainst(() => {}, Array.from({ length: 2 }, () => () => addRules([
+      { pattern: "race-kind-rule-a", code: KIND_LAST },
+      { pattern: "race-kind-rule-b", code: KIND_FIRST },
+    ])));
+  });
+
+  test("11: an edit and a delete of one line of a draft at once both end", async () => {
+    await rounds(async (round) => {
+      setUp();
+
+      const draft = draftWith("race edit and delete");
+
+      const outcomes = await race<unknown>([
+        async () => draft.view.update({ ...draft.debit, debitCents: 4100 }).id,
+        late(round % 2, () => draft.view.delete(draft.debit)),
+      ]);
+
+      return errorsBut(outcomes, "No such journal line");
+    });
+  });
+
+  test("11: a posting of a draft at once with an edit of its line that has no amount", async () => {
+    await rounds(async (round) => {
+      setUp();
+
+      const draft = draftWith("race post and edit");
+
+      const outcomes = await race<unknown>([
+        late(round % 2, () => postTransaction(draft.id).status),
+        async () => draft.view.update({ ...draft.blank, debitCents: 100 }).id,
+      ]);
+
+      holdsAt(round);
+
+      return errorsBut(outcomes, "do not balance", "cannot be changed", "No such journal line");
+    });
+  });
+
+  test("11: a posting of a draft at once with a discard of it", async () => {
+    await rounds(async (round) => {
+      setUp();
+
+      const draft = draftWith("race post and discard");
+
+      const outcomes = await race<unknown>([
+        late(round % 2, () => postTransaction(draft.id).status),
+        async () => discardTransaction(draft.id),
+      ]);
+
+      holdsAt(round);
+
+      return errorsBut(outcomes, "do not balance", "cannot be changed", "cannot be deleted", "No such transaction");
+    });
+  });
+
+  test("11: a discard of a draft at once with a delete of one of its lines", async () => {
+    await rounds(async (round) => {
+      setUp();
+
+      const draft = draftWith("race discard and delete");
+
+      const outcomes = await race<unknown>([
+        late(round % 2, () => discardTransaction(draft.id)),
+        async () => draft.view.delete(draft.debit),
+      ]);
+
+      return errorsBut(outcomes);
+    });
+  });
+
+  test("11: two rules that each take the other's pattern at once both end", async () => {
+    await rounds(async () => {
+      setUp();
+
+      const account = idOf(FIRST);
+      const first = saveRule({ pattern: "race-swap-a", accountId: account });
+      const second = saveRule({ pattern: "race-swap-b", accountId: account });
+
+      const outcomes = await race<unknown>([
+        async () => saveRule({ id: first.id, pattern: "race-swap-b", accountId: account }).id,
+        async () => saveRule({ id: second.id, pattern: "race-swap-a", accountId: account }).id,
+      ]);
+
+      // A pattern has one rule, so each is refused for the pattern the
+      // other still has.
+      return errorsBut(outcomes, "duplicate key value");
+    });
+  });
+
+  test("6, 11: two approvals of the same imports at once with a correction that changes their order", async () => {
+    await rounds(async (round) => {
+      setUp();
+      waitingImport("flip-1", "2020-01-10", SECOND, FIRST);
+      waitingImport("flip-2", "2020-01-11", SECOND, FIRST);
+
+      const outcomes = await race<unknown>([
+        async () => approveImports(waitingIds("flip-")).length,
+        async () => correctImport("race", "flip-1", { postedOn: "2020-01-12" }).postedOn,
+        late(round % 3, () => approveImports(waitingIds("flip-")).length),
+      ]);
+
+      equal(postedWith("race waiting"), 2);
+      holdsAt(round);
+
+      return errorsBut(outcomes);
+    });
   });
 
   test("this file leaves nothing behind", () => {

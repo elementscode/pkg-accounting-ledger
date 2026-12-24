@@ -91,6 +91,41 @@ function lockChart(): void {
 }
 
 /**
+ * Locks accounts by id against a change of their kind, in the order of
+ * their codes, until the caller's database transaction ends. A function
+ * that writes entries, rules or imports for more than one account calls it
+ * with every one of those accounts before its first write.
+ *
+ * A write of an entry, a rule or an import takes this lock (`for key
+ * share`) on the account it names, when it is written. A change of an
+ * account's kind takes the lock that excludes it (accountsGuard), and
+ * addAccounts changes accounts in the order of their codes. A writer that
+ * took its accounts as it reached them could hold 1398 and ask for 1393
+ * while addAccounts holds 1393 and asks for 1398: each waits for the other,
+ * and Postgres stops one with "deadlock detected". Taken in the order of
+ * the codes, the writer waits at 1393 and holds nothing. Two writers never
+ * wait for each other here, since the lock of one does not exclude the
+ * lock of another.
+ *
+ * @server
+ */
+export function lockAccounts(ids: (string | null | undefined)[]): void {
+  const held = ids.filter((id) => id !== null && id !== undefined);
+
+  if (held.length === 0) {
+    return;
+  }
+
+  db.query`
+    select id
+    from accountingLedger.accounts
+    where id = any(${held}::uuid[])
+    order by code
+    for key share
+  `;
+}
+
+/**
  * Adds accounts to the chart of accounts. An account whose code exists keeps
  * its row and takes the new name and kind, so an app can call this at every
  * start with its chart.
@@ -193,7 +228,9 @@ function checkLine(line: PostedLine): void {
 }
 
 /* The id of the account with each code, by code. A code no account has is
-   refused. */
+   refused. The accounts are locked as lockAccounts locks them, in the order
+   of their codes, so the entries written next wait for no account while
+   they hold another. */
 function accountIdsByCode(codes: string[]): Map<string, string> {
   const rows = db.query<{ id: string; code: string }>`
     select
@@ -201,6 +238,8 @@ function accountIdsByCode(codes: string[]): Map<string, string> {
       code
     from accountingLedger.accounts
     where code = any(${codes}::text[])
+    order by code
+    for key share
   `.all();
 
   const ids = new Map(rows.map((row) => [row.code, row.id]));
@@ -798,6 +837,19 @@ export function saveTransaction(transaction: Transaction): void {
    a person left, and are removed first. */
 function postDraft(transactionId: string): Transaction {
   return db.tx(() => {
+    // The transaction is locked before its entries, the order every write
+    // of a draft takes them in (see updateLine). The delete below locks
+    // each line with no amount and then takes a share lock on the
+    // transaction. Without this lock first, an edit that has written the
+    // transaction and asks for such a line would wait for this posting,
+    // and this posting for the edit.
+    db.query`
+      select id
+      from accountingLedger.transactions
+      where id = ${transactionId}
+      for no key update
+    `;
+
     db.query`
       delete from accountingLedger.entries e
       using accountingLedger.transactions t
@@ -1386,7 +1438,20 @@ function deleteLine(line: JournalLine): void {
       return;
     }
 
-    refusePosted(stored.transactionId);
+    // The transaction is locked before the entry, the order every write of
+    // a draft takes them in (see updateLine). The share lock is the one the
+    // database's guardEntry trigger takes when the entry is deleted, so two
+    // deletes of two lines of one draft do not wait for each other.
+    const draft = db.query<{ status: TransactionStatus }>`
+      select status
+      from accountingLedger.transactions
+      where id = ${stored.transactionId}
+      for share
+    `.first();
+
+    if (draft && draft.status === TransactionStatus.Posted) {
+      throw new ValidationError(POSTED);
+    }
 
     db.query`
       delete from accountingLedger.entries

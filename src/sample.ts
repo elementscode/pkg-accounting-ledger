@@ -14,6 +14,7 @@ import {
   addAccounts,
   addStandardChart,
   listAccounts,
+  lockAccounts,
   post,
   reverse,
   transactionById,
@@ -663,6 +664,16 @@ export function sample(options: SampleOptions = {}): SampleCounts {
 
     const codes = new Set(plan.flatMap((each) => [each.debit, each.credit]));
     const accounts = addChart(codes);
+
+    // Every account the history posts to is locked here, in the order of
+    // the codes (see lockAccounts), before the first rule or entry is
+    // written. addRules then takes the lock of the rules and holds it to
+    // the end, so of two calls at once the second waits there and then
+    // writes nothing.
+    const used = new Set([...codes, CHECKING, ...SAMPLE_RULES.map((rule) => rule.code)]);
+
+    lockAccounts(listAccounts().filter((account: Account) => used.has(account.code)).map((account: Account) => account.id));
+
     const rules = addRules(SAMPLE_RULES);
     const seen = new Set(before.map((written) => written.sourceId));
     const [transactions, pendingImports] = write(plan, today, seen);

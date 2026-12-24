@@ -220,7 +220,7 @@ the error as its reason.
   hook that throws keeps the transaction for review with the error as its
   reason".
 
-## 11. Requests at the same moment cannot break the rules above
+## 11. Requests at the same moment cannot break the rules above, and none deadlocks with another
 
 - Database: the unique indexes decide a race between two posts of one
   source, two reversals of one transaction and two imports of one record.
@@ -234,15 +234,145 @@ the error as its reason.
   `accountingLedger.chart`, before they write an account, and hold it until
   their database transaction ends. So one database transaction at a time
   writes the chart, and a second waits while it holds no code. A posting
-  does not take the lock.
-- A deadlock that Postgres reports ends one of the two database
-  transactions with an error and nothing written. No path between two
-  operations of the package is known to deadlock.
+  does not take the lock. `saveRule`, `addRules` and an approval that saves
+  a rule take a second advisory lock, `accountingLedger.rules`, the same
+  way.
 - Tests: every test of `concurrency.test.ts`, which commits on separate
   connections. For the chart: "11: eight calls of addStandardChart at once
   on books without it add each account once" and "11: addStandardChart at
   once with a posting, an import, addAccounts and callers that hold two of
   its codes", each run 20 times in a build.
+
+### Lock Order
+
+Two database transactions deadlock when each holds a lock the other asks
+for. Postgres then ends one of them with the error "deadlock detected" and
+nothing written. That cannot happen between two functions of this package,
+because every function takes its locks in one order. A function takes only
+some of the locks below, and never one of them after a later one.
+
+1. The rows of `accountingLedger.imports` that exist, `for update`, in the
+   order of their ids when there are several.
+2. The advisory lock `accountingLedger.chart`.
+3. The rows of `accountingLedger.accounts`, in the order of their codes. A
+   change of an account's kind takes the row `for update`, in
+   `accountsGuard`. A write of an entry, a rule or an import takes it `for
+   key share`, and a function that writes for several accounts takes them
+   all at once before its first write (`lockAccounts` in
+   `src/services.ts`). Two `for key share` locks do not exclude each other,
+   so two postings to the same accounts do not wait for each other.
+4. The advisory lock `accountingLedger.rules`, and then the rows of
+   `accountingLedger.rules`.
+5. For each source record, in the order of source and sourceId: the unique
+   key of its import, and then the unique key of its transaction. A
+   reversal takes a share lock on the reversed transaction and then the
+   unique key `transactionsReversesId`.
+6. The row of a draft in `accountingLedger.transactions`, and then the rows
+   of its entries.
+7. The row of `accountingLedger.books`: a share lock by a posting, and the
+   row itself by `closeBooks` and `reopenBooks`, which take nothing else.
+
+A function that changes an import it locked in step 1 writes that import
+last and takes no lock after it. A write of one line of a draft takes the
+account of that line (step 3) after the draft and the line (step 6): it is
+the last lock of that write, and no function holds a draft while it waits
+for an account that another holds a draft for.
+
+| Function | The locks it takes, in order |
+|---|---|
+| `post`, `postPayment`, `postRefund`, `postPayout`, `postReceipt`, `postInvoice` | The accounts of its lines, `for key share`, in the order of their codes. The unique key of its source and sourceId, when it has one. A share lock on the books. |
+| `reverse`, `reverseTransaction` | A share lock on the reversed transaction. The unique key of the reversal. The accounts of the reversed entries, `for key share`. A share lock on the books. |
+| `reenterTransaction` | The locks of `reverse`. It then writes a new draft, which no other request can see. |
+| `importTransaction` | When a rule matches: the cash account and the rule's account, in the order of their codes. The unique key of the import. Then the locks of `post`. The classify hook's answer is stored by a second database transaction: the import, then the suggested account. |
+| `importTransactions` | The cash accounts and rule accounts of every row, in the order of their codes. Then for each row, in the order of source and sourceId, the locks of `importTransaction`. |
+| `approveImport` | The import. The chart lock, when it adds the proposed account. The cash account and the approved account, in the order of their codes. The rules lock, when it saves a rule. Then the locks of `post`. |
+| `approveImports`, `approveAtOrAbove` | Every import of the list, in the order of the ids. Their accounts, in the order of the codes. Then the locks of `post` for each. |
+| `classifyPending` | For one import at a time: the import, then the locks of `post`. |
+| `correctImport`, `withdrawImport` | The import. Then the locks of `reverse`, and for a correction the locks of `post`. |
+| `addAccounts`, `saveChart` | The chart lock. Each account that exists, in the order of the codes: `for update` when its kind changes. |
+| `saveAccount` | The chart lock. Its one account. |
+| `addStandardChart` | The chart lock. It changes no account that exists. |
+| `saveRule` | The rule's account, `for key share`. The rules lock. |
+| `addRules` | The accounts of the rules, in the order of their codes. The rules lock. |
+| `deleteRule` | Its one rule. |
+| `closeBooks`, `reopenBooks` | The row of the books. |
+| `createTransaction`, `saveTransaction` | The row of one draft. |
+| `journal` insert | A share lock on the draft. The account of the line. |
+| `journal` update | The draft. The line. The account of the line. |
+| `journal` delete | A share lock on the draft. The line. |
+| `postTransaction` | The draft. Its lines with no amount, which it deletes. A share lock on the books. |
+| `discardTransaction` | The draft. Its lines. |
+| `sample` | The chart lock, when it adds accounts. Every account it posts to, in the order of the codes. The rules lock, which it holds to its end, so a second call at the same moment waits there. Then the locks of `post` and `importTransaction` for each entry. |
+
+The triggers take these locks for whoever writes the row. `entriesGuard`
+takes a share lock on the transaction of the entry. The foreign keys of an
+entry take its transaction and its account `for key share` when the
+statement that wrote the entry ends, in the order the statement wrote its
+rows. The foreign keys of a rule and of an import take their accounts the
+same way. `transactionsGuard` takes a share lock on the reversed
+transaction when a reversal is inserted, and on the row of the books when a
+draft is posted. `accountsGuard` takes the account `for update` when its
+kind or its place in the statements changes. `booksGuard` takes the row of
+the books. `importsGuard` takes no lock.
+
+Before 2026-12-24 eleven pairs of functions took two locks in opposite
+orders. Each has a test in `concurrency.test.ts` that races the pair 50
+times in a build on separate connections. Each test failed with "deadlock
+detected" before the fix, in the round shown, and passes with it.
+
+| Pair | The two orders that crossed | Round of the first deadlock before the fix |
+|---|---|---|
+| `addAccounts` changing the kind of several accounts, and `post` | `addAccounts` took the accounts in the order of their codes. `post` took the account of each line in the order of the lines. | 1 |
+| The same `addAccounts`, and `importTransaction` with a matching rule | The import took its cash account when the row was stored, and the rule's account when the entry was posted. | 1 |
+| The same `addAccounts`, and `importTransactions` | The batch took the accounts of each row as it reached the row. | 1 |
+| The same `addAccounts`, and `approveImports` | The approval took the accounts of each import as it reached the import. | 30 |
+| The same `addAccounts`, and `addRules` | `addRules` took the account of each rule in the order of the patterns. | 1 |
+| `journal` update and `journal` delete of one line | The update took the draft and then the line. The delete took the line and then a share lock on the draft. | 6 |
+| `postTransaction` and `journal` update of a line with no amount | The posting took the line, to delete it, and then the draft. The update took the draft and then the line. | 14 |
+| `postTransaction` and `discardTransaction` of one draft | The posting took a line with no amount and then the draft. The discard took the draft and then its lines. | 2 |
+| `discardTransaction` and `journal` delete | The discard took the draft and then its lines. The delete took the line and then a share lock on the draft. | 37 |
+| `saveRule` on two rules that each take the other's pattern | Each held its own rule and asked for the pattern of the other. | See below |
+| Two calls of `approveImports` with a `correctImport` between them | Each call took the imports in the order of their days, and the correction changed a day between the two reads. | 3 |
+
+The tests are "4, 11: a change of the kind of six accounts at once with
+postings to the last and the first of them", the four tests that follow it
+with "an import that a rule posts", "a batch of imports that rules post",
+"an approval of several imports" and "rules added for the last and the
+first of them", "11: an edit and a delete of one line of a draft at once
+both end", "11: a posting of a draft at once with an edit of its line that
+has no amount", "11: a posting of a draft at once with a discard of it",
+"11: a discard of a draft at once with a delete of one of its lines", "11:
+two rules that each take the other's pattern at once both end" and "6, 11:
+two approvals of the same imports at once with a correction that changes
+their order".
+
+The pairs that never crossed, and why:
+
+| Pair | Why neither waits for the other while it holds a lock the other asks for |
+|---|---|
+| Two postings, of any of the posting functions | Their account locks do not exclude each other. With the same source and sourceId the second waits at the unique key, and the first asks for nothing the second holds. Test: "11: a posting does not wait for a posting that is under way, to the same accounts or to others". |
+| A posting and `closeBooks` or `reopenBooks` | The close takes the row of the books and nothing else. |
+| `reverse`, `correctImport` or `withdrawImport`, and a change of kind | Every account of a reversed transaction has entries, so the change of kind is refused at the first of them, before it asks for a second account. |
+| Two reversals of one transaction | Both hold a share lock on the reversed transaction, which does not exclude the other. The second waits at the unique key of the reversal. |
+| `saveAccount` and any other function | It takes the chart lock and then one account, and nothing after. |
+| `addAccounts`, `saveChart`, `addStandardChart` and `saveAccount` with each other | One at a time holds the chart lock. |
+| Two calls of `importTransactions` with the same rows | Both store the rows in the order of source and sourceId. |
+| An import of a row that is being approved, corrected or classified | The import waits for the row only after the other function has written it, and that function takes no lock after that write. |
+| Two approvals, or an approval and a correction, a withdrawal or `classifyPending`, of one import | The second waits at the import, its first lock. |
+| `deleteRule` and any other function | It takes one rule and nothing else. |
+| Two edits of lines of one draft | Both take the draft first. Test: "3: edits of two lines of one draft at once all commit". |
+| `journal` insert and any other write of the draft | The insert takes a share lock on the draft and writes a line no other request can see. |
+
+This holds for each function called in a database transaction of its own.
+A `db.tx()` of an app that calls several functions takes the locks of the
+second call after the locks of the first. Two such transactions that call
+the same functions in opposite orders can each wait for the other, as any
+two database transactions can, so an app that puts several calls in one
+`db.tx()` makes them in one order everywhere. One such transaction is
+tested: a `db.tx()` that calls `addAccounts` and then `addStandardChart`,
+in "11: addStandardChart at once with a posting, an import, addAccounts and
+callers that hold two of its codes". A statement typed into a database
+shell takes the locks of the triggers above in the order of its own rows.
 
 ## 12. Nothing changes in a closed period
 

@@ -21,7 +21,16 @@ import {
   StoredImport,
 } from "./models";
 import { derivePattern } from "./patterns";
-import { addAccounts, findAccount, findAccountById, listAccounts, openDay, post, reverse } from "./services";
+import {
+  addAccounts,
+  findAccount,
+  findAccountById,
+  listAccounts,
+  lockAccounts,
+  openDay,
+  post,
+  reverse,
+} from "./services";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -167,9 +176,41 @@ export function matchRule(description: string): Rule | undefined {
   `.first() ?? undefined;
 }
 
+/*
+ * Lets one database transaction at a time write the rules: takes a lock
+ * that is given back when the caller's database transaction ends. Every
+ * function here that adds or changes a rule calls it before the write, and
+ * after lockAccounts for the rule's account.
+ *
+ * A write of a rule locks its pattern until the database transaction ends.
+ * A rule that takes the pattern of a second rule, while the second takes
+ * the pattern of the first, holds its own pattern and asks for the other's:
+ * each waits for the other, and Postgres stops one with "deadlock
+ * detected". With this lock the second writer waits here, holding no
+ * pattern, until the first is done.
+ */
+function lockRules(): void {
+  db.query`select pg_advisory_xact_lock(hashtextextended('accountingLedger.rules', 0))`;
+}
+
 /* Saves a rule with no access check, for the functions here that already
-   made one. A pattern that is already a rule takes the new account. */
+   made one. A pattern that is already a rule takes the new account. The
+   rule's account is locked first and the rules second, the order every
+   writer of a rule takes them in. */
 function writeRule(rule: SavedRule): Rule {
+  checkedRule(rule);
+
+  return db.tx(() => {
+    lockAccounts([rule.accountId]);
+    lockRules();
+
+    return storeRule(rule);
+  });
+}
+
+/* The pattern and the kind of a rule to save. A rule with no pattern, or
+   with a kind that is not one of the two, is refused. */
+function checkedRule(rule: SavedRule): { pattern: string; kind: RuleKind } {
   const pattern = String(rule.pattern ?? "").trim();
   const kind = rule.kind ?? RuleKind.Contains;
 
@@ -180,6 +221,13 @@ function writeRule(rule: SavedRule): Rule {
   if (kind !== RuleKind.Contains && kind !== RuleKind.Exact) {
     throw new ValidationError("A rule matches a description that contains its pattern, or one that is its pattern.");
   }
+
+  return { pattern, kind };
+}
+
+/* Writes a rule. The caller has locked the rule's account and the rules. */
+function storeRule(rule: SavedRule): Rule {
+  const { pattern, kind } = checkedRule(rule);
 
   if (rule.id) {
     return db.query<Rule>`
@@ -234,18 +282,22 @@ export interface NewRule {
  * added. It makes no access check: it is not an `@rpc`, and the app calls
  * it from its own code.
  *
+ * The accounts of the rules are locked first, in the order of their codes
+ * (see lockAccounts), and the rules second (see lockRules), so one call at
+ * a time writes rules and a second call waits while it holds no pattern.
  * The rules are written in the order of their patterns, whatever order they
- * are given in. Each write locks its pattern until the database transaction
- * ends, so two calls at once that share patterns take those locks in the
- * same order and one waits for the other. Written in the order given, two
- * calls with the same patterns in opposite orders would each wait for the
- * other, and Postgres would stop one with "deadlock detected".
+ * are given in.
  *
  * @server
  */
 export function addRules(rules: NewRule[]): number {
   return db.tx(() => {
     const accounts = listAccounts();
+    const codes = new Set(rules.map((rule) => rule.code));
+
+    lockAccounts(accounts.filter((account) => codes.has(account.code)).map((account) => account.id));
+    lockRules();
+
     const taken = new Set(listRules().map((rule) => rule.pattern.toLowerCase()));
     const added: { key: string; rule: SavedRule }[] = [];
 
@@ -268,7 +320,7 @@ export function addRules(rules: NewRule[]): number {
     });
 
     for (const each of added) {
-      writeRule(each.rule);
+      storeRule(each.rule);
     }
 
     return added.length;
@@ -335,11 +387,36 @@ function checkImported(transaction: ImportedTransaction): Account {
   return cashAccount(transaction);
 }
 
-/* Stores a transaction and returns its row, or undefined when its source
-   and sourceId were imported before. */
-function store(transaction: ImportedTransaction): ImportRow | undefined {
+/* A transaction to import that was checked, with its cash account and the
+   rule that matches its description, if one does. */
+interface Checked {
+  transaction: ImportedTransaction;
+  cash: Account;
+  rule?: Rule;
+}
+
+/* Checks a transaction to import, and reads its cash account and the rule
+   that matches it. Nothing is written or locked. */
+function checked(transaction: ImportedTransaction): Checked {
   const cash = checkImported(transaction);
 
+  return { transaction, cash, rule: matchRule(transaction.description ?? "") };
+}
+
+/* Locks every account the imports will name, the cash accounts and the
+   accounts of the matching rules, in the order of their codes (see
+   lockAccounts), before the first import is stored. An import with a rule
+   names two accounts: its row is stored with its cash account, and its
+   entry is then posted to the rule's account. */
+function lockAccountsOf(imports: Checked[]): void {
+  if (imports.some((each) => each.rule)) {
+    lockAccounts(imports.flatMap((each) => [each.cash.id, each.rule?.accountId]));
+  }
+}
+
+/* Stores a transaction and returns its row, or undefined when its source
+   and sourceId were imported before. */
+function store(transaction: ImportedTransaction, cash: Account): ImportRow | undefined {
   const stored = db.query<{ id: string }>`
     insert into accountingLedger.imports (
       source,
@@ -587,28 +664,26 @@ function accountWithId(accounts: Account[], id: string | null | undefined): Acco
   return accounts.find((account) => account.id === id);
 }
 
-/* Stores a transaction and, when a saved rule matches its description,
-   posts it at once. Returns what happened and the stored row, which is
-   undefined for a duplicate. */
-function storeAndMatch(transaction: ImportedTransaction): { result: ImportResult; row?: ImportRow } {
-  return db.tx(() => {
-    const row = store(transaction);
+/* Stores a checked transaction and, when a saved rule matches its
+   description, posts it at once. Returns what happened and the stored row,
+   which is undefined for a duplicate. The caller has locked the accounts
+   (see lockAccountsOf), in one database transaction with this call. */
+function storeAndMatch(each: Checked): { result: ImportResult; row?: ImportRow } {
+  const row = store(each.transaction, each.cash);
 
-    if (!row) {
-      return { result: { status: ImportOutcome.Duplicate } };
-    }
+  if (!row) {
+    return { result: { status: ImportOutcome.Duplicate } };
+  }
 
-    const rule = matchRule(row.description);
-    const account = rule ? accountWithId(listAccounts(), rule.accountId) : undefined;
+  const account = each.rule ? accountWithId(listAccounts(), each.rule.accountId) : undefined;
 
-    if (!account) {
-      return { result: { status: ImportOutcome.Review, importId: row.id }, row };
-    }
+  if (!account) {
+    return { result: { status: ImportOutcome.Review, importId: row.id }, row };
+  }
 
-    const transactionId = postImport(row, account);
+  const transactionId = postImport(row, account);
 
-    return { result: { status: ImportOutcome.Posted, transactionId, importId: row.id }, row: undefined };
-  });
+  return { result: { status: ImportOutcome.Posted, transactionId, importId: row.id }, row: undefined };
 }
 
 /**
@@ -697,19 +772,35 @@ function classifyStored(row: StoredImport & { id: string }, accounts: Account[])
     }
   }
 
-  db.query`
-    update accountingLedger.imports
-    set
-      status = ${ImportStatus.Review}::accountingLedger.importStatus,
-      accountId = ${accountId},
-      confidence = ${confidence},
-      reason = ${reason},
-      newAccountCode = ${newAccount?.code ?? null},
-      newAccountName = ${newAccount?.name ?? null},
-      newAccountKind = ${newAccount?.kind ?? null}::accountingLedger.accountKind
-    where id = ${row.id}
-      and status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
-  `;
+  // The hook has answered, so no database transaction was open while it
+  // ran. The import is locked first, the suggested account second, and the
+  // import is written last: the order approve takes the two in.
+  db.tx(() => {
+    if (accountId !== null) {
+      db.query`
+        select id
+        from accountingLedger.imports
+        where id = ${row.id}
+        for update
+      `;
+
+      lockAccounts([accountId]);
+    }
+
+    db.query`
+      update accountingLedger.imports
+      set
+        status = ${ImportStatus.Review}::accountingLedger.importStatus,
+        accountId = ${accountId},
+        confidence = ${confidence},
+        reason = ${reason},
+        newAccountCode = ${newAccount?.code ?? null},
+        newAccountName = ${newAccount?.name ?? null},
+        newAccountKind = ${newAccount?.kind ?? null}::accountingLedger.accountKind
+      where id = ${row.id}
+        and status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
+    `;
+  });
 }
 
 /**
@@ -725,7 +816,13 @@ function classifyStored(row: StoredImport & { id: string }, accounts: Account[])
  * @server
  */
 export function importTransaction(transaction: ImportedTransaction): ImportResult {
-  const stored = storeAndMatch(transaction);
+  const stored = db.tx(() => {
+    const each = checked(transaction);
+
+    lockAccountsOf([each]);
+
+    return storeAndMatch(each);
+  });
 
   if (stored.row) {
     classifyStored(stored.row, listAccounts());
@@ -787,10 +884,17 @@ export function importTransactions(
   });
 
   const stored = db.tx(() => {
+    const imports: Checked[] = [];
     const results: { result: ImportResult; row?: ImportRow }[] = [];
 
+    for (const transaction of transactions) {
+      imports.push(checked(transaction));
+    }
+
+    lockAccountsOf(imports);
+
     for (const at of order) {
-      results[at] = storeAndMatch(transactions[at]);
+      results[at] = storeAndMatch(imports[at]);
     }
 
     return results;
@@ -1007,22 +1111,47 @@ function approve(importId: string, approval: Approval): Posted {
     }
 
     const account = approvedAccount(row, approval);
-    const transactionId = postImport(row, account);
 
-    if (isSuggestion(row, approval, account)) {
-      return { importId, transactionId };
-    }
+    // The two accounts of the entry are locked in the order of their codes
+    // before anything is written for either (see lockAccounts).
+    lockAccounts([row.cashAccountId, account.id]);
 
     // The person knows better than the suggestion, so the next import with
-    // this description goes straight to the account they picked.
-    const pattern = (approval.pattern ?? derivePattern(row.description)).trim();
+    // this description goes straight to the account they picked. The rule
+    // is written before the entry is posted: a writer of a rule takes the
+    // rules after its accounts and before anything else.
+    const pattern = isSuggestion(row, approval, account)
+      ? ""
+      : (approval.pattern ?? derivePattern(row.description)).trim();
 
-    if (pattern === "") {
+    const rule = pattern === "" ? undefined : writeRule({ pattern, accountId: account.id });
+    const transactionId = postImport(row, account);
+
+    if (!rule) {
       return { importId, transactionId };
     }
 
-    return { importId, transactionId, rule: writeRule({ pattern, accountId: account.id }) };
+    return { importId, transactionId, rule };
   });
+}
+
+/* Locks the imports of a list in the order of their ids, and then their
+   accounts in the order of their codes (see lockAccounts), before the first
+   of them is approved. Approved one after another with no lock first, two
+   calls that read the list in different orders would each hold an import
+   the other asks for. */
+function lockImports(ids: string[]): void {
+  const rows = db.query<{ cashAccountId: string; accountId: string | null }>`
+    select
+      cashAccountId,
+      accountId
+    from accountingLedger.imports
+    where id = any(${ids}::uuid[])
+    order by id
+    for update
+  `.all();
+
+  lockAccounts(rows.flatMap((row) => [row.cashAccountId, row.accountId]));
 }
 
 /**
@@ -1045,7 +1174,11 @@ export function approveImport(importId: string, approval: Approval = {}): Approv
    review and have a suggested account. One that proposes a new account, or
    has no suggestion, is left for a person to look at on its own. */
 function approveSuggested(rows: { id: string }[]): Approved[] {
-  return withReferences(db.tx(() => rows.map((row) => approve(row.id, {}))));
+  return withReferences(db.tx(() => {
+    lockImports(rows.map((row) => row.id));
+
+    return rows.map((row) => approve(row.id, {}));
+  }));
 }
 
 /**
