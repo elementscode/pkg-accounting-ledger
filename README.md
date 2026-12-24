@@ -275,23 +275,23 @@ earnings kept and opening balances.
 
 A parameter with no type below is a `string` or the type the row names.
 
-| Posting and accounts | Result |
-|---|---|
-| `post(posting: Posting): string` | Posts a transaction at once and returns its id. `Posting` is `{ postedOn, memo, lines, source?, sourceId? }` and a line is `{ code, debitCents, creditCents }`. Throws when debits and credits differ, and when the day is in a closed period. |
-| `reverse(transactionId, options?: { postedOn?, memo? }): string` | Posts the reversal and returns its id. A posted transaction is never changed or deleted. Reversing a second time returns the first reversal. |
-| `findPosting(source, sourceId): Transaction \| undefined` | The posted transaction that holds a source record now, or `undefined` when none was posted or it was reversed. A hook that voids a record passes its `id` to `reverse`. |
-| `repost(posting: Posting): string` | Posts a record whose amounts changed: reverses the transaction `findPosting` gives for the posting's `source` and `sourceId` and posts the new lines, in one database transaction, and returns the new id. The same day and lines again write nothing. `findPosting` and `effectsOfSource` find the new transaction by the same `sourceId`. |
-| `closeBooks(through): string`, `reopenBooks(through?): string \| null`, `closedThrough(): string \| null` | Close the books through a day, move that day back or open every period, and read the day. A reversal, a correction or an import dated in a closed period is dated the first open day. |
-| `addStandardChart(): number` | Adds the accounts of `STANDARD_CHART` whose codes the chart lacks and returns how many it added. An account whose code exists keeps its name and kind. It is for a script run with `elements run` or a test, which calls it in its body. `sample` calls it. An app's own chart is the migration of Setup. |
-| `addAccounts(accounts: NewAccount[]): void` | Adds accounts, each `{ code, name, kind }`, with a code of four digits. An account whose code exists takes the new name and kind. |
-| `listAccounts(): Account[]`, `findAccount(code): Account`, `findAccountById(id): Account` | Read the chart. An `Account` is `{ id, code, name, kind }`. The two finders throw when no account matches. |
-| `accountBalances(): AccountBalance[]`, `ledgerBalance(code, asOf): number` | Each account with its entry count and balance, and one account's balance at the end of a day. |
-| `findTransaction(reference): Transaction` | One transaction with its status. |
-| `journalEntries(range?: { from?, to? }): JournalLine[]` | The lines of the posted transactions of a period. |
-| `journal` | The `LiveTable<JournalLine>` the pages write drafts through. |
-| `verify(): VerifyReport` | Tests every rule of the books against the stored rows and writes nothing. The report has `ok` and a list of `checks`. |
-| `sample(options?: { months?, today? }): SampleCounts` | Posts the sample entries of Integration: `months` calendar months (12 when left out) up to `today`. Returns the counts `{ accounts, rules, transactions, pendingImports }`, each 0 on a second call. It posts no sale, payment, invoice or pay run, and throws `ForbiddenError` on a deploy machine. |
-| `journalWindow`, `journalTotals`, `latestTransactions`, `accountRegister`, `accountBalanceOnDays`, `firstEntryOn`, `postedSpan`, `incomeRows`, `balanceRows`, `cashRows` | The reads the package's pages make. |
+| Posting and accounts | Result | Access |
+|---|---|---|
+| `post(posting: Posting): string` | Posts a transaction at once and returns its id. `Posting` is `{ postedOn, memo, lines, source?, sourceId? }` and a line is `{ code, debitCents, creditCents }`. Throws when debits and credits differ, and when the day is in a closed period. | the caller authorizes |
+| `reverse(transactionId, options?: { postedOn?, memo? }): string` | Posts the reversal and returns its id. A posted transaction is never changed or deleted. Reversing a second time returns the first reversal. | the caller authorizes |
+| `findPosting(source, sourceId): Transaction \| undefined` | The posted transaction that holds a source record now, or `undefined` when none was posted or it was reversed. A hook that voids a record passes its `id` to `reverse`. | the caller authorizes |
+| `repost(posting: Posting): string` | Posts a record whose amounts changed: reverses the transaction `findPosting` gives for the posting's `source` and `sourceId` and posts the new lines, in one database transaction, and returns the new id. The same day and lines again write nothing. `findPosting` and `effectsOfSource` find the new transaction by the same `sourceId`. | the caller authorizes |
+| `closeBooks(through): string`, `reopenBooks(through?): string \| null`, `closedThrough(): string \| null` | Close the books through a day, move that day back or open every period, and read the day. A reversal, a correction or an import dated in a closed period is dated the first open day. | the caller authorizes |
+| `addStandardChart(): number` | Adds the accounts of `STANDARD_CHART` whose codes the chart lacks and returns how many it added. An account whose code exists keeps its name and kind. It is for a script run with `elements run` or a test, which calls it in its body. `sample` calls it. An app's own chart is the migration of Setup. | the caller authorizes |
+| `addAccounts(accounts: NewAccount[]): void` | Adds accounts, each `{ code, name, kind }`, with a code of four digits. An account whose code exists takes the new name and kind. | the caller authorizes |
+| `listAccounts(): Account[]`, `findAccount(code): Account`, `findAccountById(id): Account` | Read the chart. An `Account` is `{ id, code, name, kind }`. The two finders throw when no account matches. | the caller authorizes |
+| `accountBalances(): AccountBalance[]`, `ledgerBalance(code, asOf): number` | Each account with its entry count and balance, and one account's balance at the end of a day. | the caller authorizes |
+| `findTransaction(reference): Transaction` | One transaction with its status. | the caller authorizes |
+| `journalEntries(range?: { from?, to? }): JournalLine[]` | The lines of the posted transactions of a period. | the caller authorizes |
+| `journal` | The `LiveTable<JournalLine>` the pages write drafts through. | checks access itself |
+| `verify(): VerifyReport` | Tests every rule of the books against the stored rows and writes nothing. The report has `ok` and a list of `checks`. | the caller authorizes |
+| `sample(options?: { months?, today? }): SampleCounts` | Posts the sample entries of Integration: `months` calendar months (12 when left out) up to `today`. Returns the counts `{ accounts, rules, transactions, pendingImports }`, each 0 on a second call. It posts no sale, payment, invoice or pay run, and throws `ForbiddenError` on a deploy machine. | the caller authorizes |
+| `journalWindow`, `journalTotals`, `latestTransactions`, `accountRegister`, `accountBalanceOnDays`, `firstEntryOn`, `postedSpan`, `incomeRows`, `balanceRows`, `cashRows` | The reads the package's pages make. | the caller authorizes |
 
 A hook of another package calls a posting function with that package's
 record:
@@ -317,13 +317,13 @@ the `Transaction`:
 left out is 0, and a line of 0 cents is not posted. A function throws when a
 line would be negative, such as a fee larger than the payment.
 
-| Function | Debits | Credits |
-|---|---|---|
-| `postPayment(payment: PaymentPosting): Transaction` with `grossCents`, `feeCents?`, `taxCents?`, `shippingCents?`, `for?` | `processor`: gross less fee. `fees`: fee. | The account of `for`: gross less tax and shipping. `shipping`: shipping. `salesTax`: tax. |
-| `postRefund(refund: RefundPosting): Transaction` with `amountCents`, `feeRefundedCents?`, `taxCents?`, `shippingCents?`, `for?` | `refunds` when the call names one, or the account of `for`: amount less tax and shipping. `shipping`: shipping. `salesTax`: tax. | `processor`: amount less the fee refunded. `fees`: the fee refunded. |
-| `postPayout(payout: PayoutPosting): Transaction` with `amountCents`, `feeCents?` | `bank`: amount. `fees`: fee. | `processor`: amount plus fee. |
-| `postReceipt(receipt: ReceiptPosting): Transaction` with `amountCents` | `bank`: amount. | `receivable`: amount. |
-| `postInvoice(invoice: InvoicePosting): Transaction` with `amountCents`, `taxCents?` | `receivable`: amount. | `revenue`: amount less tax. `salesTax`: tax. |
+| Function | Debits | Credits | Access |
+|---|---|---|---|
+| `postPayment(payment: PaymentPosting): Transaction` with `grossCents`, `feeCents?`, `taxCents?`, `shippingCents?`, `for?` | `processor`: gross less fee. `fees`: fee. | The account of `for`: gross less tax and shipping. `shipping`: shipping. `salesTax`: tax. | the caller authorizes |
+| `postRefund(refund: RefundPosting): Transaction` with `amountCents`, `feeRefundedCents?`, `taxCents?`, `shippingCents?`, `for?` | `refunds` when the call names one, or the account of `for`: amount less tax and shipping. `shipping`: shipping. `salesTax`: tax. | `processor`: amount less the fee refunded. `fees`: the fee refunded. | the caller authorizes |
+| `postPayout(payout: PayoutPosting): Transaction` with `amountCents`, `feeCents?` | `bank`: amount. `fees`: fee. | `processor`: amount plus fee. | the caller authorizes |
+| `postReceipt(receipt: ReceiptPosting): Transaction` with `amountCents` | `bank`: amount. | `receivable`: amount. | the caller authorizes |
+| `postInvoice(invoice: InvoicePosting): Transaction` with `amountCents`, `taxCents?` | `receivable`: amount. | `revenue`: amount less tax. `salesTax`: tax. | the caller authorizes |
 
 `for` is a `PaymentFor`: `Revenue` (the default) credits `revenue`,
 `DeferredRevenue` credits `deferredRevenue`, and `Receivable` credits
@@ -351,53 +351,53 @@ different account of the same kind is posted to with no error.
 | `shipping` | none: a call with `shippingCents` names it | Revenue |
 | `refunds` | none: the account of `for` | Revenue |
 
-| Statements and cash | Result |
-|---|---|
-| `incomeStatement(range: DateRange): IncomeStatement` | Revenue, cost of sales, operating costs and net income of a period. A `DateRange` is `{ from: "2026-01-01", to: "2026-12-31" }`, both days counted. |
-| `balanceSheet(asOf: string): BalanceSheet` | Assets, liabilities and equity at the end of a day. Equity ends with the line "Net income to date" (`NET_INCOME_TO_DATE`). |
-| `cashFlow(range: DateRange): CashFlow` | The cash flow statement of a period by the indirect method. |
-| `statements(range?)`, `accountSums(range?)`, `accountSumsByMonth(range?)` | The three statements from one query, and the sums they are built from. |
-| `cashOn(day): number`, `cashOnDays(range?)`, `cashByMonth({ from, to })`, `cashAccounts()` | Cash at the end of a day, of each day, the cash in and out of each month, and the accounts that hold cash. |
-| `cashSources(range, back?)` | The sources and uses of cash, for `<CashSources>`. |
-| `unpostedImportCents(): number` | The sum of the imports that wait. |
+| Statements and cash | Result | Access |
+|---|---|---|
+| `incomeStatement(range: DateRange): IncomeStatement` | Revenue, cost of sales, operating costs and net income of a period. A `DateRange` is `{ from: "2026-01-01", to: "2026-12-31" }`, both days counted. | the caller authorizes |
+| `balanceSheet(asOf: string): BalanceSheet` | Assets, liabilities and equity at the end of a day. Equity ends with the line "Net income to date" (`NET_INCOME_TO_DATE`). | the caller authorizes |
+| `cashFlow(range: DateRange): CashFlow` | The cash flow statement of a period by the indirect method. | the caller authorizes |
+| `statements(range?)`, `accountSums(range?)`, `accountSumsByMonth(range?)` | The three statements from one query, and the sums they are built from. | the caller authorizes |
+| `cashOn(day): number`, `cashOnDays(range?)`, `cashByMonth({ from, to })`, `cashAccounts()` | Cash at the end of a day, of each day, the cash in and out of each month, and the accounts that hold cash. | the caller authorizes |
+| `cashSources(range, back?)` | The sources and uses of cash, for `<CashSources>`. | the caller authorizes |
+| `unpostedImportCents(): number` | The sum of the imports that wait. | the caller authorizes |
 
-| Equation | Result |
-|---|---|
-| `equationRows(query?: EquationQuery): EquationWindow` | One page of the accounting equation worksheet. The query is `{ from?, to?, account?, search?, page? }`. |
-| `equationTotals(asOf?): EquationAmounts` | The balance of each part of the equation at the end of a day. `equationDifferenceCents(amounts)` is 0 when assets equal liabilities plus equity. |
-| `effectsOfSource(source, sourceId): TransactionEffect[]` | The change the posted transaction of one source record made to each part of the equation, with the transaction that reverses it. |
-| `effectsOfSources(records: SourceRecord[]): TransactionEffect[]` | The same for several records, each `{ source, sourceId }`, oldest first. |
-| `effectOfTransaction(id): TransactionEffect`, `effectOfLines(accounts, lines)`, `netEffect(effects)` | The effect of one transaction, of lines a page holds, and the sum of several effects. |
+| Equation | Result | Access |
+|---|---|---|
+| `equationRows(query?: EquationQuery): EquationWindow` | One page of the accounting equation worksheet. The query is `{ from?, to?, account?, search?, page? }`. | the caller authorizes |
+| `equationTotals(asOf?): EquationAmounts` | The balance of each part of the equation at the end of a day. `equationDifferenceCents(amounts)` is 0 when assets equal liabilities plus equity. | the caller authorizes |
+| `effectsOfSource(source, sourceId): TransactionEffect[]` | The change the posted transaction of one source record made to each part of the equation, with the transaction that reverses it. | the caller authorizes |
+| `effectsOfSources(records: SourceRecord[]): TransactionEffect[]` | The same for several records, each `{ source, sourceId }`, oldest first. | the caller authorizes |
+| `effectOfTransaction(id): TransactionEffect`, `effectOfLines(accounts, lines)`, `netEffect(effects)` | The effect of one transaction, of lines a page holds, and the sum of several effects. | the caller authorizes |
 
-| Imports and rules | Result |
-|---|---|
-| `importTransaction(transaction: ImportedTransaction): ImportResult` | Imports `{ source, sourceId, postedOn, description, amountCents, cashAccountId? or cashAccountCode? }`. A negative amount is money that left the cash account. The result is `{ status: ImportOutcome, transactionId?, importId? }`. A source record imported before is `duplicate`. The rule with the longest matching pattern posts the entry at once, to an account other than the import's cash account. Any other import posts nothing until `approveImport`. |
-| `importTransactions(transactions, options?: { classify?: boolean }): ImportResult[]` | Imports several in one database transaction, then calls `classify` for each row no rule matched. With `{ classify: false }` those rows are stored as `pending`. |
-| `classifyPending(limit = 50): number` | Classifies up to `limit` pending rows and returns the count. A job calls it until it returns 0. |
-| `findImport(source, sourceId): ImportState \| undefined` | The import of a source record. |
-| `correctImport(source, sourceId, change: { postedOn?, description?, amountCents? }): ImportState` | Applies a change the bank reported. A posted import is reversed and posted again with the new amount. |
-| `withdrawImport(source, sourceId): ImportState` | Sets the status `withdrawn` and reverses the import's transaction when it was posted. |
-| `listPendingImports(limit?, offset?)`, `countPendingImports()`, `listPendingImportsPage(page?)` | The imports that wait, oldest first. |
-| `listRules()`, `listRulesPage(page?)`, `matchRule(description)`, `addRules(rules): number` | Read the rules, find the rule that matches a description, and add rules by account code. A `NewRule` is `{ pattern: "ACME HOSTING", code: "6000", kind?: RuleKind }`. |
-| `derivePattern(description): string` | The description with its dates, trailing reference numbers and card digits removed. |
+| Imports and rules | Result | Access |
+|---|---|---|
+| `importTransaction(transaction: ImportedTransaction): ImportResult` | Imports `{ source, sourceId, postedOn, description, amountCents, cashAccountId? or cashAccountCode? }`. A negative amount is money that left the cash account. The result is `{ status: ImportOutcome, transactionId?, importId? }`. A source record imported before is `duplicate`. The rule with the longest matching pattern posts the entry at once, to an account other than the import's cash account. Any other import posts nothing until `approveImport`. | the caller authorizes |
+| `importTransactions(transactions, options?: { classify?: boolean }): ImportResult[]` | Imports several in one database transaction, then calls `classify` for each row no rule matched. With `{ classify: false }` those rows are stored as `pending`. | the caller authorizes |
+| `classifyPending(limit = 50): number` | Classifies up to `limit` pending rows and returns the count. A job calls it until it returns 0. | the caller authorizes |
+| `findImport(source, sourceId): ImportState \| undefined` | The import of a source record. | the caller authorizes |
+| `correctImport(source, sourceId, change: { postedOn?, description?, amountCents? }): ImportState` | Applies a change the bank reported. A posted import is reversed and posted again with the new amount. | the caller authorizes |
+| `withdrawImport(source, sourceId): ImportState` | Sets the status `withdrawn` and reverses the import's transaction when it was posted. | the caller authorizes |
+| `listPendingImports(limit?, offset?)`, `countPendingImports()`, `listPendingImportsPage(page?)` | The imports that wait, oldest first. | the caller authorizes |
+| `listRules()`, `listRulesPage(page?)`, `matchRule(description)`, `addRules(rules): number` | Read the rules, find the rule that matches a description, and add rules by account code. A `NewRule` is `{ pattern: "ACME HOSTING", code: "6000", kind?: RuleKind }`. | the caller authorizes |
+| `derivePattern(description): string` | The description with its dates, trailing reference numbers and card digits removed. | reads no data |
 
-| `@rpc` function | Result |
-|---|---|
-| `createTransaction(postedOn?): string` | Starts a draft and returns its reference. |
-| `saveTransaction(transaction): void` | Saves a draft's date and memo. |
-| `postTransaction(transactionId): Transaction`, `discardTransaction(transactionId): void` | Post a draft whose lines balance, or delete a draft. |
-| `reverseTransaction(transactionId): string`, `reenterTransaction(transactionId): string` | Reverse a posted transaction and return the reversal's reference. The second also starts a draft with the same lines and returns the draft's reference. |
-| `journalPage`, `refreshEquation`, `journalExport(filter): string` | Read a page of the journal or of the equation worksheet again, and every posted line of a filter as CSV text. |
-| `saveAccount(account): Account`, `saveChart(accounts): Account[]` | Add or change one account, or save a chart in one call. A `SavedAccount` is `{ id?, code, name, kind }`. |
-| `approveImport(importId, approval?): Approved` | Posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`. The account is any but the import's cash account. An account that differs from the suggestion adds a rule for a pattern that has none, which also asks for `ManageRules`. |
-| `approveImports(importIds): Approved[]`, `approveAtOrAbove(confidence): Approved[]` | Post several imports to their suggested accounts. `confidence` is a number from 0 to 1. |
-| `saveRule(rule): Rule`, `deleteRule(id): void` | Add, change or delete a rule. A `SavedRule` is `{ id?, pattern, kind?, accountId }`. |
-| `closeBooksThrough(through)`, `reopenBooksThrough(through?)`, `checkBooks()` | The `@rpc` forms of `closeBooks`, `reopenBooks` and `verify`. |
+| `@rpc` function | Result | Access |
+|---|---|---|
+| `createTransaction(postedOn?): string` | Starts a draft and returns its reference. | checks access itself |
+| `saveTransaction(transaction): void` | Saves a draft's date and memo. | checks access itself |
+| `postTransaction(transactionId): Transaction`, `discardTransaction(transactionId): void` | Post a draft whose lines balance, or delete a draft. | checks access itself |
+| `reverseTransaction(transactionId): string`, `reenterTransaction(transactionId): string` | Reverse a posted transaction and return the reversal's reference. The second also starts a draft with the same lines and returns the draft's reference. | checks access itself |
+| `journalPage`, `refreshEquation`, `journalExport(filter): string` | Read a page of the journal or of the equation worksheet again, and every posted line of a filter as CSV text. | checks access itself |
+| `saveAccount(account): Account`, `saveChart(accounts): Account[]` | Add or change one account, or save a chart in one call. A `SavedAccount` is `{ id?, code, name, kind }`. | checks access itself |
+| `approveImport(importId, approval?): Approved` | Posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`. The account is any but the import's cash account. An account that differs from the suggestion adds a rule for a pattern that has none, which also asks for `ManageRules`. | checks access itself |
+| `approveImports(importIds): Approved[]`, `approveAtOrAbove(confidence): Approved[]` | Post several imports to their suggested accounts. `confidence` is a number from 0 to 1. | checks access itself |
+| `saveRule(rule): Rule`, `deleteRule(id): void` | Add, change or delete a rule. A `SavedRule` is `{ id?, pattern, kind?, accountId }`. | checks access itself |
+| `closeBooksThrough(through)`, `reopenBooksThrough(through?)`, `checkBooks()` | The `@rpc` forms of `closeBooks`, `reopenBooks` and `verify`. | checks access itself |
 
 ## Permissions
 
-A function with no `@rpc` build tag, such as `post` or `importTransactions`,
-does not call `authorize`. The app code that calls it decides who may.
+The Access column of API says who checks access for each function. Every
+page's `load` checks access itself.
 
 | `AccountingLedgerAction` | Functions that pass it to `authorize` |
 |---|---|
@@ -426,14 +426,14 @@ equity, `3900`.
 | `rules` | `pattern` (unique without regard to case), `kind`, `accountId` |
 | `imports` | `source` and `sourceId` (unique together), `postedOn`, `description`, `amountCents`, `cashAccountId`, `status`, `accountId`, `confidence`, `reason`, `newAccountCode`, `newAccountName`, `newAccountKind`, `transactionId` |
 
-## Enums
+## Values
 
-| Postgres type | TypeScript `enum` | Values |
+| Column | TypeScript `enum` | Values |
 |---|---|---|
-| `accountingLedger.accountKind` | `AccountKind` | `asset`, `liability`, `equity`, `income`, `cogs`, `expense` |
-| `accountingLedger.transactionStatus` | `TransactionStatus` | `draft`, `posted` |
-| `accountingLedger.ruleKind` | `RuleKind` | `contains`, `exact` |
-| `accountingLedger.importStatus` | `ImportStatus` | `pending`, `review`, `posted`, `withdrawn` |
+| `accounts.kind`, `imports.newAccountKind` | `AccountKind` | `asset`, `liability`, `equity`, `income`, `cogs`, `expense` |
+| `transactions.status` | `TransactionStatus` | `draft`, `posted` |
+| `rules.kind` | `RuleKind` | `contains`, `exact` |
+| `imports.status` | `ImportStatus` | `pending`, `review`, `posted`, `withdrawn` |
 | not a column | `ImportOutcome` | `posted`, `review`, `duplicate` |
 
 ## Tests
