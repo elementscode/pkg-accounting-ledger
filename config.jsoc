@@ -3,6 +3,9 @@
   description: "Double-entry bookkeeping for a business. It keeps the chart of accounts and journal entries, and shows the income statement, balance sheet and cash flow statement.",
   keywords: ["financial statements", "p&l", "profit and loss", "debits and credits", "finances", "gl"],
   version: "0.1.0",
+  engines: {
+    elements: ">=0.39.0-0",
+  },
 
   package: {
     peerDependencies: {
