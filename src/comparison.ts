@@ -1,5 +1,5 @@
 import { Account, Back, JournalLine } from "./models";
-import { wholeAccountingDollars } from "./money";
+import { accountingDollars, wholeAccountingDollars } from "./money";
 import {
   StatementRow,
   Statements,
@@ -284,7 +284,43 @@ export function cashComparison(
 
 /** The cash flow statement of each period of comparedPeriods, with a total. */
 export function cashComparisonOf(compared: ComparedPeriods, back?: Back): Comparison {
-  return lineUp(periodColumns(compared, (statements, range) => {
+  const columns = periodColumns(compared, (statements, range) => {
     return cashRows(statements.flow, range, back);
-  }));
+  });
+
+  return lineUp(withLinesAdded(columns));
+}
+
+/* The total column of a cash flow comparison, with each line the sum of
+   that line across the periods. A line is captioned by its direction in a
+   period: owners who paid in during one month and were paid in another
+   have a line for each. The statement of all the periods together nets the
+   two into one, so its lines are replaced by the sums, and every row of
+   the table adds up across. The subtotals are the same either way. */
+function withLinesAdded(columns: StatementColumn[]): StatementColumn[] {
+  const total = columns.at(-1);
+
+  if (!total || total.id !== TOTAL) {
+    return columns;
+  }
+
+  const periods = columns.slice(0, -1);
+  const sums = new Map<string, StatementRow>();
+
+  for (const row of periods.flatMap((column) => column.rows)) {
+    if (row.level !== "line") {
+      continue;
+    }
+
+    const whole = total.rows.find((each) => each.id === row.id);
+    const soFar = sums.get(row.id) ?? { ...row, cents: 0, query: whole?.query ?? "" };
+
+    soFar.cents += row.cents;
+    soFar.amount = accountingDollars(soFar.cents);
+    sums.set(row.id, soFar);
+  }
+
+  const kept = total.rows.filter((row) => row.level !== "line");
+
+  return [...periods, { ...total, rows: [...kept, ...sums.values()] }];
 }

@@ -244,6 +244,29 @@ function asSourceOfCash(rows: StatementAmount[], prefix: string): StatementAmoun
 }
 
 /**
+ * An equity account whose code is 3900 or above holds earnings the company
+ * kept, such as Retained Earnings, or the balances its books opened with.
+ * An equity account below 3900 holds what owners paid in and took out:
+ * stock, capital, draws and distributions.
+ */
+export function isEarningsAccount(account: Account): boolean {
+  return account.kind === AccountKind.Equity && account.code >= "3900";
+}
+
+/* What owners paid in is cash from issuing stock or capital, and what they
+   took out is cash paid to them. The caption follows the direction, so a
+   distribution never reads as money received. */
+function withOwners(rows: StatementAmount[]): StatementAmount[] {
+  return rows.map((row) => {
+    if (row.cents < 0) {
+      return { ...row, label: `Payments to owners, ${row.label}` };
+    }
+
+    return { ...row, label: `Proceeds from ${row.label}` };
+  });
+}
+
+/**
  * The cash flow of a period, from the lines dated in it. Summed over only
  * those lines, the balance of an account is its change over the period.
  * openingCashCents is the cash held when the period began.
@@ -273,7 +296,16 @@ export function cashFlowFrom(
 
   const owedByUs = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Liability);
   const longTerm = amounts(accounts, byAccount, isLongTermAsset);
-  const fromOwners = amounts(accounts, byAccount, (account) => account.kind === AccountKind.Equity);
+
+  const fromOwners = amounts(accounts, byAccount, (account) => {
+    return account.kind === AccountKind.Equity && !isEarningsAccount(account);
+  });
+
+  // An entry posted straight to an earnings account is not income of the
+  // period: it is an opening balance or a correction of an earlier period.
+  // Net income is worked out from income and costs alone, so the entry is
+  // counted once, here, under its own caption.
+  const toEarnings = amounts(accounts, byAccount, isEarningsAccount);
 
   const adjustments = [
     ...asUseOfCash(owedToUs, "Change in"),
@@ -281,7 +313,7 @@ export function cashFlowFrom(
   ];
 
   const investing = asUseOfCash(longTerm, "Purchase of");
-  const financing = asSourceOfCash(fromOwners, "Invested as");
+  const financing = [...withOwners(fromOwners), ...asSourceOfCash(toEarnings, "Adjustment to")];
   const operatingCents = netIncomeCents + total(adjustments);
   const netChangeCents = operatingCents + total(investing) + total(financing);
 

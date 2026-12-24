@@ -254,7 +254,12 @@ A day is a calendar day written `"2026-12-14"`. An amount is an integer
 count of cents. An id is a UUID, and a reference is `TX-0001`. Balances,
 statements and pages count posted transactions only. Cash is the posted
 balance of the asset accounts whose code is below `1100`, and an asset
-whose code is `1500` or above is a long-term asset.
+whose code is `1500` or above is a long-term asset. An equity account
+whose code is below `3900` holds what owners paid in and took out, which
+the cash flow statement lists under Financing as `Proceeds from Preferred
+Stock` or `Payments to owners, Member Distributions`. An equity account
+from `3900` holds earnings kept and opening balances, and an entry posted
+to one is listed as `Adjustment to Retained Earnings`.
 
 | Posting and accounts | What it does |
 |---|---|
