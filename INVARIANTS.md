@@ -113,11 +113,18 @@ when two requests post it at the same moment.
   `transactionsSourcePair`.
 - Code: `post` inserts with `on conflict (source, sourceId) do nothing`, so
   the second of two requests waits for the first to commit and then reads
-  its transaction.
+  its transaction. `postPayment`, `postRefund`, `postPayout`, `postReceipt`
+  and `postInvoice` read the accounts of their lines and then write only
+  through `post`, and refuse a call with no source or no sourceId.
 - Tests: `integrity.test.ts` "5: a source and sourceId are stored once".
   `concurrency.test.ts` "5, 11: eight requests posting one source at once
-  write one transaction, and each gets its id". The randomized test.
-  `verify()`: `sources`.
+  write one transaction, and each gets its id", "5, 11: eight reports of
+  one payment at once post one transaction, and each gets it" and "5, 11: a
+  payment, its refund and a payout each reported eight times at once post
+  three transactions". `postings.test.ts` "the same source reported twice
+  posts once and returns the first transaction". The randomized test, which
+  posts through `post` and through the five functions. `verify()`:
+  `sources`.
 
 ## 6. An import posts once, and its status agrees with its transaction
 

@@ -208,6 +208,63 @@ A parameter with no type below is a `string` or the type the row names.
 | `verify(): VerifyReport` | Tests every rule of the books against the stored rows and writes nothing. The report has `ok` and a list of `checks`. |
 | `journalWindow`, `journalTotals`, `latestTransactions`, `accountRegister`, `accountBalanceOnDays`, `firstEntryOn`, `postedSpan`, `incomeRows`, `balanceRows`, `cashRows` | The reads the package's pages make. |
 
+Five functions post the journal entry of a payment, a refund, a payout, a
+receipt and an invoice. A hook of another package calls one with that
+package's record:
+
+```ts setup/packages.ts
+onPaid: (payment) => {
+  ledger.postPayment({
+    source: "billing.payment",
+    sourceId: payment.id,
+    postedOn: payment.occurredAt.toISOString().slice(0, 10),
+    memo: payment.description ?? "Payment",
+    grossCents: payment.grossCents,
+    feeCents: payment.feeCents,
+    taxCents: payment.taxCents,
+  });
+},
+```
+
+Each function takes `{ source, sourceId, postedOn, memo, accounts? }` with
+the amounts its row names, in cents. Each posts through `post`, so the same
+`source` and `sourceId` post once, and returns the `Transaction`:
+`{ id, reference, postedOn, memo, status, reverses, reversedBy }`. An amount
+left out is 0, and a line of 0 cents is not posted. A function throws when a
+line would be negative, such as a fee larger than the payment.
+
+| Function | Debits | Credits |
+|---|---|---|
+| `postPayment(payment: PaymentPosting): Transaction` with `grossCents`, `feeCents?`, `taxCents?`, `shippingCents?`, `for?` | `processor`: gross less fee. `fees`: fee. | The account of `for`: gross less tax and shipping. `shipping`: shipping. `salesTax`: tax. |
+| `postRefund(refund: RefundPosting): Transaction` with `amountCents`, `feeRefundedCents?`, `taxCents?`, `shippingCents?`, `for?` | `refunds` when the call names one, or the account of `for`: amount less tax and shipping. `shipping`: shipping. `salesTax`: tax. | `processor`: amount less the fee refunded. `fees`: the fee refunded. |
+| `postPayout(payout: PayoutPosting): Transaction` with `amountCents`, `feeCents?` | `bank`: amount. `fees`: fee. | `processor`: amount plus fee. |
+| `postReceipt(receipt: ReceiptPosting): Transaction` with `amountCents` | `bank`: amount. | `receivable`: amount. |
+| `postInvoice(invoice: InvoicePosting): Transaction` with `amountCents`, `taxCents?` | `receivable`: amount. | `revenue`: amount less tax. `salesTax`: tax. |
+
+`for` is a `PaymentFor`: `Revenue` (the default) credits `revenue`,
+`DeferredRevenue` credits `deferredRevenue`, and `Receivable` credits
+`receivable`. A refund takes the `for` of its payment. `reverse` with the
+`id` of an invoice's transaction voids the invoice.
+
+A name in the Debits and Credits columns is a member of `accounts`, a
+`PostingAccounts`. A call names an account by its code or its id, such as
+`accounts: { bank: "1090" }`. A member left out is the account with the code
+below, which is `POSTING_ACCOUNTS`. A function throws when the chart has no
+such account, or the account is of another kind, and the error names the
+member. No function adds an account.
+
+| `accounts` member | Code when left out | Kind of account |
+|---|---|---|
+| `bank` | `1010` | Asset |
+| `processor` | `1050` | Asset |
+| `receivable` | `1100` | Asset |
+| `salesTax` | `2200` | Liability |
+| `deferredRevenue` | `2300` | Liability |
+| `revenue` | `4000` | Revenue |
+| `fees` | `5100` | Cost of sales or operating cost |
+| `shipping` | none: a call with `shippingCents` names it | Revenue |
+| `refunds` | none: the account of `for` | Revenue |
+
 | Statements and cash | Result |
 |---|---|
 | `incomeStatement(range: DateRange): IncomeStatement` | Revenue, cost of sales, operating costs and net income of a period. A `DateRange` is `{ from: "2026-01-01", to: "2026-12-31" }`, both days counted. |

@@ -36,6 +36,57 @@ test("the readme's posting writes one transaction, and a second post of the same
   equal(ledger.ledgerBalance("1100", "2026-12-14"), 45000);
 });
 
+/* A payment as a billing package reports one to its onPaid hook. */
+interface PaidPayment {
+  id: string;
+  occurredAt: Date;
+  description: string | null;
+  grossCents: number;
+  feeCents: number;
+  taxCents: number;
+}
+
+/*
+ * The README's example of a hook that posts a payment, as the README
+ * prints it.
+ */
+const HOOKS = {
+  onPaid: (payment: PaidPayment) => {
+    ledger.postPayment({
+      source: "billing.payment",
+      sourceId: payment.id,
+      postedOn: payment.occurredAt.toISOString().slice(0, 10),
+      memo: payment.description ?? "Payment",
+      grossCents: payment.grossCents,
+      feeCents: payment.feeCents,
+      taxCents: payment.taxCents,
+    });
+  },
+};
+
+test("the readme's payment hook posts the payment once", async () => {
+  seedChart();
+  ledger.addAccounts([{ code: "2200", name: "Sales Tax Payable", kind: ledger.AccountKind.Liability }]);
+
+  const payment = {
+    id: "readme-payment-1",
+    occurredAt: new Date("2026-12-14T15:00:00Z"),
+    description: null,
+    grossCents: 10800,
+    feeCents: 343,
+    taxCents: 800,
+  };
+
+  await HOOKS.onPaid(payment);
+  await HOOKS.onPaid(payment);
+
+  equal(ledger.ledgerBalance("1050", "2026-12-14"), 10457);
+  equal(ledger.ledgerBalance("5100", "2026-12-14"), 343);
+  equal(ledger.ledgerBalance("4000", "2026-12-14"), 10000);
+  equal(ledger.ledgerBalance("2200", "2026-12-14"), 800);
+  equal(ledger.effectsOfSource("billing.payment", "readme-payment-1").length, 1);
+});
+
 /*
  * The README's three pages that work by themselves, written in
  * src/test-wrapper.ehtml as an app writes them, with null for each link to
