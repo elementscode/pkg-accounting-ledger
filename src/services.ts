@@ -1220,6 +1220,21 @@ function updateLine(line: JournalLine): JournalLine {
 
     refusePosted(stored.transactionId);
 
+    // The transaction is written before the entry. The write of an entry
+    // takes a share lock on its transaction, in the database's guardEntry
+    // trigger. With the entry written first, two edits of two lines of one
+    // draft would each hold that share lock and each wait for the other to
+    // give it up before writing the transaction, and Postgres would stop
+    // one with "deadlock detected". Written first, the transaction is
+    // locked by one edit, and the other waits for it.
+    db.query`
+      update accountingLedger.transactions
+      set
+        postedOn = ${toDay(line.postedOn)}::date,
+        memo = ${line.memo ?? ""}
+      where id = ${stored.transactionId}
+    `;
+
     db.query`
       update accountingLedger.entries
       set
@@ -1227,14 +1242,6 @@ function updateLine(line: JournalLine): JournalLine {
         debitCents = ${sides.debitCents},
         creditCents = ${sides.creditCents}
       where id = ${line.id}
-    `;
-
-    db.query`
-      update accountingLedger.transactions
-      set
-        postedOn = ${toDay(line.postedOn)}::date,
-        memo = ${line.memo ?? ""}
-      where id = ${stored.transactionId}
     `;
 
     return readLine(line.id);

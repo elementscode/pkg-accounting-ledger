@@ -404,6 +404,50 @@ test("concurrency", () => {
     purge();
   });
 
+  test("3: edits of two lines of one draft at once all commit", async () => {
+    setUp();
+
+    const draft = findTransaction(createTransaction(DAY));
+    const view = journal.view({ transactionId: draft.id });
+
+    saveTransaction({ ...draft, memo: "race two lines" });
+
+    const line = (code: string, debitCents: number, creditCents: number): Partial<JournalLine> => ({
+      id: crypto.randomUUID(),
+      transactionId: draft.id,
+      reference: draft.reference,
+      postedOn: DAY,
+      memo: "race two lines",
+      status: TransactionStatus.Draft,
+      accountId: idOf(code),
+      debitCents,
+      creditCents,
+      createdAt: new Date(),
+    });
+
+    const debit = view.insert(line(FIRST, 4000, 0));
+    const credit = view.insert(line(SECOND, 0, 4000));
+
+    // An edit of a line writes the line and its transaction. Each write of
+    // a line takes a share lock on the transaction. With the line written
+    // first, two edits each hold that share lock and each wait for the
+    // other to give it up before writing the transaction, and Postgres
+    // stops one of them with "deadlock detected".
+    const outcomes = await race(Array.from({ length: RACERS }, (unused, at) => {
+      return async () => {
+        if (at % 2 === 0) {
+          return view.update({ ...debit, debitCents: 4000 + at }).id;
+        }
+
+        return view.update({ ...credit, creditCents: 4000 + at }).id;
+      };
+    }));
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(findTransaction(draft.reference).status, TransactionStatus.Draft);
+    purge();
+  });
+
   test("12: a close of the books waits for a posting that is under way, and the posting is in the closed period before it closes", async () => {
     setUp();
 
