@@ -418,7 +418,7 @@ function waitingCount(waiting: number): string {
               </TableCell>
               <TableCell align="end">
                 <Button
-                  variant="primary"
+                  variant="outline"
                   size="sm"
                   class="accounting-ledger-review-approve"
                   disabled={row.done}
