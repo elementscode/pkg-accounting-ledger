@@ -3,7 +3,8 @@
 import { test, assert, equal, db } from "@elements/app";
 import { configure } from "./configure";
 import { addRules, approveImport, importTransaction, importTransactions, saveRule } from "./imports";
-import { AccountKind, ImportOutcome, JournalLine, TransactionStatus } from "./models";
+import { AccountKind, ImportOutcome, JournalLine, PaymentFor, TransactionStatus } from "./models";
+import { postPayment, postPayout, postRefund } from "./postings";
 import {
   addAccounts,
   closeBooks,
@@ -51,6 +52,10 @@ const RULE_PATTERNS = ["race-rule-a", "race-rule-b", "race-rule-c", "race-rule-d
 
 /* The sourceIds of the bank rows that racers import in opposite orders. */
 const BATCH_IDS = ["batch-1", "batch-2", "batch-3", "batch-4", "batch-5", "batch-6"];
+
+/* The accounts of the money postings in this file: the first account is the
+   processor's balance, and the second is the receivable and the bank. */
+const HELD = { processor: FIRST, receivable: SECOND, bank: SECOND };
 
 const DAY = "2020-01-15";
 
@@ -800,6 +805,160 @@ test("concurrency", () => {
     assert(String(entries.error).includes("cannot be truncated"), `got ${entries.error}`);
     equal(postedWith("race truncate"), 1);
     equal(firstBalance(), 100);
+    booksHold();
+    purge();
+  });
+
+  test("5, 11: eight reports of one payment at once post one transaction, and each gets it", async () => {
+    setUp();
+
+    const racers = Array.from({ length: RACERS }, (unused, at) => {
+      return async () => postPayment({
+        source: "race",
+        sourceId: "payment-1",
+        postedOn: DAY,
+        memo: "race payment",
+        grossCents: 5000 + at,
+        for: PaymentFor.Receivable,
+        accounts: HELD,
+      });
+    });
+
+    const outcomes = await race(racers);
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(new Set(outcomes.map((outcome) => outcome.value?.id)).size, 1);
+    equal(new Set(outcomes.map((outcome) => outcome.value?.reference)).size, 1);
+    equal(postedWith("race payment"), 1);
+    assert(firstBalance() >= 5000 && firstBalance() < 5000 + RACERS, `the balance is ${firstBalance()}`);
+    booksHold();
+    purge();
+  });
+
+  test("5, 11: a payment, its refund and a payout each reported eight times at once post three transactions", async () => {
+    setUp();
+
+    const event = { source: "race", postedOn: DAY, accounts: HELD };
+
+    // The three events take turns, so reports of different events and
+    // reports of the same event start beside each other.
+    const racers = Array.from({ length: RACERS * 3 }, (unused, at) => {
+      return async () => {
+        switch (at % 3) {
+          case 0:
+            return postPayment({
+              ...event,
+              sourceId: "held-payment",
+              memo: "race held payment",
+              grossCents: 9000,
+              for: PaymentFor.Receivable,
+            });
+
+          case 1:
+            return postRefund({
+              ...event,
+              sourceId: "held-refund",
+              memo: "race held refund",
+              amountCents: 2500,
+              for: PaymentFor.Receivable,
+            });
+
+          default:
+            return postPayout({ ...event, sourceId: "held-payout", memo: "race held payout", amountCents: 4000 });
+        }
+      };
+    });
+
+    const outcomes = await race(racers);
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(new Set(outcomes.map((outcome) => outcome.value?.id)).size, 3);
+    equal(postedWith("race held payment"), 1);
+    equal(postedWith("race held refund"), 1);
+    equal(postedWith("race held payout"), 1);
+
+    // What the processor holds: the payment, less the refund and the payout.
+    equal(firstBalance(), 9000 - 2500 - 4000);
+    booksHold();
+    purge();
+  });
+
+  test("11: many different payments and refunds at once all commit, and the processor's account holds their sum", async () => {
+    setUp();
+
+    const racers = Array.from({ length: RACERS * 3 }, (unused, at) => {
+      return async () => {
+        if (at % 4 === 3) {
+          return postRefund({
+            source: "race",
+            sourceId: `spread-refund-${at}`,
+            postedOn: DAY,
+            memo: "race spread",
+            amountCents: 50 + at,
+            for: PaymentFor.Receivable,
+            accounts: HELD,
+          });
+        }
+
+        return postPayment({
+          source: "race",
+          sourceId: `spread-payment-${at}`,
+          postedOn: DAY,
+          memo: "race spread",
+          grossCents: 1000 + at,
+          for: PaymentFor.Receivable,
+          accounts: HELD,
+        });
+      };
+    });
+
+    const outcomes = await race(racers);
+
+    const held = Array.from({ length: RACERS * 3 }, (unused, at) => {
+      return at % 4 === 3 ? -(50 + at) : 1000 + at;
+    }).reduce((sum, cents) => sum + cents, 0);
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(postedWith("race spread"), RACERS * 3);
+    equal(firstBalance(), held);
+    booksHold();
+    purge();
+  });
+
+  test("10: a throw after a payment is posted, inside the caller's database transaction, leaves nothing", async () => {
+    setUp();
+
+    const outcome = await outcomeOf(() => db.tx(() => {
+      postPayment({
+        source: "race",
+        sourceId: "undone-payment",
+        postedOn: DAY,
+        memo: "race undone payment",
+        grossCents: 700,
+        for: PaymentFor.Receivable,
+        accounts: HELD,
+      });
+
+      throw new Error("the app's hook threw");
+    }));
+
+    equal(outcome.error?.message, "the app's hook threw");
+    equal(postedWith("race undone payment"), 0);
+    equal(firstBalance(), 0);
+
+    // The same payment reported again posts, as the first report left no row.
+    postPayment({
+      source: "race",
+      sourceId: "undone-payment",
+      postedOn: DAY,
+      memo: "race undone payment",
+      grossCents: 700,
+      for: PaymentFor.Receivable,
+      accounts: HELD,
+    });
+
+    equal(postedWith("race undone payment"), 1);
+    equal(firstBalance(), 700);
     booksHold();
     purge();
   });

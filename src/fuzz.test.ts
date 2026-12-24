@@ -2,7 +2,18 @@
 
 import { checkoutDb, test, equal, db } from "@elements/app";
 import { approveImport, correctImport, importTransaction, saveRule, withdrawImport } from "./imports";
-import { AccountKind, ImportOutcome, JournalLine, PostedLine, TransactionStatus } from "./models";
+import {
+  AccountKind,
+  ImportOutcome,
+  JournalLine,
+  MoneyPosting,
+  PaymentFor,
+  PostedLine,
+  PostingAccounts,
+  Transaction,
+  TransactionStatus,
+} from "./models";
+import { postInvoice, postPayment, postPayout, postReceipt, postRefund } from "./postings";
 import { balanceSheet, cashFlow, incomeStatement } from "./reports";
 import {
   accountBalances,
@@ -23,7 +34,8 @@ import { verify } from "./verify";
 /*
  * The randomized test. It makes up thousands of operations from a seed:
  * postings that balance and postings that must be refused, the same source
- * posted twice, drafts and their edits, reversals, imports with rules and
+ * posted twice, payments, refunds, payouts, receipts and invoices through
+ * the function for each, drafts and their edits, reversals, imports with rules and
  * approvals, closing and reopening the books, plain SQL that tries to change
  * a posted row, and an app hook that throws part of the way through. Each
  * operation runs against the real ledger through the package's functions
@@ -273,6 +285,197 @@ async function postSomething(episode: Episode): Promise<void> {
   if (sourceId !== "") {
     episode.sources.set(sourceId, id);
   }
+}
+
+/* The account of the chart each role of a money posting uses here. */
+const ROLES = {
+  bank: "1010",
+  processor: "1050",
+  receivable: "1200",
+  salesTax: "2100",
+  deferredRevenue: "2000",
+  revenue: "4000",
+  shipping: "4100",
+  refunds: "4100",
+  fees: "5000",
+};
+
+type Role = keyof typeof ROLES;
+
+/* The role a payment credits and its refund debits. */
+const PAID_FOR: [PaymentFor, Role][] = [
+  [PaymentFor.Revenue, "revenue"],
+  [PaymentFor.DeferredRevenue, "deferredRevenue"],
+  [PaymentFor.Receivable, "receivable"],
+];
+
+/* The amounts of one money event. Each function takes the ones it has. */
+interface MoneyAmounts {
+  cents: number;
+  feeCents: number;
+  taxCents: number;
+  shippingCents: number;
+  paidFor: PaymentFor;
+}
+
+/* Calls the package's function for one kind of money event. */
+function callMoneyEvent(which: number, event: MoneyPosting, amounts: MoneyAmounts): Transaction {
+  const { cents, feeCents, taxCents, shippingCents, paidFor } = amounts;
+
+  switch (which) {
+    case 0:
+      return postPayment({ ...event, grossCents: cents, feeCents, taxCents, shippingCents, for: paidFor });
+
+    case 1:
+      return postRefund({
+        ...event,
+        amountCents: cents,
+        feeRefundedCents: feeCents,
+        taxCents,
+        shippingCents,
+        for: paidFor,
+      });
+
+    case 2:
+      return postPayout({ ...event, amountCents: cents, feeCents });
+
+    case 3:
+      return postReceipt({ ...event, amountCents: cents });
+
+    default:
+      return postInvoice({ ...event, amountCents: cents, taxCents });
+  }
+}
+
+/* Posts a payment, a refund, a payout, a receipt or an invoice through the
+   function for it, with a source that may have been posted before. The
+   entry the model gets is written out here, line by line, and not taken
+   from the package. Some calls must be refused: a fee larger than the
+   amount, a processor account that does not exist, and one of the wrong
+   kind. */
+async function postMoneyEvent(episode: Episode): Promise<void> {
+  const { model, random } = episode;
+  const postedOn = episode.day();
+  const sourceId = `m${random.below(60)}`;
+  const first = episode.sources.get(sourceId);
+  const fault = random.below(12);
+  const cents = random.between(1, 400000);
+  const feeCents = fault === 0 ? cents + random.between(1, 50) : random.chance(0.6) ? random.between(0, Math.round(cents * 0.04)) : 0;
+  const taxCents = random.chance(0.5) ? random.between(0, Math.floor(cents / 10)) : 0;
+  const shippingCents = random.chance(0.4) ? random.between(0, Math.floor(cents / 5)) : 0;
+  const [paidFor, paidRole] = random.pick(PAID_FOR);
+  const apart = random.chance(0.3);
+  const which = random.below(5);
+
+  const accounts: PostingAccounts = { ...ROLES, refunds: apart ? ROLES.refunds : undefined };
+
+  if (fault === 1) {
+    accounts.processor = "0000";
+  }
+
+  if (fault === 2) {
+    accounts.processor = "4000";
+  }
+
+  const event = { source: "fuzz", sourceId, postedOn, memo: "fuzz money", accounts };
+  let lines: [Role, number, number][] = [];
+  const amounts = { cents, feeCents, taxCents, shippingCents, paidFor };
+
+  switch (which) {
+    case 0:
+      lines = [
+        ["processor", cents - feeCents, 0],
+        ["fees", feeCents, 0],
+        [paidRole, 0, cents - taxCents - shippingCents],
+        ["shipping", 0, shippingCents],
+        ["salesTax", 0, taxCents],
+      ];
+
+      break;
+
+    case 1:
+      lines = [
+        [apart ? "refunds" : paidRole, cents - taxCents - shippingCents, 0],
+        ["shipping", shippingCents, 0],
+        ["salesTax", taxCents, 0],
+        ["processor", 0, cents - feeCents],
+        ["fees", 0, feeCents],
+      ];
+
+      break;
+
+    case 2:
+      lines = [
+        ["bank", cents, 0],
+        ["fees", feeCents, 0],
+        ["processor", 0, cents + feeCents],
+      ];
+
+      break;
+
+    case 3:
+      lines = [
+        ["bank", cents, 0],
+        ["receivable", 0, cents],
+      ];
+
+      break;
+
+    default:
+      lines = [
+        ["receivable", cents, 0],
+        ["revenue", 0, cents - taxCents],
+        ["salesTax", 0, taxCents],
+      ];
+
+      break;
+  }
+
+  // A line with no amount is not posted, and its account is not looked up.
+  const used = lines.filter(([, debitCents, creditCents]) => !(debitCents === 0 && creditCents === 0));
+
+  const entries: ModelEntry[] = used.map(([role, debitCents, creditCents]) => {
+    return { code: accounts[role] ?? ROLES[role], debitCents, creditCents };
+  });
+
+  const wrongKind = fault === 2 && used.some(([role]) => role === "processor");
+  const why = model.refusal(postedOn, entries);
+
+  episode.what = `money event ${which} ${JSON.stringify(entries)} on ${postedOn} source "${sourceId}" ` +
+    `(model: ${wrongKind ? "wrong kind" : why || "accepts"})`;
+
+  let id = "";
+  let reference = "";
+
+  const refused = await refusal(() => {
+    ({ id, reference } = callMoneyEvent(which, event, amounts));
+  });
+
+  if (wrongKind) {
+    episode.must(refused !== null, "a processor account that is revenue was accepted");
+
+    return;
+  }
+
+  // A source posted before returns its first transaction, unless the
+  // accounts or the lines are refused before the source is looked up.
+  if (first !== undefined && (why === "" || why === "closed")) {
+    episode.must(refused === null, `a source posted before was refused: ${refused}`);
+    episode.same(id, first, "a source posted twice gave another transaction");
+
+    return;
+  }
+
+  if (why !== "") {
+    episode.must(refused !== null, "a money event the model refuses was accepted");
+
+    return;
+  }
+
+  episode.must(refused === null, `a money event the model accepts was refused: ${refused}`);
+  episode.must(/^TX-\d+$/.test(reference), `the returned reference is "${reference}"`);
+  model.post(id, postedOn, entries);
+  episode.sources.set(sourceId, id);
 }
 
 /* A journal line of a draft, as the journal page sends it. */
@@ -968,7 +1171,8 @@ function compareStatements(episode: Episode, withVerify: boolean): void {
 
 /* The operations and how often each is picked, out of 100. */
 const OPERATIONS_BY_WEIGHT: [number, (episode: Episode) => Promise<void>][] = [
-  [30, postSomething],
+  [20, postSomething],
+  [10, postMoneyEvent],
   [16, writeDraft],
   [8, reverseSomething],
   [12, importSomething],
