@@ -86,7 +86,7 @@ function sumsAround(range: DateRange): { before: AccountSums; during: AccountSum
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     join accountingLedger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn <= ${range.to}::date
     group by a.id
     order by
@@ -133,7 +133,7 @@ export function accountSums(range: Partial<DateRange> = {}): AccountSums {
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     join accountingLedger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
     group by a.id
@@ -167,7 +167,7 @@ export function accountSumsByMonth(range: Partial<DateRange> = {}): MonthOfSums[
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     join accountingLedger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
     group by
@@ -262,7 +262,7 @@ export function postedSpan(): PostedSpan {
       max(postedOn)::text as lastDay,
       count(*)::int as transactions
     from accountingLedger.transactions
-    where status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where status = ${TransactionStatus.Posted}
   `.firstOrThrow();
 
   if (found.firstDay === null || found.lastDay === null) {
@@ -279,7 +279,7 @@ function netBefore(accountIds: string[], day: string): number {
     select coalesce(sum(e.debitCents - e.creditCents), 0)::float8 as netCents
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn < ${day}::date
       and e.accountId = any(${accountIds}::uuid[])
   `.firstOrThrow().netCents;
@@ -321,7 +321,7 @@ export function cashOnDays(range: Partial<DateRange> = {}): CashOnDay[] {
       coalesce(sum(e.debitCents - e.creditCents) filter (where e.accountId = any(${cash}::uuid[])), 0)::float8 as netCents
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
     group by t.postedOn
@@ -358,7 +358,7 @@ export function cashSources(range: DateRange | undefined, back?: Back): SourcesA
       coalesce(sum(e.debitCents - e.creditCents) filter (where e.debitCents > e.creditCents), 0)::float8 as useCents
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
       and e.accountId <> all(${cash}::uuid[])
@@ -407,7 +407,7 @@ export function latestTransactions(count: number): TransactionSize[] {
       sum(e.debitCents)::float8 as cents
     from accountingLedger.transactions t
     join accountingLedger.entries e on e.transactionId = t.id
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
     group by t.id
     order by
       t.postedOn desc,
@@ -446,7 +446,7 @@ export function accountRegister(account: Account, page: number = 1): RegisterWin
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
-      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}
   `.firstOrThrow();
 
   const pages = Math.max(1, Math.ceil(totals.entries / REGISTER_PAGE));
@@ -469,7 +469,7 @@ export function accountRegister(account: Account, page: number = 1): RegisterWin
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
-      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}
     order by
       t.postedOn desc,
       e.transactionId desc,
@@ -515,7 +515,7 @@ export function accountBalanceOnDays(account: Account, range: Partial<DateRange>
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
-      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}
       and t.postedOn >= ${days.from}::date
       and t.postedOn <= ${days.to}::date
     group by t.postedOn
@@ -538,7 +538,7 @@ export function firstEntryOn(): string | null {
   return db.query<{ day: string | null }>`
     select min(postedOn)::text as day
     from accountingLedger.transactions
-    where status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where status = ${TransactionStatus.Posted}
   `.firstOrThrow().day;
 }
 
@@ -573,9 +573,9 @@ export function cashOn(day: string): number {
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     join accountingLedger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn <= ${checkedDay(day)}::date
-      and a.kind = ${AccountKind.Asset}::accountingLedger.accountKind
+      and a.kind = ${AccountKind.Asset}
       and a.code < '1100'
   `.firstOrThrow().cents;
 }
@@ -605,9 +605,9 @@ export function cashByMonth(range: Partial<DateRange> = {}): MonthOfCash[] {
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     join accountingLedger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn < ${days.from}::date
-      and a.kind = ${AccountKind.Asset}::accountingLedger.accountKind
+      and a.kind = ${AccountKind.Asset}
       and a.code < '1100'
   `.firstOrThrow().cents;
 
@@ -624,10 +624,10 @@ export function cashByMonth(range: Partial<DateRange> = {}): MonthOfCash[] {
       from accountingLedger.entries e
       join accountingLedger.transactions t on t.id = e.transactionId
       join accountingLedger.accounts a on a.id = e.accountId
-      where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      where t.status = ${TransactionStatus.Posted}
         and t.postedOn >= ${days.from}::date
         and t.postedOn <= ${days.to}::date
-        and a.kind = ${AccountKind.Asset}::accountingLedger.accountKind
+        and a.kind = ${AccountKind.Asset}
         and a.code < '1100'
       group by t.id
     ) moved

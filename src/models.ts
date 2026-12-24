@@ -25,8 +25,8 @@ export enum AccountingLedgerAction {
 }
 
 /**
- * What kind of account it is. The values are the labels of the Postgres type
- * accountingLedger.accountKind. Cogs is the cost of delivering the product, kept apart
+ * What kind of account it is. The check constraints accountsKindCheck and
+ * importsNewAccountKindCheck hold the list of values. Cogs is the cost of delivering the product, kept apart
  * from operating expenses so gross margin can be read from the ledger.
  */
 export enum AccountKind {
@@ -79,8 +79,8 @@ export const ACCOUNT_KINDS: AccountKind[] = [
 ];
 
 /**
- * Where a transaction stands. The values are the labels of the Postgres type
- * accountingLedger.transactionStatus. A draft is a transaction a person is still
+ * Where a transaction stands. The check constraint transactionsStatusCheck
+ * holds the list of values. A draft is a transaction a person is still
  * writing, one line at a time: its entries may be out of balance, it can be
  * changed and deleted, and no balance or statement counts it. A posted
  * transaction has entries that balance, and the database refuses every
@@ -92,8 +92,8 @@ export enum TransactionStatus {
 }
 
 /**
- * How a rule compares its pattern with a description. The values are the
- * labels of the Postgres type accountingLedger.ruleKind. Contains matches the pattern
+ * How a rule compares its pattern with a description. The check constraint
+ * rulesKindCheck holds the list of values. Contains matches the pattern
  * anywhere in a description. Exact matches a description that is the
  * pattern.
  */
@@ -103,8 +103,8 @@ export enum RuleKind {
 }
 
 /**
- * Where an imported transaction stands. The values are the labels of the
- * Postgres type accountingLedger.importStatus. Pending is stored and not yet
+ * Where an imported transaction stands. The check constraint
+ * importsStatusCheck holds the list of values. Pending is stored and not yet
  * classified. Review waits for a person. Posted has a ledger transaction.
  * Withdrawn is an import its source took back: the row stays, and nothing
  * of it is in the books.

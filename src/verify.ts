@@ -84,12 +84,17 @@ const GUARDS = [
 const CONSTRAINTS = [
   "accounts_code",
   "accounts_code_form",
+  "accounts_kind_check",
   "books_one_row",
   "transactions_reference",
   "transactions_source",
   "transactions_source_pair",
   "transactions_not_own_reversal",
+  "transactions_status_check",
   "transactions_posted_on_range",
+  "rules_kind_check",
+  "imports_status_check",
+  "imports_new_account_kind_check",
   "imports_posted_on_range",
   "entries_debit",
   "entries_credit",
@@ -99,7 +104,7 @@ const CONSTRAINTS = [
   "imports_posted_account",
 ];
 
-const POSTED = sql`${TransactionStatus.Posted}::accountingLedger.transactionStatus`;
+const POSTED = sql`${TransactionStatus.Posted}`;
 
 /* Every check that is one query. Each query reads the books at one moment,
    so a check is right even while transactions are being posted. */
@@ -180,8 +185,8 @@ function checks(): VerifyCheck[] {
       join accountingLedger.transactions t on t.id = e.transactionId
       join accountingLedger.accounts a on a.id = e.accountId
       where t.status = ${POSTED}
-      having coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind = ${AccountKind.Asset}::accountingLedger.accountKind), 0)
-        <> coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind <> ${AccountKind.Asset}::accountingLedger.accountKind), 0)
+      having coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind = ${AccountKind.Asset}), 0)
+        <> coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind <> ${AccountKind.Asset}), 0)
     `),
 
     check("exact", "Every account total is small enough to be added exactly.", sql`

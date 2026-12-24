@@ -1004,7 +1004,7 @@ async function tamper(episode: Episode): Promise<void> {
       default:
         db.query`
           update accountingLedger.accounts
-          set kind = (case when kind = 'asset' then 'liability' else 'asset' end)::accountingLedger.accountKind
+          set kind = (case when kind = 'asset' then 'liability' else 'asset' end)
           where code = ${target.entries[0].code}
         `;
     }

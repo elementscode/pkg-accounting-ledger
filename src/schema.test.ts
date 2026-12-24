@@ -104,7 +104,102 @@ function balanceOf(code: string): number {
   return accountBalances().find((each) => each.account.code === code)?.cents ?? 0;
 }
 
+/*
+ * Each column that holds one of a list of values: the column, its check
+ * constraint under the name Postgres stores, which is the migration's name
+ * in snake_case, and the TypeScript enum that is the list.
+ */
+const VALUE_COLUMNS = [
+  {
+    column: "accountingLedger.accounts.kind",
+    constraint: "accounts_kind_check",
+    values: Object.values(AccountKind) as string[],
+  },
+  {
+    column: "accountingLedger.transactions.status",
+    constraint: "transactions_status_check",
+    values: Object.values(TransactionStatus) as string[],
+  },
+  {
+    column: "accountingLedger.rules.kind",
+    constraint: "rules_kind_check",
+    values: Object.values(RuleKind) as string[],
+  },
+  {
+    column: "accountingLedger.imports.status",
+    constraint: "imports_status_check",
+    values: Object.values(ImportStatus) as string[],
+  },
+  {
+    column: "accountingLedger.imports.newAccountKind",
+    constraint: "imports_new_account_kind_check",
+    values: Object.values(AccountKind) as string[],
+  },
+];
+
+/*
+ * The values each check constraint of the package's tables allows, by the
+ * constraint's stored name, in the order the migration lists them. The
+ * tables are named in the query, because Elements converts a name written
+ * in the SQL and passes a ${} value as it is.
+ */
+function allowedValues(): Record<string, string[]> {
+  const rows = db.query<{ name: string; definition: string }>`
+    select
+      held.conname as name,
+      pg_get_constraintdef(held.oid) as definition
+    from pg_constraint as held
+    where
+      held.contype = 'c'
+      and held.conrelid in (
+        'accountingLedger.accounts'::regclass,
+        'accountingLedger.transactions'::regclass,
+        'accountingLedger.rules'::regclass,
+        'accountingLedger.imports'::regclass
+      )
+  `.all();
+
+  const allowed: Record<string, string[]> = {};
+
+  for (const row of rows) {
+    allowed[row.name] = [...row.definition.matchAll(/'((?:[^']|'')*)'::text/g)].map((found) => found[1]);
+  }
+
+  return allowed;
+}
+
 test("schema", () => {
+  test("each check constraint allows exactly the values of its TypeScript enum", () => {
+    const constraints = allowedValues();
+
+    for (const each of VALUE_COLUMNS) {
+      const allowed = constraints[each.constraint] ?? [];
+      const where = `${each.column} (${each.constraint})`;
+
+      for (const value of each.values) {
+        equal(allowed.includes(value), true, `${where} does not allow "${value}", a value of the enum`);
+      }
+
+      for (const value of allowed) {
+        equal(each.values.includes(value), true, `${where} allows "${value}", which the enum does not have`);
+      }
+
+      equal(allowed, each.values, `${where} lists its values in another order than the enum`);
+    }
+  });
+
+  test("no enum type is left in the ledger's schema", () => {
+    const types = db.query<{ name: string }>`
+      select t.typname as name
+      from pg_type t
+      join pg_namespace n on n.oid = t.typnamespace
+      where t.typtype = 'e'
+        and n.nspname = 'accounting_ledger'
+    `.all();
+
+    equal(types.map((type) => type.name), []);
+  });
+
   test("every kind of account is stored and read back as its enum member", () => {
     configure({}, { authorize: () => true });
 
@@ -116,10 +211,10 @@ test("schema", () => {
     equal(Object.values(AccountKind), ACCOUNT_KINDS);
   });
 
-  test("a kind of account outside the enum is refused by the database", () => {
+  test("a kind of account outside the list is refused by the database", () => {
     const err = throws(() => addAccounts([{ code: "9999", name: "Other", kind: "other" as AccountKind }]));
 
-    assert(err.message.includes("account_kind"), `got ${err}`);
+    assert(err.message.includes("accounts_kind_check"), `got ${err}`);
   });
 
   test("an account needs a code and a name, and a code is used once", () => {
@@ -157,7 +252,7 @@ test("schema", () => {
       set kind = 'prefix'
     `);
 
-    assert(err.message.includes("rule_kind"), `got ${err}`);
+    assert(err.message.includes("rules_kind_check"), `got ${err}`);
   });
 
   test("an account with a rule cannot be deleted", () => {
@@ -185,6 +280,15 @@ test("schema", () => {
 
     equal(listPendingImports()[0].status, ImportStatus.Review);
 
+    // A status outside the list is refused while the import waits, where
+    // the list is the one rule it breaks.
+    const err = throws(() => db.query`
+      update accountingLedger.imports
+      set status = 'archived'
+    `);
+
+    assert(err.message.includes("imports_status_check"), `got ${err}`);
+
     approveImport(stored.importId ?? "", { accountId: findAccount("6120").id, pattern: "" });
 
     const posted = db.query<{ status: ImportStatus }>`
@@ -195,13 +299,6 @@ test("schema", () => {
 
     equal(posted.status, ImportStatus.Posted);
     equal(listPendingImports().length, 0);
-
-    const err = throws(() => db.query`
-      update accountingLedger.imports
-      set status = 'archived'
-    `);
-
-    assert(err.message.includes("import_status"), `got ${err}`);
   });
 
   test("an import names its cash account by id or by code, and one of them is needed", () => {
@@ -272,7 +369,7 @@ test("schema", () => {
       set newAccountKind = 'other'
     `);
 
-    assert(err.message.includes("account_kind"), `got ${err}`);
+    assert(err.message.includes("imports_new_account_kind_check"), `got ${err}`);
   });
 
   test("an import refuses no amount, a confidence over 1, and a status that disagrees with its transaction", () => {
@@ -333,9 +430,10 @@ test("schema", () => {
     const err = throws(() => db.query`
       update accountingLedger.transactions
       set status = 'void'
+      where status = 'draft'
     `);
 
-    assert(err.message.includes("transaction_status"), `got ${err}`);
+    assert(err.message.includes("transactions_status_check"), `got ${err}`);
   });
 
   test("a transaction is inserted as a draft, never as posted", () => {

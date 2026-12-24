@@ -159,7 +159,7 @@ export function addAccounts(accounts: NewAccount[]): void {
         ) values (
           ${account.code},
           ${account.name},
-          ${account.kind}::accountingLedger.accountKind
+          ${account.kind}
         )
         on conflict (code) do update
         set
@@ -199,7 +199,7 @@ export function addStandardChart(): number {
       select
         standard.code,
         standard.name,
-        standard.kind::accountingLedger.accountKind
+        standard.kind
       from unnest(
         ${STANDARD_CHART.map((account) => account.code)}::text[],
         ${STANDARD_CHART.map((account) => account.name)}::text[],
@@ -288,9 +288,9 @@ function writeEntries(transactionId: string, entries: NewEntry[]): void {
 function markPosted(transactionId: string): boolean {
   const posted = db.query<{ id: string }>`
     update accountingLedger.transactions
-    set status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    set status = ${TransactionStatus.Posted}
     where id = ${transactionId}
-      and status = ${TransactionStatus.Draft}::accountingLedger.transactionStatus
+      and status = ${TransactionStatus.Draft}
     returning id
   `.first();
 
@@ -350,7 +350,7 @@ export function post(posting: Posting): string {
       ) values (
         ${checkedDay(posting.postedOn)}::date,
         ${posting.memo ?? ""},
-        ${TransactionStatus.Draft}::accountingLedger.transactionStatus,
+        ${TransactionStatus.Draft},
         ${source},
         ${sourceId}
       )
@@ -419,7 +419,7 @@ export function accountBalances(): AccountBalance[] {
         posted.creditCents
       from accountingLedger.entries posted
       join accountingLedger.transactions t on t.id = posted.transactionId
-      where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      where t.status = ${TransactionStatus.Posted}
     ) e on e.accountId = a.id
     group by a.id
     order by a.code
@@ -466,7 +466,7 @@ export function ledgerBalance(code: string, asOf: string): number {
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     where e.accountId = ${account.id}
-      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}
       and t.postedOn <= ${checkedDay(asOf)}::date
   `.firstOrThrow();
 
@@ -518,7 +518,7 @@ export function journalEntries(range: Partial<DateRange> = {}): JournalLine[] {
   const to = range.to ? checkedDay(range.to) : "9999-12-31";
 
   const lines = journalLines(sql`
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn >= ${from}::date
       and t.postedOn <= ${to}::date
   `);
@@ -534,7 +534,7 @@ function containing(text: string): string {
 
 /* The where clause of the posted lines a filter shows, over e, t and a. */
 function postedMatching(filter: JournalFilter): Sql {
-  const conditions = [sql`t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus`];
+  const conditions = [sql`t.status = ${TransactionStatus.Posted}`];
 
   if (filter.from !== "") {
     conditions.push(sql`t.postedOn >= ${checkedDay(filter.from)}::date`);
@@ -551,8 +551,8 @@ function postedMatching(filter: JournalFilter): Sql {
     const cash = filter.kinds.includes("cash");
 
     conditions.push(sql`(
-      a.kind::text = any(${filter.kinds}::text[])
-      or (${cash}::boolean and a.kind = ${AccountKind.Asset}::accountingLedger.accountKind and a.code < '1100')
+      a.kind = any(${filter.kinds}::text[])
+      or (${cash}::boolean and a.kind = ${AccountKind.Asset} and a.code < '1100')
     )`);
   }
 
@@ -712,8 +712,8 @@ export function journalExport(sent: JournalFilter): string {
 
   const rising = ACCOUNT_KINDS.filter(risesWithDebit);
   const net = sql`e.debitCents - e.creditCents`;
-  const asset = sql`a.kind = ${AccountKind.Asset}::accountingLedger.accountKind`;
-  const liability = sql`a.kind = ${AccountKind.Liability}::accountingLedger.accountKind`;
+  const asset = sql`a.kind = ${AccountKind.Asset}`;
+  const liability = sql`a.kind = ${AccountKind.Liability}`;
 
   const amounts = filter.effect
     ? sql`
@@ -722,7 +722,7 @@ export function journalExport(sent: JournalFilter): string {
       case when not (${asset} or ${liability}) then ${csvDollars(sql`-(${net})`)} end
     `
     : sql`
-      ${csvDollars(sql`case when a.kind::text = any(${rising}::text[]) then ${net} else -(${net}) end`)}
+      ${csvDollars(sql`case when a.kind = any(${rising}::text[]) then ${net} else -(${net}) end`)}
     `;
 
   const file = db.query<{ lines: string }>`
@@ -782,7 +782,7 @@ function transactions(filter: Sql): Sql {
     from accountingLedger.transactions t
     left join accountingLedger.transactions original on original.id = t.reversesId
     left join accountingLedger.transactions reversal on reversal.reversesId = t.id
-      and reversal.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and reversal.status = ${TransactionStatus.Posted}
     ${filter}
   `;
 }
@@ -811,7 +811,7 @@ export function createTransaction(postedOn?: string): string {
         status
       ) values (
         '',
-        ${TransactionStatus.Draft}::accountingLedger.transactionStatus
+        ${TransactionStatus.Draft}
       )
       returning reference
     `.firstOrThrow().reference;
@@ -825,7 +825,7 @@ export function createTransaction(postedOn?: string): string {
     ) values (
       ${checkedDay(postedOn)}::date,
       '',
-      ${TransactionStatus.Draft}::accountingLedger.transactionStatus
+      ${TransactionStatus.Draft}
     )
     returning reference
   `.firstOrThrow().reference;
@@ -851,7 +851,7 @@ export function saveTransaction(transaction: Transaction): void {
       postedOn = ${transaction.postedOn}::date,
       memo = ${transaction.memo}
     where id = ${transaction.id}
-      and status = ${TransactionStatus.Draft}::accountingLedger.transactionStatus
+      and status = ${TransactionStatus.Draft}
     returning id
   `.first();
 
@@ -882,7 +882,7 @@ function postDraft(transactionId: string): Transaction {
       using accountingLedger.transactions t
       where t.id = e.transactionId
         and t.id = ${transactionId}
-        and t.status = ${TransactionStatus.Draft}::accountingLedger.transactionStatus
+        and t.status = ${TransactionStatus.Draft}
         and e.debitCents = 0
         and e.creditCents = 0
     `;
@@ -1019,7 +1019,7 @@ export function reverse(transactionId: string, options: ReverseOptions = {}): st
       ) values (
         ${postedOn}::date,
         ${memo},
-        ${TransactionStatus.Draft}::accountingLedger.transactionStatus,
+        ${TransactionStatus.Draft},
         ${original.id}
       )
       on conflict (reversesId) do nothing
@@ -1094,7 +1094,7 @@ function ofRecord(source: string, sourceId: string): Sql {
 export function findPosting(source: string, sourceId: string): Transaction | undefined {
   const found = transactions(sql`
     where ${ofRecord(source, sourceId)}
-      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}
       and reversal.id is null
     order by t.id desc
     limit 1
@@ -1235,7 +1235,7 @@ export function reenterTransaction(transactionId: string): string {
       ) values (
         ${openDay(original.postedOn)}::date,
         ${original.memo},
-        ${TransactionStatus.Draft}::accountingLedger.transactionStatus
+        ${TransactionStatus.Draft}
       )
       returning
         id,
@@ -1440,7 +1440,7 @@ export function saveAccount(account: SavedAccount): Account {
         set
           code = ${code},
           name = ${name},
-          kind = ${account.kind}::accountingLedger.accountKind
+          kind = ${account.kind}
         where id = ${account.id}
         returning
           id,
@@ -1458,7 +1458,7 @@ export function saveAccount(account: SavedAccount): Account {
       ) values (
         ${code},
         ${name},
-        ${account.kind}::accountingLedger.accountKind
+        ${account.kind}
       )
       returning
         id,
@@ -1517,7 +1517,7 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
         ${line.transactionId}::uuid,
         ${checkedDay(toDay(line.postedOn))}::date,
         ${line.memo ?? ""},
-        ${TransactionStatus.Draft}::accountingLedger.transactionStatus
+        ${TransactionStatus.Draft}::text
       where not exists (
         select 1
         from accountingLedger.transactions
@@ -1645,7 +1645,7 @@ export const journal: LiveTable<JournalLine> = new LiveTable<JournalLine>({
     }
 
     if (status) {
-      return journalLines(sql`where t.status = ${status}::accountingLedger.transactionStatus`);
+      return journalLines(sql`where t.status = ${status}`);
     }
 
     return journalLines(sql``);

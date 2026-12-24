@@ -161,7 +161,7 @@ export function rawDraft(postedOn: string, entries: [string, number, number][]):
     ) values (
       ${postedOn}::date,
       'written by hand',
-      ${TransactionStatus.Draft}::accountingLedger.transactionStatus
+      ${TransactionStatus.Draft}
     )
     returning id
   `.firstOrThrow();

@@ -19,51 +19,6 @@
 
 create schema if not exists accountingLedger;
 
--- cogs is the cost of delivering the product, kept apart from operating
--- expenses so gross margin can be read from the ledger.
-do $$
-begin
-  create type accountingLedger.accountKind as enum ('asset', 'liability', 'equity', 'income', 'cogs', 'expense');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- draft is a transaction a person is still writing, one line at a time. Its
--- entries may be out of balance, and no balance or statement counts them.
--- posted is a transaction whose entries balance.
-do $$
-begin
-  create type accountingLedger.transactionStatus as enum ('draft', 'posted');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- contains matches a description that has the pattern anywhere in it. exact
--- matches a description that is the pattern.
-do $$
-begin
-  create type accountingLedger.ruleKind as enum ('contains', 'exact');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- pending is stored and not yet classified. review waits for a person.
--- posted has a ledger transaction. withdrawn is an import its source took
--- back: the row stays, and nothing of it is in the books.
-do $$
-begin
-  create type accountingLedger.importStatus as enum ('pending', 'review', 'posted', 'withdrawn');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- A type made by an earlier form of this file takes the new label too.
-alter type accountingLedger.importStatus add value if not exists 'withdrawn';
-
 create or replace function accountingLedger.touchUpdatedAt()
 returns trigger
 language plpgsql
@@ -80,7 +35,13 @@ create table if not exists accountingLedger.accounts (
   updatedAt timestamptz not null default now(),
   code text not null,
   name text not null check (name <> ''),
-  kind accountingLedger.accountKind not null,
+
+  -- cogs is the cost of delivering the product, kept apart from operating
+  -- expenses so gross margin can be read from the ledger.
+  -- The list is the values of AccountKind in src/models.ts.
+  kind text not null constraint accountsKindCheck check (
+    kind in ('asset', 'liability', 'equity', 'income', 'cogs', 'expense')
+  ),
 
   constraint accountsCode unique (code),
 
@@ -226,7 +187,14 @@ create table if not exists accountingLedger.transactions (
 
   -- An empty memo is a transaction nobody has described yet.
   memo text not null,
-  status accountingLedger.transactionStatus not null,
+
+  -- draft is a transaction a person is still writing, one line at a time.
+  -- Its entries may be out of balance, and no balance or statement counts
+  -- them. posted is a transaction whose entries balance.
+  -- The list is the values of TransactionStatus in src/models.ts.
+  status text not null constraint transactionsStatusCheck check (
+    status in ('draft', 'posted')
+  ),
 
   -- The record in another package the transaction was posted from. source is
   -- the app's name for the kind of record, such as 'payment' or 'bank', and
@@ -434,7 +402,7 @@ as $$
 declare
   parentId uuid;
   postedReference text;
-  parentStatus accountingLedger.transactionStatus;
+  parentStatus text;
 begin
   if tg_op = 'UPDATE' and (new.transactionId <> old.transactionId or new.id <> old.id) then
     raise exception 'An entry stays in its transaction and keeps its id.'
@@ -570,7 +538,13 @@ create table if not exists accountingLedger.rules (
 
   -- The text looked for in a description, compared without regard to case.
   pattern text not null check (pattern <> ''),
-  kind accountingLedger.ruleKind not null default 'contains',
+
+  -- contains matches a description that has the pattern anywhere in it.
+  -- exact matches a description that is the pattern.
+  -- The list is the values of RuleKind in src/models.ts.
+  kind text not null default 'contains' constraint rulesKindCheck check (
+    kind in ('contains', 'exact')
+  ),
   accountId uuid not null references accountingLedger.accounts (id) on delete restrict
 );
 
@@ -604,7 +578,14 @@ create table if not exists accountingLedger.imports (
 
   -- The ledger account of the bank account the money left or arrived in.
   cashAccountId uuid not null references accountingLedger.accounts (id) on delete restrict,
-  status accountingLedger.importStatus not null default 'pending',
+
+  -- pending is stored and not yet classified. review waits for a person.
+  -- posted has a ledger transaction. withdrawn is an import its source took
+  -- back: the row stays, and nothing of it is in the books.
+  -- The list is the values of ImportStatus in src/models.ts.
+  status text not null default 'pending' constraint importsStatusCheck check (
+    status in ('pending', 'review', 'posted', 'withdrawn')
+  ),
 
   -- The suggested account while the import waits, and the account it was
   -- posted to after that.
@@ -619,7 +600,11 @@ create table if not exists accountingLedger.imports (
   -- approves it.
   newAccountCode text check (newAccountCode <> ''),
   newAccountName text check (newAccountName <> ''),
-  newAccountKind accountingLedger.accountKind,
+
+  -- The list is the values of AccountKind in src/models.ts.
+  newAccountKind text constraint importsNewAccountKindCheck check (
+    newAccountKind in ('asset', 'liability', 'equity', 'income', 'cogs', 'expense')
+  ),
   transactionId uuid references accountingLedger.transactions (id) on delete restrict,
 
   constraint importsSource unique (source, sourceId),

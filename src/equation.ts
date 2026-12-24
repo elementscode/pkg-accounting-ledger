@@ -174,10 +174,10 @@ function partSum(part: EquationPart): Sql {
   const kinds = kindsOfPart(part);
 
   if (risesWithDebit(kinds[0])) {
-    return sql`coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind::text = any(${kinds}::text[])), 0)`;
+    return sql`coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind = any(${kinds}::text[])), 0)`;
   }
 
-  return sql`coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind::text = any(${kinds}::text[])), 0)`;
+  return sql`coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind = any(${kinds}::text[])), 0)`;
 }
 
 /**
@@ -204,7 +204,7 @@ function totalsThrough(day: string): EquationAmounts {
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     join accountingLedger.accounts a on a.id = e.accountId
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn <= ${day}::date
   `.firstOrThrow();
 }
@@ -309,7 +309,7 @@ export function equationRows(query: EquationQuery = {}): EquationWindow {
   const total = db.query<{ total: number }>`
     select count(*)::int as total
     from accountingLedger.transactions t
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.postedOn >= ${from}::date
       and t.postedOn <= ${to}::date
       and (t.reference ilike ${pattern} or t.memo ilike ${pattern})
@@ -349,7 +349,7 @@ export function equationRows(query: EquationQuery = {}): EquationWindow {
       from accountingLedger.entries e
       join accountingLedger.transactions t on t.id = e.transactionId
       join accountingLedger.accounts a on a.id = e.accountId
-      where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      where t.status = ${TransactionStatus.Posted}
         and t.postedOn >= ${from}::date
         and t.postedOn <= ${to}::date
       group by t.id
@@ -698,7 +698,7 @@ function effectsWhere(filter: Sql): TransactionEffect[] {
     left join accountingLedger.accounts a on a.id = e.accountId
     left join accountingLedger.transactions original on original.id = t.reversesId
     left join accountingLedger.transactions reversal on reversal.reversesId = t.id
-      and reversal.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and reversal.status = ${TransactionStatus.Posted}
     ${filter}
     group by
       t.id,
@@ -766,7 +766,7 @@ export function effectsOfSources(records: SourceRecord[]): TransactionEffect[] {
   }
 
   return effectsWhere(sql`
-    where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+    where t.status = ${TransactionStatus.Posted}
       and t.id in (
         with named as (
           select own.id
@@ -835,13 +835,13 @@ export function equationPlaceOf(reference: string, lastDay: string): Pick<Equati
       (
         select count(*)
         from accountingLedger.transactions earlier
-        where earlier.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+        where earlier.status = ${TransactionStatus.Posted}
           and earlier.postedOn >= date_trunc('year', t.postedOn)::date
           and (earlier.postedOn, earlier.reference, earlier.id) < (t.postedOn, t.reference, t.id)
       )::int as before
     from accountingLedger.transactions t
     where t.reference = ${reference}
-      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and t.status = ${TransactionStatus.Posted}
   `.first();
 
   if (!found) {

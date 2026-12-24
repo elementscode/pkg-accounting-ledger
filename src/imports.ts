@@ -165,8 +165,8 @@ export function matchRule(description: string): Rule | undefined {
       kind,
       accountId
     from accountingLedger.rules
-    where (kind = ${RuleKind.Contains}::accountingLedger.ruleKind and position(lower(pattern) in lower(${description})) > 0)
-      or (kind = ${RuleKind.Exact}::accountingLedger.ruleKind and lower(pattern) = lower(${description}))
+    where (kind = ${RuleKind.Contains} and position(lower(pattern) in lower(${description})) > 0)
+      or (kind = ${RuleKind.Exact} and lower(pattern) = lower(${description}))
     order by
       length(pattern) desc,
       createdAt,
@@ -242,7 +242,7 @@ function addRuleOnce(rule: SavedRule): Rule | undefined {
         accountId
       ) values (
         ${pattern},
-        ${kind}::accountingLedger.ruleKind,
+        ${kind},
         ${rule.accountId}
       )
       on conflict (lower(pattern)) do nothing
@@ -264,7 +264,7 @@ function storeRule(rule: SavedRule): Rule {
       update accountingLedger.rules
       set
         pattern = ${pattern},
-        kind = ${kind}::accountingLedger.ruleKind,
+        kind = ${kind},
         accountId = ${rule.accountId}
       where id = ${rule.id}
       returning
@@ -282,7 +282,7 @@ function storeRule(rule: SavedRule): Rule {
       accountId
     ) values (
       ${pattern},
-      ${kind}::accountingLedger.ruleKind,
+      ${kind},
       ${rule.accountId}
     )
     on conflict (lower(pattern)) do update
@@ -519,7 +519,7 @@ function postImport(row: ImportRow, account: Account, correctionOf: string = "")
   db.query`
     update accountingLedger.imports
     set
-      status = ${ImportStatus.Posted}::accountingLedger.importStatus,
+      status = ${ImportStatus.Posted},
       postedOn = ${row.postedOn}::date,
       description = ${row.description},
       amountCents = ${row.amountCents},
@@ -681,7 +681,7 @@ export function withdrawImport(source: string, sourceId: string): ImportState {
     db.query`
       update accountingLedger.imports
       set
-        status = ${ImportStatus.Withdrawn}::accountingLedger.importStatus,
+        status = ${ImportStatus.Withdrawn},
         transactionId = null
       where id = ${row.id}
     `;
@@ -836,15 +836,15 @@ function classifyStored(row: StoredImport & { id: string }, accounts: Account[])
     db.query`
       update accountingLedger.imports
       set
-        status = ${ImportStatus.Review}::accountingLedger.importStatus,
+        status = ${ImportStatus.Review},
         accountId = ${accountId},
         confidence = ${confidence},
         reason = ${reason},
         newAccountCode = ${newAccount?.code ?? null},
         newAccountName = ${newAccount?.name ?? null},
-        newAccountKind = ${newAccount?.kind ?? null}::accountingLedger.accountKind
+        newAccountKind = ${newAccount?.kind ?? null}
       where id = ${row.id}
-        and status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
+        and status in (${ImportStatus.Pending}, ${ImportStatus.Review})
     `;
   });
 }
@@ -969,7 +969,7 @@ export function importTransactions(
  */
 export function classifyPending(limit: number = 50): number {
   const pending = importRows(sql`
-    where i.status = ${ImportStatus.Pending}::accountingLedger.importStatus
+    where i.status = ${ImportStatus.Pending}
     order by
       i.createdAt,
       i.id
@@ -1015,7 +1015,7 @@ export function classifyPending(limit: number = 50): number {
 export function listPendingImports(limit?: number, offset: number = 0): PendingImport[] {
   // With no limit given, every row is returned: "limit null" is no limit.
   const waiting = importRows(sql`
-    where i.status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
+    where i.status in (${ImportStatus.Pending}, ${ImportStatus.Review})
     order by
       i.postedOn,
       i.createdAt,
@@ -1067,7 +1067,7 @@ export function countPendingImports(): number {
   return db.query<{ count: number }>`
     select count(*)::int as count
     from accountingLedger.imports
-    where status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
+    where status in (${ImportStatus.Pending}, ${ImportStatus.Review})
   `.firstOrThrow().count;
 }
 
@@ -1084,7 +1084,7 @@ export function unpostedImportCents(): number {
   return db.query<{ cents: number }>`
     select coalesce(sum(amountCents), 0)::float8 as cents
     from accountingLedger.imports
-    where status in (${ImportStatus.Pending}::accountingLedger.importStatus, ${ImportStatus.Review}::accountingLedger.importStatus)
+    where status in (${ImportStatus.Pending}, ${ImportStatus.Review})
   `.firstOrThrow().cents;
 }
 
@@ -1259,7 +1259,7 @@ export function approveImports(importIds: string[]): Approved[] {
     select id
     from accountingLedger.imports
     where id = any(${importIds}::uuid[])
-      and status = ${ImportStatus.Review}::accountingLedger.importStatus
+      and status = ${ImportStatus.Review}
       and accountId is not null
       and accountId <> cashAccountId
       and newAccountCode is null
@@ -1289,7 +1289,7 @@ export function approveAtOrAbove(confidence: number): Approved[] {
   const rows = db.query<{ id: string }>`
     select id
     from accountingLedger.imports
-    where status = ${ImportStatus.Review}::accountingLedger.importStatus
+    where status = ${ImportStatus.Review}
       and accountId is not null
       and accountId <> cashAccountId
       and newAccountCode is null
