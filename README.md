@@ -79,7 +79,7 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/books/journal/template.ehtml
-import "#app/shared/styles/page.css";
+import "./style.css";
 import type { JournalData } from "@elements/accounting-ledger/pages/journal";
 import { Journal } from "@elements/accounting-ledger/pages/journal/template";
 
@@ -89,6 +89,10 @@ import { Journal } from "@elements/accounting-ledger/pages/journal/template";
     <Journal {data} links={{ transaction: (reference) => `/books/transactions/${reference}` }} />
   </body>
 </html>
+```
+
+```css app/pages/books/journal/style.css
+@import "#app/shared/styles/page.css";
 ```
 
 Every other page is written the same way: the import names the folder, and
@@ -106,12 +110,13 @@ routes, `equation` is `null` on the transaction and statements pages.
 ### Hooks
 
 The ledger needs no hook but `authorize`. Another package writes to the
-books when the app calls `post` from that package's hook, such as `onIssued`
-of `@elements/accounting-invoices`. `post` returns the transaction's id.
-Each line is a debit or a credit with the other 0, each `code` is an account
-of the chart, and the debits and credits sum to the same cents. `source`
-and `sourceId` name the app's record in any text: a second `post` of the
-same two writes nothing and returns the first id.
+books when the app calls `postPayment`, `postRefund`, `postPayout`,
+`postReceipt` or `postInvoice` from that package's hook. The chart must have
+the accounts each one posts to: API lists their codes. Any other entry is a
+`post`, which returns the transaction's id. Each line is a debit or a credit
+with the other 0, and the debits and credits sum to the same cents. `source`
+and `sourceId` name the app's record: a second `post` of the same two writes
+nothing and returns the first id.
 
 ```ts app/books/postings.ts
 import * as ledger from "@elements/accounting-ledger";
@@ -134,6 +139,8 @@ export function postSale(saleId: string, day: string, memo: string, cents: numbe
 A bank package's hook calls `importTransactions` the same way (see API). The
 optional hook is `classify`: see Hooks. `elements scaffold show services`
 describes an app with `@elements/accounting-ledger`.
+
+Everything an app must do is above. What follows is reference: read a section when you need it.
 
 ## Hooks
 
