@@ -26,32 +26,16 @@ import * as ledger from "@elements/accounting-ledger";
 ledger.configure({}, {
   authorize: () => session.isLoggedIn(),
 });
+
+ledger.addStandardChart();
 ```
 
-`authorize` is required. The books start with no accounts, and `post` adds
-none: run this program once with `elements run app/scripts/chart.ts`. An
-account code is four digits.
-
-```ts app/scripts/chart.ts
-import { Services } from "@elements/app";
-import config from "#config";
-import * as ledger from "@elements/accounting-ledger";
-import { AccountKind } from "@elements/accounting-ledger/models";
-
-Services.start(config);
-
-function main(): void {
-  ledger.addAccounts([
-    { code: "1010", name: "Checking", kind: AccountKind.Asset },
-    { code: "1100", name: "Accounts Receivable", kind: AccountKind.Asset },
-    { code: "3000", name: "Owner's Capital", kind: AccountKind.Equity },
-    { code: "4000", name: "Sales", kind: AccountKind.Income },
-    { code: "6000", name: "Operating Costs", kind: AccountKind.Expense },
-  ]);
-}
-
-main();
-```
+`authorize` is required. `addStandardChart` gives the books the chart of
+accounts of a small company, with every account the posting functions use.
+The first call adds the accounts, and a later call adds only an account
+whose code is missing and renames none. The web server, the job worker, an
+`elements run` program and the app's tests all run this file, so each has
+the chart and the app writes no chart of its own.
 
 ### Routes
 
@@ -111,8 +95,8 @@ routes, `equation` is `null` on the transaction and statements pages.
 
 The ledger needs no hook but `authorize`. Another package writes to the
 books when the app calls `postPayment`, `postRefund`, `postPayout`,
-`postReceipt` or `postInvoice` from that package's hook. The chart must have
-the accounts each one posts to: API lists their codes. Any other entry is a
+`postReceipt` or `postInvoice` from that package's hook. The standard chart
+has the accounts each one posts to, and API lists their codes. Any other entry is a
 `post`. Each line is a debit or a credit with the other 0. `source` and
 `sourceId` name the app's record: a second `post` of the same two writes
 nothing and returns the first id.
@@ -142,9 +126,9 @@ describes an app with `@elements/accounting-ledger`.
 ### Sample Data
 
 `elements run app/scripts/sample.ts` posts a year of a small company's
-entries to a development database: a chart of accounts when the app has
-none, the owner's capital, each month's costs, five bank lines on the review
-page and two rules.
+entries to a development database: the standard chart when the books have
+no account, the owner's capital, each month's costs, five bank lines on the
+review page and two rules.
 
 ```ts app/scripts/sample.ts
 import "../../setup";
@@ -218,7 +202,8 @@ A parameter with no type below is a `string` or the type the row names.
 | `post(posting: Posting): string` | Posts a transaction at once and returns its id. `Posting` is `{ postedOn, memo, lines, source?, sourceId? }` and a line is `{ code, debitCents, creditCents }`. Throws when debits and credits differ, and when the day is in a closed period. |
 | `reverse(transactionId, options?: { postedOn?, memo? }): string` | Posts the reversal and returns its id. A posted transaction is never changed or deleted. Reversing a second time returns the first reversal. |
 | `closeBooks(through): string`, `reopenBooks(through?): string \| null`, `closedThrough(): string \| null` | Close the books through a day, move that day back or open every period, and read the day. A reversal, a correction or an import dated in a closed period is dated the first open day. |
-| `addAccounts(accounts: NewAccount[]): void` | Adds accounts, each `{ code, name, kind }`. An account whose code exists takes the new name and kind. |
+| `addStandardChart(): number` | Adds the accounts of `STANDARD_CHART` whose codes the chart lacks and returns how many it added. An account whose code exists keeps its name and kind. |
+| `addAccounts(accounts: NewAccount[]): void` | Adds accounts, each `{ code, name, kind }`, with a code of four digits. An account whose code exists takes the new name and kind. |
 | `listAccounts(): Account[]`, `findAccount(code): Account`, `findAccountById(id): Account` | Read the chart. An `Account` is `{ id, code, name, kind }`. The two finders throw when no account matches. |
 | `accountBalances(): AccountBalance[]`, `ledgerBalance(code, asOf): number` | Each account with its entry count and balance, and one account's balance at the end of a day. |
 | `findTransaction(reference): Transaction` | One transaction with its status. |

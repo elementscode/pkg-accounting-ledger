@@ -64,9 +64,9 @@ const HOOKS = {
   },
 };
 
-test("the readme's payment hook posts the payment once", async () => {
-  seedChart();
-  ledger.addAccounts([{ code: "2200", name: "Sales Tax Payable", kind: ledger.AccountKind.Liability }]);
+test("the readme's payment hook posts the payment once to the chart the readme's setup adds", async () => {
+  ledger.configure({}, { authorize: () => true });
+  ledger.addStandardChart();
 
   const payment = {
     id: "readme-payment-1",
