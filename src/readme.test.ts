@@ -1,4 +1,4 @@
-import { assert, equal, test } from "@elements/app";
+import { assert, db, equal, test } from "@elements/app";
 import * as ledger from "./index";
 import journalLoad from "./pages/journal";
 import statementsLoad from "./pages/statements";
@@ -64,9 +64,68 @@ const HOOKS = {
   },
 };
 
-test("the readme's payment hook posts the payment once to the chart the readme's start adds", async () => {
+/*
+ * The README's migration of the chart of accounts, as the README prints
+ * it.
+ */
+function readmeChart(): void {
+  db.query`
+    insert into accountingLedger.accounts (
+      code,
+      name,
+      kind
+    ) values (
+      '1010',
+      'Checking',
+      'asset'
+    ), (
+      '1050',
+      'Payment Processor Balance',
+      'asset'
+    ), (
+      '1100',
+      'Accounts Receivable',
+      'asset'
+    ), (
+      '2200',
+      'Sales Tax Payable',
+      'liability'
+    ), (
+      '2300',
+      'Deferred Revenue',
+      'liability'
+    ), (
+      '4000',
+      'Sales',
+      'income'
+    ), (
+      '5100',
+      'Payment Processing Fees',
+      'cogs'
+    )
+    on conflict (code) do nothing
+  `;
+}
+
+test("the readme's migration adds the account of every code in POSTING_ACCOUNTS, as the standard chart names it", () => {
+  readmeChart();
+
+  const added = ledger.listAccounts();
+
+  for (const code of Object.values(ledger.POSTING_ACCOUNTS)) {
+    const standard = ledger.STANDARD_CHART.find((account) => account.code === code);
+    const found = added.find((account) => account.code === code);
+
+    equal(found?.name, standard?.name, `the account ${code}`);
+    equal(found?.kind, standard?.kind, `the kind of the account ${code}`);
+  }
+
+  equal(added.filter((account) => !Object.values(ledger.POSTING_ACCOUNTS).some((code) => code === account.code)).length, 0);
+});
+
+test("the readme's payment hook posts the payment once to the chart the readme's migration adds", async () => {
   ledger.configure({}, { authorize: () => true });
-  ledger.addStandardChart();
+  readmeChart();
 
   const payment = {
     id: "readme-payment-1",

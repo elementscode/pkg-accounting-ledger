@@ -32,13 +32,60 @@ ledger.configure({}, {
 
 `authorize` is required.
 
+The chart of accounts is rows the app adds in a migration of its own. The
+books start with no account, and a posting adds none. The posting functions
+find each account by its code, so the migration has at least these seven,
+and any account the app posts to by code:
+
+```sql app/migrations/20270104090000-chart-of-accounts.migration.sql
+-- The chart of accounts the books start with.
+
+insert into accountingLedger.accounts (
+  code,
+  name,
+  kind
+) values (
+  '1010',
+  'Checking',
+  'asset'
+), (
+  '1050',
+  'Payment Processor Balance',
+  'asset'
+), (
+  '1100',
+  'Accounts Receivable',
+  'asset'
+), (
+  '2200',
+  'Sales Tax Payable',
+  'liability'
+), (
+  '2300',
+  'Deferred Revenue',
+  'liability'
+), (
+  '4000',
+  'Sales',
+  'income'
+), (
+  '5100',
+  'Payment Processing Fees',
+  'cogs'
+)
+on conflict (code) do nothing;
+```
+
+A posting function that finds no account at a role's code throws an error
+that names `accounts.<role>`. In development, `sample` adds the accounts
+its entries post to that the chart lacks (see Sample Data).
+
 ### Routes
 
 The journal, the page of one transaction and the statements work by
 themselves. A link to a page the app does not route is `null`.
 
 ```ts index.ts
-import * as ledger from "@elements/accounting-ledger";
 import journal from "#app/pages/books/journal";
 import transaction from "#app/pages/books/transaction";
 import statements from "#app/pages/books/statements";
@@ -46,25 +93,7 @@ import statements from "#app/pages/books/statements";
 app.route("/books/journal", journal);
 app.route("/books/transactions/:reference", transaction);
 app.route("/books/statements", statements);
-
-/* The chart of accounts is stored before the app takes its first request. */
-function start() {
-  ledger.addStandardChart();
-  app.start(config);
-}
-
-start();
 ```
-
-`addStandardChart` gives the books the chart of accounts of a small
-company, with every account the posting functions use, so the app writes no
-chart of its own. The first call adds the accounts, and a later call adds
-only an account whose code is missing and renames none. Two processes of the
-app that start at the same moment can both call it. `start()` takes the
-place of the `app.start(config)` line: inside a function the second call
-waits for the first, and a call by itself at the top of a file is not waited
-for. A test that posts calls `ledger.addStandardChart()` in its body, and the
-accounts roll back with the test.
 
 ```ts app/pages/books/journal/index.ts
 import { Request, Response } from "@elements/app";
@@ -109,11 +138,13 @@ routes, `equation` is `null` on the transaction and statements pages.
 
 The ledger needs no hook but `authorize`. Another package writes to the
 books when the app calls `postPayment`, `postRefund`, `postPayout`,
-`postReceipt` or `postInvoice` from that package's hook. The standard chart
-has the accounts each one posts to, and API lists their codes. Any other entry is a
+`postReceipt` or `postInvoice` from that package's hook. Setup's migration
+adds the accounts each one posts to, and API lists their codes. Any other entry is a
 `post`. Each line is a debit or a credit with the other 0. `source` and
 `sourceId` name the app's record: a second `post` of the same two writes
-nothing and returns the first id.
+nothing and returns the first id. A hook that takes a record back reverses
+the transaction `findPosting` gives for it, and a hook for a record whose
+amounts changed calls `repost`.
 
 ```ts app/books/postings.ts
 import * as ledger from "@elements/accounting-ledger";
@@ -140,15 +171,21 @@ describes an app with `@elements/accounting-ledger`.
 ### Sample Data
 
 `elements run app/scripts/sample.ts` posts a year of a small company's
-entries to a development database: the standard chart when the books have
-no account, the owner's capital, each month's costs, five bank lines on the
-review page and two rules.
+entries to a development database: the accounts of the standard chart that
+the entries post to and the chart lacks, the owner's capital, each month's
+costs, five bank lines on the review page and two rules. The script prints
+how many of each it wrote.
 
 ```ts app/scripts/sample.ts
 import "../../setup";
 import * as ledger from "@elements/accounting-ledger";
 
-ledger.sample();
+async function main(): Promise<void> {
+  console.log(ledger.sample());
+  process.exit(0);
+}
+
+main();
 ```
 
 Everything an app must do is above. What follows is reference: read a section when you need it.
@@ -215,8 +252,10 @@ A parameter with no type below is a `string` or the type the row names.
 |---|---|
 | `post(posting: Posting): string` | Posts a transaction at once and returns its id. `Posting` is `{ postedOn, memo, lines, source?, sourceId? }` and a line is `{ code, debitCents, creditCents }`. Throws when debits and credits differ, and when the day is in a closed period. |
 | `reverse(transactionId, options?: { postedOn?, memo? }): string` | Posts the reversal and returns its id. A posted transaction is never changed or deleted. Reversing a second time returns the first reversal. |
+| `findPosting(source, sourceId): Transaction \| undefined` | The posted transaction that holds a source record now, or `undefined` when none was posted or it was reversed. A hook that voids a record passes its `id` to `reverse`. |
+| `repost(posting: Posting): string` | Posts a record whose amounts changed: reverses the transaction `findPosting` gives for the posting's `source` and `sourceId` and posts the new lines, in one database transaction, and returns the new id. The same day and lines again write nothing. `findPosting` and `effectsOfSource` find the new transaction by the same `sourceId`. |
 | `closeBooks(through): string`, `reopenBooks(through?): string \| null`, `closedThrough(): string \| null` | Close the books through a day, move that day back or open every period, and read the day. A reversal, a correction or an import dated in a closed period is dated the first open day. |
-| `addStandardChart(): number` | Adds the accounts of `STANDARD_CHART` whose codes the chart lacks and returns how many it added. An account whose code exists keeps its name and kind. |
+| `addStandardChart(): number` | Adds the accounts of `STANDARD_CHART` whose codes the chart lacks and returns how many it added. An account whose code exists keeps its name and kind. It is for a script run with `elements run` or a test, which calls it in its body. `sample` calls it. An app's own chart is the migration of Setup. |
 | `addAccounts(accounts: NewAccount[]): void` | Adds accounts, each `{ code, name, kind }`, with a code of four digits. An account whose code exists takes the new name and kind. |
 | `listAccounts(): Account[]`, `findAccount(code): Account`, `findAccountById(id): Account` | Read the chart. An `Account` is `{ id, code, name, kind }`. The two finders throw when no account matches. |
 | `accountBalances(): AccountBalance[]`, `ledgerBalance(code, asOf): number` | Each account with its entry count and balance, and one account's balance at the end of a day. |
