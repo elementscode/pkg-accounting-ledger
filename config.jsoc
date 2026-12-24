@@ -1,6 +1,6 @@
 {
   name: "@elements/accounting-ledger",
-  description: "A double-entry general ledger: chart of accounts, journal entries, the income statement, balance sheet and cash flow statement, and an import that turns bank transactions into journal entries.",
+  description: "The books of a business, for bookkeeping and accounting: a double-entry general ledger, a chart of accounts, journal entries, and the income statement, balance sheet and cash flow statement.",
   version: "0.1.0",
 
   package: {

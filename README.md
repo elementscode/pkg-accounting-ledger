@@ -1,6 +1,6 @@
 # @elements/accounting-ledger
 
-A double-entry general ledger for an Elements app. The package adds a chart of
+The books of a business, for bookkeeping and accounting: a double-entry general ledger for an Elements app. The package adds a chart of
 accounts, journal entries, the income statement, balance sheet and cash flow
 statement, and an import step that turns bank and payment processor
 transactions into journal entries. Money is stored as an integer number of cents.
