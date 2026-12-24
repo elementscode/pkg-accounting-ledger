@@ -9,16 +9,17 @@
      rule pattern's room under it and Approve has the effect link's room, so
      a cell centred in the row's height sits below that line. Every cell
      starts at the top of the row, and the first line of a cell's text and
-     the Approve button are centred on the select. */
-  .accounting-ledger-review tbody td {
+     the Approve button are centred on the select. The selectors name the
+     cell the way the table's own rule does, so they outrank it. */
+  .accounting-ledger-review tbody > [data-review-row] > :is(td, [role="cell"]) {
     vertical-align: top;
   }
 
-  .accounting-ledger-review tbody td:not(:has(.accounting-ledger-review-account)) {
+  .accounting-ledger-review tbody > [data-review-row] > :is(td, [role="cell"]):not(:has(.accounting-ledger-review-account)) {
     padding-block-start: calc(var(--table-row-padding-y) + (var(--control-height) - 1lh) / 2);
   }
 
-  .accounting-ledger-review tbody td:has(.accounting-ledger-review-approve) {
+  .accounting-ledger-review tbody > [data-review-row] > :is(td, [role="cell"]):has(.accounting-ledger-review-approve) {
     padding-block-start: calc(var(--table-row-padding-y) + (var(--control-height) - var(--button-height-sm)) / 2);
   }
 
