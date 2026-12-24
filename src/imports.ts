@@ -234,25 +234,44 @@ export interface NewRule {
  * added. It makes no access check: it is not an `@rpc`, and the app calls
  * it from its own code.
  *
+ * The rules are written in the order of their patterns, whatever order they
+ * are given in. Each write locks its pattern until the database transaction
+ * ends, so two calls at once that share patterns take those locks in the
+ * same order and one waits for the other. Written in the order given, two
+ * calls with the same patterns in opposite orders would each wait for the
+ * other, and Postgres would stop one with "deadlock detected".
+ *
  * @server
  */
 export function addRules(rules: NewRule[]): number {
   return db.tx(() => {
     const accounts = listAccounts();
     const taken = new Set(listRules().map((rule) => rule.pattern.toLowerCase()));
-    let added = 0;
+    const added: { key: string; rule: SavedRule }[] = [];
 
     for (const rule of rules) {
       const account = accounts.find((each) => each.code === rule.code);
+      const key = rule.pattern.trim().toLowerCase();
 
-      if (account && !taken.has(rule.pattern.trim().toLowerCase())) {
-        writeRule({ pattern: rule.pattern, kind: rule.kind, accountId: account.id });
-        taken.add(rule.pattern.trim().toLowerCase());
-        added += 1;
+      if (account && !taken.has(key)) {
+        added.push({ key, rule: { pattern: rule.pattern, kind: rule.kind, accountId: account.id } });
+        taken.add(key);
       }
     }
 
-    return added;
+    added.sort((a, b) => {
+      if (a.key === b.key) {
+        return 0;
+      }
+
+      return a.key < b.key ? -1 : 1;
+    });
+
+    for (const each of added) {
+      writeRule(each.rule);
+    }
+
+    return added.length;
   });
 }
 
@@ -733,14 +752,48 @@ export interface ImportOptions {
  * transaction has committed, one row at a time, so a hook that takes
  * seconds for each row holds no database transaction open.
  *
+ * The rows are stored in the order of their source and sourceId, whatever
+ * order they are given in. Each stored row locks its source and sourceId
+ * until the database transaction ends, so two calls at once that share rows
+ * take those locks in the same order and one waits for the other. Stored in
+ * the order given, two calls with the same rows in opposite orders would
+ * each wait for the other, and Postgres would stop one with "deadlock
+ * detected".
+ *
  * @server
  */
 export function importTransactions(
   transactions: ImportedTransaction[],
   options: ImportOptions = {},
 ): ImportResult[] {
+  const keys = transactions.map((transaction) => {
+    return [String(transaction.source ?? ""), String(transaction.sourceId ?? "")];
+  });
+
+  // The place of each row in the list given, in the order the rows are stored.
+  const order = transactions.map((unused, at) => at).sort((a, b) => {
+    const [source, sourceId] = keys[a];
+    const [otherSource, otherSourceId] = keys[b];
+
+    if (source !== otherSource) {
+      return source < otherSource ? -1 : 1;
+    }
+
+    if (sourceId !== otherSourceId) {
+      return sourceId < otherSourceId ? -1 : 1;
+    }
+
+    return a - b;
+  });
+
   const stored = db.tx(() => {
-    return transactions.map((transaction) => storeAndMatch(transaction));
+    const results: { result: ImportResult; row?: ImportRow }[] = [];
+
+    for (const at of order) {
+      results[at] = storeAndMatch(transactions[at]);
+    }
+
+    return results;
   });
 
   if (options.classify !== false) {

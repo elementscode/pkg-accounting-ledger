@@ -2,7 +2,7 @@
 
 import { test, assert, equal, db } from "@elements/app";
 import { configure } from "./configure";
-import { approveImport, importTransaction, importTransactions, saveRule } from "./imports";
+import { addRules, approveImport, importTransaction, importTransactions, saveRule } from "./imports";
 import { AccountKind, ImportOutcome, JournalLine, TransactionStatus } from "./models";
 import {
   addAccounts,
@@ -45,6 +45,12 @@ const ACCOUNTS = [
 
 /* The codes of the chart that racers add in opposite orders. */
 const CHART_CODES = ["1393", "1394", "1395", "1396", "1397", "1398"];
+
+/* The patterns of the rules that racers add in opposite orders. */
+const RULE_PATTERNS = ["race-rule-a", "race-rule-b", "race-rule-c", "race-rule-d", "race-rule-e", "race-rule-f"];
+
+/* The sourceIds of the bank rows that racers import in opposite orders. */
+const BATCH_IDS = ["batch-1", "batch-2", "batch-3", "batch-4", "batch-5", "batch-6"];
 
 const DAY = "2020-01-15";
 
@@ -334,6 +340,66 @@ test("concurrency", () => {
       from accountingLedger.accounts
       where code = any(${CHART_CODES}::text[])
     `.firstOrThrow().count, CHART_CODES.length);
+
+    purge();
+  });
+
+  test("11: rules with the same patterns in opposite orders, added at once, all commit", async () => {
+    setUp();
+
+    const forward = RULE_PATTERNS.map((pattern) => ({ pattern, code: FIRST }));
+    const backward = [...forward].reverse();
+
+    // Each call writes every pattern in one database transaction. Written
+    // in the order given, a call that holds the first pattern and a call
+    // that holds the last each wait for the other, and Postgres stops one
+    // of them with "deadlock detected".
+    const outcomes = await race(Array.from({ length: RACERS }, (unused, at) => {
+      return async () => addRules(at % 2 === 0 ? forward : backward);
+    }));
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+
+    equal(db.query<{ count: number }>`
+      select count(*)::int as count
+      from accountingLedger.rules
+      where pattern = any(${RULE_PATTERNS}::text[])
+    `.firstOrThrow().count, RULE_PATTERNS.length);
+
+    purge();
+  });
+
+  test("6, 11: batches of the same bank rows in opposite orders, imported at once, store each row once", async () => {
+    setUp();
+
+    const forward = BATCH_IDS.map((sourceId, at) => ({
+      source: "race",
+      sourceId,
+      postedOn: DAY,
+      description: "race batch",
+      amountCents: -(100 + at),
+      cashAccountCode: SECOND,
+    }));
+
+    const backward = [...forward].reverse();
+
+    // Each call stores every row in one database transaction. Stored in
+    // the order given, a call that holds the first row and a call that
+    // holds the last each wait for the other, and Postgres stops one of
+    // them with "deadlock detected".
+    const outcomes = await race(Array.from({ length: RACERS }, (unused, at) => {
+      return async () => importTransactions(at % 2 === 0 ? forward : backward, { classify: false }).length;
+    }));
+
+    equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+    equal(outcomes.map((outcome) => outcome.value), Array.from({ length: RACERS }, () => BATCH_IDS.length));
+
+    equal(db.query<{ count: number }>`
+      select count(*)::int as count
+      from accountingLedger.imports
+      where source = 'race'
+        and sourceId = any(${BATCH_IDS}::text[])
+    `.firstOrThrow().count, BATCH_IDS.length);
 
     purge();
   });
