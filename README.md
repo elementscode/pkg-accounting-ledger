@@ -79,6 +79,7 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/books/journal/template.ehtml
+import "#app/shared/styles/page.css";
 import type { JournalData } from "@elements/accounting-ledger/pages/journal";
 import { Journal } from "@elements/accounting-ledger/pages/journal/template";
 
@@ -251,7 +252,10 @@ A name in the Debits and Credits columns is a member of `accounts`, a
 `accounts: { bank: "1090" }`. A member left out is the account with the code
 below, which is `POSTING_ACCOUNTS`. A function throws when the chart has no
 such account, or the account is of another kind, and the error names the
-member. No function adds an account.
+member, such as `accounts.bank`. No function adds an account. An app that
+made its own chart passes its own account for each member: a chart that
+uses one of these codes for a different account of the same kind is posted
+to with no error.
 
 | `accounts` member | Code when left out | Kind of account |
 |---|---|---|
