@@ -431,7 +431,7 @@ function rowClass(data: EquationData, live: Live, row: EquationRow): (string | f
               <TableHead align="end" class="is-amount is-part">Expenses</TableHead>
             </tr>
             <tr e:else>
-              <TableHead align="end" class="is-amount is-part is-formula">Capital + Revenue − Expenses</TableHead>
+              <TableHead align="end" wrap class="is-amount is-part is-formula">Capital + Revenue − Expenses</TableHead>
             </tr>
           </thead>
 

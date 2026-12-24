@@ -9,8 +9,12 @@
   }
 
   /* THE WORKSHEET. It scrolls inside its frame, both ways, so its header
-     stays in view over the rows. */
+     stays in view over the rows. Its cells are set closer than a table's
+     usual spacing, so every column of the equation is in view in a window
+     1270px wide. The Table reads the token. */
   .accounting-ledger-equation .accounting-ledger-equation-sheet {
+    --item-padding-x: var(--space-2);
+
     max-block-size: max(28rem, calc(100dvh - 11rem));
     overflow: auto;
     font-variant-numeric: tabular-nums lining-nums;
@@ -67,7 +71,7 @@
   }
 
   .accounting-ledger-equation-sheet .is-memo {
-    min-width: 12rem;
+    min-width: 10rem;
   }
 
   /* The three columns of the basic form share most of the width, so the
@@ -77,14 +81,20 @@
     min-width: 9rem;
   }
 
-  /* The expanded form has five columns of amounts, so each is narrower. */
+  /* The expanded form has five columns of amounts, so each is narrower,
+     the type is a size smaller, and the memo gives way first: in a window
+     1270px wide the seven columns of figures fit and the memo wraps. */
+  .accounting-ledger-equation[data-view="expanded"] .accounting-ledger-equation-sheet :is(th, td) {
+    font-size: var(--text-sm);
+  }
+
   .accounting-ledger-equation[data-view="expanded"] .accounting-ledger-equation-sheet .is-memo {
-    min-width: 9rem;
+    min-width: 5rem;
   }
 
   .accounting-ledger-equation[data-view="expanded"] .accounting-ledger-equation-sheet .is-amount {
     width: 12%;
-    min-width: 7rem;
+    min-width: 6rem;
   }
 
   /* A sign is as wide as its character, and the check starts close to the

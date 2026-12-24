@@ -6,8 +6,8 @@
   }
 
   /* A row is read along the line of its account select. The select has the
-     rule pattern's room under it and Approve has the effect link's room, so
-     a cell centred in the row's height sits below that line. Every cell
+     rule pattern under it when one will be saved and Approve has the effect
+     link's room, so a cell centred in the row's height sits below that line. Every cell
      starts at the top of the row, and the first line of a cell's text and
      the Approve button are centred on the select. The selectors name the
      cell the way the table's own rule does, so they outrank it. */
@@ -51,10 +51,12 @@
     font-size: var(--text-label);
   }
 
-  /* The rule pattern keeps its room in every row while it is not shown, so
-     choosing another account changes no row's height. */
+  /* The rule pattern takes no room while it is not shown, so a row is as
+     tall as its description and its Approve button. Choosing another
+     account draws the pattern under the select that was changed: that
+     row grows down, and its own select and button stay where they are. */
   .accounting-ledger-review-rule.is-held {
-    visibility: hidden;
+    display: none;
   }
 
   /* "Approve" and "Approved" take the same room, so the button keeps its

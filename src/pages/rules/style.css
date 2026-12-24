@@ -1,35 +1,15 @@
 @layer reset, tokens, base, components, templates, utilities, overrides;
 
 @layer templates {
-  /* "Save" and "Saved" take the same room, so the row does not move when
-     the label changes. */
-  .accounting-ledger-rules-save {
-    min-width: 4.5rem;
+  /* A rule is one row of the list, set in from the frame's edges as a
+     table's cells are, with a soft rule between it and the rule over it. */
+  .accounting-ledger-rules .accounting-ledger-rules-rule.item {
+    --item-pad: var(--space-3) var(--table-frame-spacing);
+
+    border-radius: 0;
   }
 
-  /* Each column has a width of its own, so a rule added, deleted or refused
-     changes no column: the pattern takes what the others leave. A window
-     too narrow for the four scrolls the table sideways. */
-  .accounting-ledger-rules-table {
-    table-layout: fixed;
-    width: 100%;
-    min-width: 48rem;
-  }
-
-  .accounting-ledger-rules-kind {
-    width: 10rem;
-  }
-
-  .accounting-ledger-rules-account {
-    width: 18rem;
-  }
-
-  /* Wide enough for Save and Delete side by side. */
-  .accounting-ledger-rules-actions {
-    width: 13.5rem;
-  }
-
-  .accounting-ledger-rules-table .cluster {
-    flex-wrap: nowrap;
+  .accounting-ledger-rules-rule + .accounting-ledger-rules-rule {
+    border-block-start-color: var(--rule-soft, var(--rule));
   }
 }
