@@ -97,76 +97,32 @@ const KIND_TONES: Record<AccountKind, BadgeVariant> = {
 const DAY_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
 
 /* The grid shows one page of the journal at a time, so it cannot measure
-   the entries of the other pages. Each column but the memo is given the
-   width of what it holds, in px: a day, a reference, a kind of account and
-   an amount in the millions. The memo takes the width that is left, and no
-   column changes width from one page to the next. */
+   the entries of the other pages. A column that holds a day, a reference,
+   a kind of account or an amount is given the width of what it holds, in
+   px, with room for an amount in the millions. The memo and the account
+   share the width that is left, and no column changes width from one page
+   to the next. */
 const WIDTHS: Record<string, number> = {
   postedOn: 126,
   reference: 96,
   kind: 168,
   amount: 140,
-  assets: 132,
+  assets: 126,
   equals: 44,
-  liabilities: 132,
+  liabilities: 126,
   plus: 44,
-  equity: 132,
+  equity: 126,
   debit: 144,
   credit: 144,
 };
 
-/* The narrowest the memo gets, in px, before the grid scrolls sideways. A
-   longer memo ends in an ellipsis. */
+/* The narrowest the memo and the account get, in px. The grid lays its
+   columns out in the first paint, with no script: the two share the frame's
+   spare width in these proportions, and in a frame too narrow for both at
+   their least the grid scrolls sideways. A longer memo or name ends in an
+   ellipsis. The account's least holds a short name whole and its header. */
 const MEMO_LEAST = 192;
-
-/* The width of the Account column, in px, in a frame with room for it: the
-   longest name in the chart of accounts, from 160 to 296. The grid cannot
-   measure a name, so the width is reckoned from its length: a letter of a
-   badge is 6.4px wide on average, and the badge and the cell around it take
-   44px. */
-function accountWidth(accounts: Account[]): number {
-  const longest = Math.max(0, ...accounts.map((account) => accountLabel(account).length));
-
-  return Math.min(Math.max(Math.ceil(longest * 6.4) + 44, 160), 296);
-}
-
-/* The narrowest the Account column gets, in px, in a frame too narrow for
-   every column. A longer name ends in an ellipsis. */
-const ACCOUNT_LEAST = 72;
-
-/* Fits the Account column to the frame. The memo gives up its width first,
-   down to its least. In a frame still too narrow the Account column gives
-   up what the grid is too wide by, down to its own least. A frame narrower
-   than that, such as a phone, scrolls the grid sideways whatever the
-   column gives up, so there the column keeps its whole width. In a wider
-   frame the column takes back what the memo has to spare, up to the width
-   of the longest name. A width a reader dragged the column to is left as
-   it is. */
-function fit(data: JournalData, held: Held): void {
-  const frame = document.getElementById(LIST);
-  const scroll = frame?.querySelector(".data-table-scroll");
-  const memo = frame?.querySelector(".data-table-header[data-col='memo']");
-
-  if (!scroll || held.widths.accountId !== held.fitted) {
-    return;
-  }
-
-  const whole = accountWidth(data.accounts);
-  const over = scroll.scrollWidth - scroll.clientWidth;
-  const spare = memo ? Math.floor(memo.getBoundingClientRect().width) - MEMO_LEAST : 0;
-  let width = held.fitted;
-
-  if (over > 0) {
-    width = held.fitted - over < ACCOUNT_LEAST ? whole : held.fitted - over;
-  } else if (spare > 0) {
-    width = Math.min(held.fitted + spare, whole);
-  }
-
-  if (width !== held.fitted) {
-    held.fitted = width;
-    held.widths = { ...held.widths, accountId: width };
-  }
-}
+const ACCOUNT_LEAST = 160;
 
 /* An account's name cut short by its column shows in full as the title of
    its badge, set when the pointer arrives so only a cut name carries one. */
@@ -184,27 +140,6 @@ function titleCutName(event: Event): void {
   }
 }
 
-/* What stops watching the frame of each journal on the page. */
-const watched = new Map<Element, () => void>();
-
-/* Fits the Account column when the journal is drawn, and again whenever
-   the frame or the grid in it changes width. */
-function watch(root: Element, data: JournalData, held: Held): void {
-  const observer = new ResizeObserver(() => fit(data, held));
-
-  observer.observe(root);
-
-  for (const part of root.querySelectorAll(".data-table-scroll, .data-table-grid")) {
-    observer.observe(part);
-  }
-
-  watched.set(root, () => observer.disconnect());
-}
-
-function unwatch(root: Element): void {
-  watched.get(root)?.();
-  watched.delete(root);
-}
 
 /* A journal leaves the side a line does not post to blank. The grid holds
    an amount in dollars, and it is printed from its cents. */
@@ -349,6 +284,7 @@ function journalColumns(data: JournalData, held: Held, links: JournalLinks): Edi
       header: "Account",
       type: "tag",
       options: accountOptions,
+      size: ACCOUNT_LEAST,
       editable: isDraft,
       editor: "select",
     },
@@ -403,9 +339,6 @@ interface Held {
 
   /** The widths of the grid's columns, which a reader changes by dragging a column's edge. */
   widths: Record<string, number>;
-
-  /** The width the Account column was last fitted to the frame at. */
-  fitted: number;
 
   /** True while the export is being written, so a second press starts no second one. */
   exporting: boolean;
@@ -627,7 +560,6 @@ function showEffect(data: JournalData, held: Held, shown: boolean): void {
   data.filter.effect = shown;
   held.wanted = askedQuery(data, held);
   keepInAddress(held, held.wanted);
-  fitSoon(data, held);
 }
 
 /* Writes the query of the entries the page shows into the address of the
@@ -775,14 +707,6 @@ function turn(data: JournalData, held: Held, page: number): void {
 function resize(data: JournalData, held: Held, size: number): void {
   held.size = size;
   read(data, held);
-  fitSoon(data, held);
-}
-
-/* Fits the Account column once the grid has drawn a change to its columns,
-   which may leave the grid as wide as it was and so not be seen by what
-   watches its width. */
-function fitSoon(data: JournalData, held: Held): void {
-  requestAnimationFrame(() => requestAnimationFrame(() => fit(data, held)));
 }
 
 /* A new transaction is built on its own page. It is dated the day it is
@@ -959,8 +883,7 @@ function emptyText(filter: JournalFilter): string {
     place: data.place,
     page: data.place.page,
     size: data.place.size,
-    widths: { ...WIDTHS, accountId: accountWidth(data.accounts) },
-    fitted: accountWidth(data.accounts),
+    widths: { ...WIDTHS },
     exporting: false,
     wanted: null,
     here: data.here,
@@ -976,8 +899,6 @@ function emptyText(filter: JournalFilter): string {
 )>
   <div
     class="accounting-ledger-journal stack is-xl"
-    oninsert={(e) => watch(e.target as Element, data, held)}
-    onremove={(e) => unwatch(e.target as Element)}
     onpointerover={(e) => titleCutName(e)}
   >
     <PageHeader
