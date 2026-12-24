@@ -154,11 +154,25 @@ folder, and the tag is the folder name in PascalCase (`<BooksCheck>`,
 
 The ledger needs no hook but `authorize`. Another package writes to the
 books when the app calls `post` from that package's hook, such as `onIssued`
-of `@elements/accounting-invoices`. `source` and `sourceId` name the app's
-record in any text, and a second post of the same two writes nothing.
-`day` is written `"2026-12-14"`, and the answer is the transaction's id, a
-UUID. A bank package's hook calls `importTransactions` the same way (see
-API).
+of `@elements/accounting-invoices`. `post` takes a `Posting`, whose lines
+are each a `PostedLine`, and returns the transaction's id, a UUID. A bank
+package's hook calls `importTransactions` the same way (see API).
+
+```ts
+interface Posting {
+  postedOn: string;     // a calendar day, "2026-12-14"
+  memo: string;
+  lines: PostedLine[];  // the debits and the credits sum to the same cents
+  source?: string;      // with sourceId, names the app's record in any text:
+  sourceId?: string;    // a second post of the same two writes nothing
+}
+
+interface PostedLine {
+  code: string;         // the four digit code of an account of the chart
+  debitCents: number;   // a line is a debit or a credit: the other is 0
+  creditCents: number;
+}
+```
 
 ```ts app/books/postings.ts
 import * as ledger from "@elements/accounting-ledger";
@@ -182,63 +196,6 @@ The services scaffold shows this package in a full app:
 `apps/services/setup/packages.ts` and
 `apps/services/app/pages/books/journal/template.ehtml`.
 
-## Tables
-
-The tables are in the `accountingLedger` Postgres schema. Every table has
-`id` (a UUID), `createdAt` and `updatedAt`.
-
-| Table | Columns |
-|---|---|
-| `accounts` | `code` (four digits, unique), `name`, `kind`. |
-| `books` | One row: `closedThroughOn`, the day the books are closed through, and `closedAt`. |
-| `transactions` | `postedOn`, `reference` (`TX-0001`, unique), `memo`, `status`, `source` with `sourceId` (both null or both set, unique together), `reversesId`. |
-| `entries` | `transactionId` (deleted with a draft), `accountId`, `debitCents`, `creditCents`. An entry is a debit or a credit, and neither is negative. |
-| `rules` | `pattern` (unique without regard to case), `kind`, `accountId`. |
-| `imports` | `source` and `sourceId` (unique together), `postedOn`, `description`, `amountCents`, `cashAccountId`, `status`, the suggested `accountId`, `confidence` and `reason`, the proposed account in `newAccountCode`, `newAccountName` and `newAccountKind`, and `transactionId`. |
-
-`source` and `sourceId` name a record of another package and have no
-foreign key. An account that has an entry, a rule or an import cannot be
-deleted.
-
-## Enums
-
-Each is exported from `@elements/accounting-ledger/models`.
-
-| Postgres type | TypeScript `enum` | Values |
-|---|---|---|
-| `accountingLedger.accountKind` | `AccountKind` | `asset`, `liability`, `equity`, `income`, `cogs`, `expense` |
-| `accountingLedger.transactionStatus` | `TransactionStatus` | `draft`, `posted` |
-| `accountingLedger.ruleKind` | `RuleKind` | `contains`, `exact` |
-| `accountingLedger.importStatus` | `ImportStatus` | `pending`, `review`, `posted`, `withdrawn` |
-| not a column | `ImportOutcome` | `posted`, `review`, `duplicate` |
-
-## Configuration
-
-`configure(opts?: AccountingLedgerOptions, hooks?: AccountingLedgerHooks): void`.
-The ledger has no option.
-
-## Hooks
-
-| Hook | Type | When the ledger calls it |
-|---|---|---|
-| `authorize` | `(action: AccountingLedgerAction) => boolean \| Promise<boolean>` | First in every page's `load`, every `@rpc` function and every write to the `journal` LiveTable. Only `true` allows. Any other answer, or no hook, is a `ForbiddenError`. An error the hook throws, such as `AuthError`, is thrown on unchanged. |
-| `classify` | `(transaction: ImportedTransaction, accounts: Account[]) => Classification \| Promise<Classification>` | For an imported transaction no saved rule matches. The answer is `{ accountId, confidence, reason, newAccount? }`: an id from `accounts`, a confidence from 0 to 1, and an account to create when a person approves it. The import then waits on the review page with the suggestion. A throw stores the error message as the reason. |
-
-## Permissions
-
-| `AccountingLedgerAction` | Functions that pass it to `authorize` |
-|---|---|
-| `Read` | The `load` of every page but `books-check`, `searchJournal`, `moreJournal`, `refreshEquation` |
-| `Post` | `createTransaction`, `saveTransaction`, `postTransaction`, `discardTransaction`, `reverseTransaction`, `reenterTransaction`, and each write to the `journal` LiveTable |
-| `ManageAccounts` | `saveAccount`, `saveChart` |
-| `Approve` | `approveImport`, `approveImports`, `approveAtOrAbove` |
-| `ManageRules` | `saveRule`, `deleteRule` |
-| `Verify` | The `load` of the `books-check` page, `checkBooks` |
-| `Close` | `closeBooksThrough`, `reopenBooksThrough` |
-
-A function with no `@rpc` build tag, such as `post` or `importTransactions`,
-does not call `authorize`. The app code that calls it decides who may.
-
 ## Exports
 
 | Import | What it has |
@@ -248,6 +205,13 @@ does not call `authorize`. The app code that calls it decides who may.
 | `@elements/accounting-ledger/pages/<folder>` | A page's `load(req, res)`, its data type and its links type. |
 | `@elements/accounting-ledger/pages/<folder>/template` | The page's template. |
 | `@elements/accounting-ledger/templates/<folder>` | A smaller template for an app's own page. |
+
+## Hooks
+
+| Hook | Type | When the ledger calls it |
+|---|---|---|
+| `authorize` | `(action: AccountingLedgerAction) => boolean \| Promise<boolean>` | First in every page's `load`, every `@rpc` function and every write to the `journal` LiveTable. Only `true` allows. Any other answer, or no hook, is a `ForbiddenError`. An error the hook throws, such as `AuthError`, is thrown on unchanged. |
+| `classify` | `(transaction: ImportedTransaction, accounts: Account[]) => Classification \| Promise<Classification>` | For an imported transaction no saved rule matches. An `ImportedTransaction` is `{ source, sourceId, postedOn, description, amountCents }` and an `Account` is `{ id, code, name, kind }`. The answer is `{ accountId, confidence, reason, newAccount? }`: an id from `accounts`, a confidence from 0 to 1, a sentence a person reads, and a `{ code, name, kind }` to create when a person approves it. The hook posts nothing, whatever its confidence. The import then waits on the review page with the suggestion. A throw stores the error message as the reason. |
 
 ## Pages
 
@@ -279,6 +243,11 @@ the link back after `transaction(reference)`.
 | `equation-band`, `<EquationBand>` | `amounts` from `equationTotals(day)`, `day`, `journal`, and optional `view`, `back`, `equation` (the address of the equation page) and `class`. |
 | `equation-effect`, `<EquationEffect>` | `effects` from `effectsOfSource`, `effectsOfSources` or `effectOfTransaction`, `links` (`{ transaction: (reference: string) => string; equation: string \| null }`), and optional `back` (`{ href, text }`, the page the template is on), `transactionLink` and `empty`. It draws what a record of another package did to the books on that record's page. |
 
+## Configuration
+
+`configure(opts?: AccountingLedgerOptions, hooks?: AccountingLedgerHooks): void`.
+The ledger has no option.
+
 ## API
 
 A day is a calendar day written `"2026-12-14"`. An amount is an integer
@@ -289,10 +258,10 @@ whose code is `1500` or above is a long-term asset.
 
 | Posting and accounts | What it does |
 |---|---|
-| `post(posting: Posting): string` | Posts a transaction and returns its id. `Posting` is `{ postedOn, memo, lines, source?, sourceId? }` and a line is `{ code, debitCents, creditCents }`. It throws when debits and credits differ, and when the day is in a closed period. |
+| `post(posting: Posting): string` | Posts a transaction and returns its id. `Posting` is `{ postedOn, memo, lines, source?, sourceId? }` and each of `lines` is a `PostedLine`, `{ code, debitCents, creditCents }`. A balanced pair: `{ code: "1100", debitCents: 12500, creditCents: 0 }` and `{ code: "4000", debitCents: 0, creditCents: 12500 }`. It throws when debits and credits differ, and when the day is in a closed period. The transaction is posted at once, with no draft and no approval, and `post` adds no account: each `code` is already in the chart. |
 | `reverse(transactionId: string, options?: { postedOn?: string; memo?: string }): string` | Posts the reversal of a posted transaction and returns its id. A posted transaction is never changed or deleted. Reversing a second time returns the first reversal. |
 | `closeBooks(through: string): string`, `reopenBooks(through?: string): string \| null`, `closedThrough(): string \| null` | Close the books through a day, move that day back or open every period, and read the day. A reversal, a correction or an import dated in a closed period is dated the first open day. |
-| `addAccounts(accounts: NewAccount[]): void` | Adds accounts. An account whose code exists takes the new name and kind. |
+| `addAccounts(accounts: NewAccount[]): void` | Adds accounts. A `NewAccount` is `{ code: "1010", name: "Checking", kind: AccountKind.Asset }`. An account whose code exists takes the new name and kind. |
 | `listAccounts(): Account[]`, `findAccount(code: string): Account`, `findAccountById(id: string): Account` | Read the chart of accounts. The two finders throw when no account matches. |
 | `accountBalances(): AccountBalance[]`, `ledgerBalance(code: string, asOf: string): number` | Each account with its entry count and balance, and one account's balance at the end of a day. |
 | `findTransaction(reference: string): Transaction` | One transaction with its status. |
@@ -303,7 +272,7 @@ whose code is `1500` or above is a long-term asset.
 
 | Statements and cash | What it returns |
 |---|---|
-| `incomeStatement(range: DateRange): IncomeStatement` | Revenue, cost of sales, operating costs and net income of a period. |
+| `incomeStatement(range: DateRange): IncomeStatement` | Revenue, cost of sales, operating costs and net income of a period. A `DateRange` is `{ from: "2026-01-01", to: "2026-12-31" }`, both days counted. |
 | `balanceSheet(asOf: string): BalanceSheet` | Assets, liabilities and equity at the end of a day. Equity ends with the line "Net income to date" (`NET_INCOME_TO_DATE`). |
 | `cashFlow(range: DateRange): CashFlow` | The cash flow statement of a period by the indirect method. |
 | `statements(range?)`, `accountSums(range?)`, `accountSumsByMonth(range?)` | The three statements from one query, and the sums they are built from. |
@@ -319,19 +288,19 @@ whose code is `1500` or above is a long-term asset.
 | `equationRows(query?: EquationQuery): EquationWindow` | One page of the accounting equation worksheet. The query is `{ from?, to?, account?, search?, page? }`. |
 | `equationTotals(asOf?: string): EquationAmounts` | The balance of each part of the equation at the end of a day. `equationDifferenceCents(amounts)` is 0 when assets equal liabilities plus equity. |
 | `effectsOfSource(source: string, sourceId: string): TransactionEffect[]` | What the posted transaction of one source record changed each part of the equation by, with the transaction that reverses it. |
-| `effectsOfSources(records: SourceRecord[]): TransactionEffect[]` | The same for several records, oldest first. |
+| `effectsOfSources(records: SourceRecord[]): TransactionEffect[]` | The same for several records, each `{ source, sourceId }`, oldest first. |
 | `effectOfTransaction(id: string): TransactionEffect`, `effectOfLines(accounts, lines)`, `netEffect(effects)` | The effect of one transaction, of lines a page holds, and the sum of several effects. |
 
 | Imports and rules | What it does |
 |---|---|
-| `importTransaction(transaction: ImportedTransaction): ImportResult` | Imports one transaction: `{ source, sourceId, postedOn, description, amountCents, cashAccountId? or cashAccountCode? }`. A negative amount is money that left the cash account. The result is `{ status: ImportOutcome, transactionId?, importId? }`. A source record imported before is `duplicate`. A matching rule posts the entry at once, and the longest matching pattern is used. |
+| `importTransaction(transaction: ImportedTransaction): ImportResult` | Imports one transaction: `{ source, sourceId, postedOn, description, amountCents, cashAccountId? or cashAccountCode? }`. A negative amount is money that left the cash account. The result is `{ status: ImportOutcome, transactionId?, importId? }`. A source record imported before is `duplicate`. A matching rule posts the entry at once, and the longest matching pattern is used. An import no rule matches posts nothing until `approveImport` approves it. |
 | `importTransactions(transactions: ImportedTransaction[], options?: { classify?: boolean }): ImportResult[]` | Imports several in one database transaction, then calls `classify` for each row no rule matched. With `{ classify: false }` those rows are stored as `pending`. |
 | `classifyPending(limit = 50): number` | Classifies up to `limit` pending rows and returns how many. A job calls it until it returns 0. |
 | `findImport(source: string, sourceId: string): ImportState \| undefined` | The import of a source record. |
 | `correctImport(source, sourceId, change: { postedOn?, description?, amountCents? }): ImportState` | Applies a change the bank reported. A posted import is reversed and posted again with the new amount. |
 | `withdrawImport(source, sourceId): ImportState` | Gives the import the status `withdrawn` and reverses its transaction when it was posted. |
 | `listPendingImports(limit?, offset?)`, `countPendingImports()`, `listPendingImportsPage(page?)` | The imports that wait, oldest first. |
-| `listRules()`, `listRulesPage(page?)`, `matchRule(description: string)`, `addRules(rules: NewRule[]): number` | Read the rules, find the rule that matches a description, and add rules by account code. |
+| `listRules()`, `listRulesPage(page?)`, `matchRule(description: string)`, `addRules(rules: NewRule[]): number` | Read the rules, find the rule that matches a description, and add rules by account code. A `NewRule` is `{ pattern: "ACME HOSTING", code: "6000", kind?: RuleKind }`. |
 | `derivePattern(description: string): string` | The description with its dates, trailing reference numbers and card digits removed. |
 
 | `@rpc` function | What it does |
@@ -341,11 +310,56 @@ whose code is `1500` or above is a long-term asset.
 | `postTransaction(transactionId: string): Transaction`, `discardTransaction(transactionId: string): void` | Post a draft whose lines balance, or delete a draft. |
 | `reverseTransaction(transactionId: string): string`, `reenterTransaction(transactionId: string): string` | Reverse a posted transaction and return the reversal's reference. The second also starts a draft with the same lines and returns the draft's reference. |
 | `searchJournal`, `moreJournal`, `refreshEquation` | Read a page of the journal or of the equation worksheet again. |
-| `saveAccount(account: SavedAccount): Account`, `saveChart(accounts: NewAccount[]): Account[]` | Add or change one account, or save a chart of accounts in one call. |
+| `saveAccount(account: SavedAccount): Account`, `saveChart(accounts: NewAccount[]): Account[]` | Add or change one account, or save a chart of accounts in one call. A `SavedAccount` is `{ id?, code, name, kind }`, and an `Account` is `{ id, code, name, kind }`. |
 | `approveImport(importId: string, approval?: Approval): Approved` | Posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`. An account that differs from the suggestion saves a rule. |
 | `approveImports(importIds: string[]): Approved[]`, `approveAtOrAbove(confidence: number): Approved[]` | Post several imports to their suggested accounts. |
-| `saveRule(rule: SavedRule): Rule`, `deleteRule(id: string): void` | Add, change or delete a rule. |
+| `saveRule(rule: SavedRule): Rule`, `deleteRule(id: string): void` | Add, change or delete a rule. A `SavedRule` is `{ id?, pattern, kind?, accountId }`. |
 | `closeBooksThrough(through)`, `reopenBooksThrough(through?)`, `checkBooks()` | The `@rpc` forms of `closeBooks`, `reopenBooks` and `verify`. |
+
+## Permissions
+
+| `AccountingLedgerAction` | Functions that pass it to `authorize` |
+|---|---|
+| `Read` | The `load` of every page but `books-check`, `searchJournal`, `moreJournal`, `refreshEquation` |
+| `Post` | `createTransaction`, `saveTransaction`, `postTransaction`, `discardTransaction`, `reverseTransaction`, `reenterTransaction`, and each write to the `journal` LiveTable |
+| `ManageAccounts` | `saveAccount`, `saveChart` |
+| `Approve` | `approveImport`, `approveImports`, `approveAtOrAbove` |
+| `ManageRules` | `saveRule`, `deleteRule` |
+| `Verify` | The `load` of the `books-check` page, `checkBooks` |
+| `Close` | `closeBooksThrough`, `reopenBooksThrough` |
+
+A function with no `@rpc` build tag, such as `post` or `importTransactions`,
+does not call `authorize`. The app code that calls it decides who may.
+
+## Tables
+
+The tables are in the `accountingLedger` Postgres schema. Every table has
+`id` (a UUID), `createdAt` and `updatedAt`.
+
+| Table | Columns |
+|---|---|
+| `accounts` | `code` (four digits, unique), `name`, `kind`. |
+| `books` | One row: `closedThroughOn`, the day the books are closed through, and `closedAt`. |
+| `transactions` | `postedOn`, `reference` (`TX-0001`, unique), `memo`, `status`, `source` with `sourceId` (both null or both set, unique together), `reversesId`. |
+| `entries` | `transactionId` (deleted with a draft), `accountId`, `debitCents`, `creditCents`. An entry is a debit or a credit, and neither is negative. |
+| `rules` | `pattern` (unique without regard to case), `kind`, `accountId`. |
+| `imports` | `source` and `sourceId` (unique together), `postedOn`, `description`, `amountCents`, `cashAccountId`, `status`, the suggested `accountId`, `confidence` and `reason`, the proposed account in `newAccountCode`, `newAccountName` and `newAccountKind`, and `transactionId`. |
+
+`source` and `sourceId` name a record of another package and have no
+foreign key. An account that has an entry, a rule or an import cannot be
+deleted.
+
+## Enums
+
+Each is exported from `@elements/accounting-ledger/models`.
+
+| Postgres type | TypeScript `enum` | Values |
+|---|---|---|
+| `accountingLedger.accountKind` | `AccountKind` | `asset`, `liability`, `equity`, `income`, `cogs`, `expense` |
+| `accountingLedger.transactionStatus` | `TransactionStatus` | `draft`, `posted` |
+| `accountingLedger.ruleKind` | `RuleKind` | `contains`, `exact` |
+| `accountingLedger.importStatus` | `ImportStatus` | `pending`, `review`, `posted`, `withdrawn` |
+| not a column | `ImportOutcome` | `posted`, `review`, `duplicate` |
 
 ## Tests
 
