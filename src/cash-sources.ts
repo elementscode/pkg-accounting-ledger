@@ -1,5 +1,5 @@
 import { journalQuery } from "./filter";
-import { Account, Back, JournalLine } from "./models";
+import { Account, AccountKind, Back, JournalLine } from "./models";
 import { wholeAccountingDollars } from "./money";
 import { AccountSums, DateRange, cashHeld, isCash, linesBefore, linesWithin } from "./statements";
 
@@ -57,6 +57,17 @@ function byTransaction(lines: JournalLine[]): JournalLine[][] {
   return [...found.values()];
 }
 
+/* The name of a movement. Cash that went out against a revenue account was
+   paid back to customers, so that use is named as refunds and does not read
+   as the revenue of the same name among the sources. */
+function movementName(group: string, account: Account): string {
+  if (group === "use" && account.kind === AccountKind.Income) {
+    return `${account.name} refunds`;
+  }
+
+  return account.name;
+}
+
 /* The amounts of a list as movements, largest first. */
 function movements(
   group: string,
@@ -77,7 +88,7 @@ function movements(
 
     rows.push({
       id: `${group} ${account.code}`,
-      label: account.name,
+      label: movementName(group, account),
       code: account.code,
       cents,
       amount: money(cents),

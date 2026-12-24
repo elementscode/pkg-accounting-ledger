@@ -6,7 +6,7 @@ import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
 import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
 import { Field } from "@elements/ui/field";
-import { FormFooter, FormRow, FormSection } from "@elements/ui/form-section";
+import { FormRow, FormSection } from "@elements/ui/form-section";
 import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
 import { PageHeader } from "@elements/ui/page-header";
@@ -181,12 +181,9 @@ function changeButton(change: AccountForm): HTMLElement | null {
               <Input name="name" value={form.name} placeholder="Cloud Hosting" />
             </Field>
 
-            <p class="accounting-ledger-form-error" role="alert">{form.error}</p>
+            <Button slot="footer" type="submit" variant="primary">Add account</Button>
+            <p slot="footer" class="accounting-ledger-form-error" role="alert">{form.error}</p>
           </FormSection>
-
-          <FormFooter>
-            <Button type="submit" variant="primary">Add account</Button>
-          </FormFooter>
         </form>
       </CardContent>
     </Card>
@@ -256,7 +253,7 @@ function changeButton(change: AccountForm): HTMLElement | null {
                 <span e:else class="accounting-ledger-accounts-name">{balance.account.name}</span>
               </TableCell>
               <TableCell class="accounting-ledger-accounts-code">{balance.account.code}</TableCell>
-              <TableCell align="end">{balance.entries}</TableCell>
+              <TableCell align="end">{balance.entries.toLocaleString("en-US")}</TableCell>
               <TableCell align="end">{money(balance.cents)}</TableCell>
               <TableCell align="end">
                 <Button

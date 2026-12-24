@@ -35,11 +35,15 @@
   }
 
   /* The account select, with the rule pattern under it when one will be
-     saved. */
+     saved. It is as wide as its longest account's name needs, which the
+     template works out, up to about a quarter of the window and never
+     over 22rem, so a name is not cut while the description beside it has
+     room to give, and the table still fits a window 1270px wide. */
   .accounting-ledger-review-account {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    width: min(clamp(12rem, 24vw, 22rem), var(--accounting-ledger-review-account, 12rem));
     min-width: 12rem;
   }
 

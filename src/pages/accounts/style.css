@@ -9,6 +9,13 @@
     font-weight: var(--weight-semibold);
   }
 
+  /* The name of a group starts where the heading of its column and the
+     accounts under it start: at the frame's own spacing, which the Table
+     reads for the cell's sides. */
+  .accounting-ledger-accounts-group > th {
+    --item-padding-x: var(--table-frame-spacing);
+  }
+
   /* An account sits under the name of its group. */
   .accounting-ledger-accounts-name {
     display: inline-block;

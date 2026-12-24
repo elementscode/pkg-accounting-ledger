@@ -1,17 +1,16 @@
 @layer reset, tokens, base, components, templates, utilities, overrides;
 
 @layer templates {
-  /* The length of the period, with its quarters or months under it, in the
-     row under the page's header. The block always keeps the room the second
-     row needs, so choosing a length moves neither control nor the page under
-     them. */
+  /* The length of the period, with its quarters or months beside it, in
+     the row under the page's header. Choosing a length opens the page of
+     that length, so no room is held for the second control, and it moves
+     to a line of its own only where the row is too narrow for both. */
   .accounting-ledger-statements-periods {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
     max-width: 100%;
-    min-height: calc(var(--control-height, 2.5rem) + var(--space-2) + var(--control-height-sm, 2rem));
   }
 
   .accounting-ledger-statements .toggle-group {

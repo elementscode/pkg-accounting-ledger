@@ -132,6 +132,24 @@ function accountOptions(accounts: Account[], item: PendingImport): { value: stri
   return options;
 }
 
+/* How wide a character of an account's name is at most, as a part of the
+   size of the type, and the room the select's own edge and arrow take. */
+const NAME_CHARACTER = 0.56;
+const SELECT_CHROME = 3.5;
+
+/* The width the account select needs to show its longest account whole,
+   in ems, so it follows the size of the select's own type. The stylesheet
+   caps it, and the description gives the room. */
+function accountWidth(accounts: Account[]): string {
+  let longest = "Pick an account".length;
+
+  for (const account of accounts) {
+    longest = Math.max(longest, account.code.length + 1 + account.name.length);
+  }
+
+  return `--accounting-ledger-review-account: ${(longest * NAME_CHARACTER + SELECT_CHROME).toFixed(1)}em`;
+}
+
 /* An account other than the suggestion saves a rule, and so does any
    account when there was no suggestion. The proposed account saves none. */
 function savesRule(row: ReviewRow): boolean {
@@ -357,7 +375,7 @@ function waitingCount(waiting: number): string {
         </Button>
       </Toolbar>
 
-      <Table label="Pending transactions">
+      <Table label="Pending transactions" style={accountWidth(data.accounts)}>
         <table>
           <thead>
             <tr>
@@ -401,6 +419,7 @@ function waitingCount(waiting: number): string {
                     options={accountOptions(data.accounts, row.item)}
                     aria-label="Account"
                     disabled={row.done}
+                    block
                   />
 
                   <label class={["accounting-ledger-review-rule", !savesRule(row) && "is-held"]}>

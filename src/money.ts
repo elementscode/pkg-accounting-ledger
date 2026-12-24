@@ -33,6 +33,12 @@ const compact = new Intl.NumberFormat("en-US", {
 
 /** Cents in accounting notation: "$1,234.56", and "($2,245.00)" for a negative amount. */
 export function accountingDollars(cents: number): string {
+  // An amount of nothing has no sign. A credit balance of zero is negative
+  // zero, which would be written "($0.00)".
+  if (cents === 0) {
+    return accounting.format(0);
+  }
+
   return accounting.format(toDollars(cents));
 }
 

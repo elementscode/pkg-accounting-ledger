@@ -13,7 +13,7 @@ import { Button, ButtonLink } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
 import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
 import { Field } from "@elements/ui/field";
-import { FormFooter, FormRow, FormSection } from "@elements/ui/form-section";
+import { FormRow, FormSection } from "@elements/ui/form-section";
 import { Input } from "@elements/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@elements/ui/item";
 import { NativeSelect } from "@elements/ui/native-select";
@@ -332,12 +332,9 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
               <NativeSelect name="accountId" value={form.accountId} options={accountOptions(data.accounts)} />
             </Field>
 
-            <p class="accounting-ledger-form-error" role="alert">{form.error}</p>
+            <Button slot="footer" type="submit" variant="primary">Add rule</Button>
+            <p slot="footer" class="accounting-ledger-form-error" role="alert">{form.error}</p>
           </FormSection>
-
-          <FormFooter>
-            <Button type="submit" variant="primary">Add rule</Button>
-          </FormFooter>
         </form>
       </CardContent>
     </Card>

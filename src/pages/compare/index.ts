@@ -63,12 +63,12 @@ export default function load(req: Request, res: Response): CompareData {
   const compared = comparedPeriods(listAccounts(), accountSumsByMonth(), whole, span);
 
   return {
-    title: "Compare periods",
+    title: "Compare",
     view: { span },
     periodLabel: rangeLabel(whole ?? undefined),
     spans: { month: compareQuery("month"), quarter: compareQuery("quarter") },
-    income: incomeComparisonOf(compared, backTo(here, "Compare periods", "income-title")),
-    balance: balanceComparisonOf(compared, backTo(here, "Compare periods", "balance-title")),
-    cash: cashComparisonOf(compared, backTo(here, "Compare periods", "cash-title")),
+    income: incomeComparisonOf(compared, backTo(here, "Compare", "income-title")),
+    balance: balanceComparisonOf(compared, backTo(here, "Compare", "balance-title")),
+    cash: cashComparisonOf(compared, backTo(here, "Compare", "cash-title")),
   };
 }

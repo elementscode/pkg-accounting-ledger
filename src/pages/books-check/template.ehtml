@@ -6,7 +6,7 @@ import { Button } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
 import { DetailItem, DetailList } from "@elements/ui/detail-list";
 import { Field } from "@elements/ui/field";
-import { FormFooter, FormSection } from "@elements/ui/form-section";
+import { FormSection } from "@elements/ui/form-section";
 import { Input } from "@elements/ui/input";
 import { PageHeader } from "@elements/ui/page-header";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
@@ -51,9 +51,9 @@ function checked(report: VerifyReport): string {
 }
 
 /* The day the books are closed through, in words, or null when no period is closed. */
-function closedDay(report: VerifyReport): string | null {
+function closedDay(report: VerifyReport): string {
   if (report.closedThroughOn === null) {
-    return null;
+    return "Not closed";
   }
 
   return new Date(report.closedThroughOn).toLocaleDateString("en-US", DAY);
@@ -184,7 +184,6 @@ function reopen(data: BooksCheckData, form: Form): void {
             <DetailItem
               label="Closed through"
               value={closedDay(data.report)}
-              unknownLabel="No period is closed"
             />
           </DetailList>
 
@@ -192,13 +191,10 @@ function reopen(data: BooksCheckData, form: Form): void {
             <Input type="date" name="through" value={form.through} />
           </Field>
 
-          <p class="accounting-ledger-form-error" role="alert">{form.error}</p>
+          <Button slot="footer" variant="primary" onclick={() => close(data, form)}>Close through this day</Button>
+          <Button slot="footer" variant="outline" onclick={() => reopen(data, form)}>Reopen</Button>
+          <p slot="footer" class="accounting-ledger-form-error" role="alert">{form.error}</p>
         </FormSection>
-
-        <FormFooter>
-          <Button variant="primary" onclick={() => close(data, form)}>Close through this day</Button>
-          <Button variant="outline" onclick={() => reopen(data, form)}>Reopen</Button>
-        </FormFooter>
       </CardContent>
     </Card>
   </div>

@@ -102,10 +102,10 @@ test("compare", () => {
   test("an amount links to its entries and carries the comparison as the way back", () => {
     seedChart();
 
-    const from = { href: "/statements/compare#income-title", text: "Compare periods" };
+    const from = { href: "/statements/compare#income-title", text: "Compare" };
     const income = incomeComparison(ACCOUNTS, LINES, "month", from);
     const revenue = income.rows.find((row) => row.label === "Total revenue");
-    const back = "back=%2Fstatements%2Fcompare%23income-title&backText=Compare%20periods";
+    const back = "back=%2Fstatements%2Fcompare%23income-title&backText=Compare";
 
     equal(revenue?.cells[1].query, `?kinds=income&from=2026-02-01&to=2026-02-28&${back}`);
     equal(revenue?.cells[2].total, true);
@@ -188,7 +188,7 @@ test("compare", () => {
     equal(february?.amount, "$2,000");
     assert(february?.query.startsWith("?account=4000&from=2026-02-01&to=2026-02-28"), "a cell has no entries to open");
     assert(february?.query.includes("back=%2Fserved%2Fcompare%23income-title"), "a cell has no way back");
-    assert(february?.query.includes("backText=Compare%20periods"), "the way back has no words");
+    assert(february?.query.includes("backText=Compare"), "the way back has no words");
     equal(bank?.cells.find((cell) => cell.id.startsWith("2026-02 "))?.amount, "$3,000");
     equal(data.spans.quarter, "?span=quarter");
     assert(page.includes(`href='${LINKS.journal}?account=4000&amp;from=2026-02-01`), "a cell does not open the journal of the links");
