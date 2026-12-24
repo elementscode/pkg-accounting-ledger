@@ -72,7 +72,9 @@ function referenceOf(role: Role, accounts: PostingAccounts): string {
   const reference = accounts[role] || defaults[role];
 
   if (!reference) {
-    throw new ValidationError(`This posting needs accounts.${role}: the code or the id of an account.`);
+    throw new ValidationError(
+      `This posting needs accounts.${role}: the code or the id of an account.`,
+    );
   }
 
   return reference;
@@ -83,11 +85,14 @@ function referenceOf(role: Role, accounts: PostingAccounts): string {
    picks another account and never adds one. */
 function accountOf(role: Role, reference: string, found: Account[]): Account {
   const byId = UUID.test(reference);
-  const account = found.find((each) => (byId ? each.id === reference.toLowerCase() : each.code === reference));
+  const account = found.find((each) => {
+    return byId ? each.id === reference.toLowerCase() : each.code === reference;
+  });
 
   if (!account) {
     throw new NotFoundError(
-      `No account has the ${byId ? "id" : "code"} ${reference}, which this posting uses for accounts.${role}.`,
+      `No account has the ${byId ? "id" : "code"} ${reference}, ` +
+        `which this posting uses for accounts.${role}.`,
     );
   }
 
@@ -119,7 +124,9 @@ function accountsOf(roles: Role[], accounts: PostingAccounts): Map<Role, Account
       or id = any(${named.filter((reference) => UUID.test(reference))}::uuid[])
   `.all();
 
-  return new Map(roles.map((role) => [role, accountOf(role, references.get(role) as string, found)]));
+  return new Map(roles.map((role) => {
+    return [role, accountOf(role, references.get(role) as string, found)];
+  }));
 }
 
 /* Posts the lines of a money event and returns the transaction. A line with
@@ -130,7 +137,9 @@ function accountsOf(roles: Role[], accounts: PostingAccounts): Map<Role, Account
    commit. */
 function postLines(event: MoneyPosting, lines: RoleLine[]): Transaction {
   if (!event.source || !event.sourceId) {
-    throw new ValidationError("A posting of a payment, refund, payout, receipt or invoice needs a source and a sourceId.");
+    throw new ValidationError(
+      "A posting of a payment, refund, payout, receipt or invoice needs a source and a sourceId.",
+    );
   }
 
   const kept = lines.filter((line) => !(line.debitCents === 0 && line.creditCents === 0));
@@ -165,11 +174,12 @@ export function postPayment(payment: PaymentPosting): Transaction {
   const feeCents = payment.feeCents ?? 0;
   const taxCents = payment.taxCents ?? 0;
   const shippingCents = payment.shippingCents ?? 0;
+  const paidFor = ROLE_OF[payment.for ?? PaymentFor.Revenue];
 
   return postLines(payment, [
     debit("processor", payment.grossCents - feeCents),
     debit("fees", feeCents),
-    credit(ROLE_OF[payment.for ?? PaymentFor.Revenue], payment.grossCents - taxCents - shippingCents),
+    credit(paidFor, payment.grossCents - taxCents - shippingCents),
     credit("shipping", shippingCents),
     credit("salesTax", taxCents),
   ]);
