@@ -1,6 +1,7 @@
 {
   name: "@elements/accounting-ledger",
   description: "The books of a business, for bookkeeping and accounting: a double-entry general ledger, a chart of accounts, journal entries, and the income statement, balance sheet and cash flow statement.",
+  keywords: ["financial statements", "p&l", "profit and loss", "debits and credits", "finances", "gl"],
   version: "0.1.0",
 
   package: {
