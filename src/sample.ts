@@ -6,10 +6,18 @@ import {
   ImportOutcome,
   ImportedTransaction,
   NewAccount,
+  STANDARD_CHART,
   kindName,
   localToday,
 } from "./models";
-import { addAccounts, listAccounts, post, reverse, transactionById } from "./services";
+import {
+  addAccounts,
+  addStandardChart,
+  listAccounts,
+  post,
+  reverse,
+  transactionById,
+} from "./services";
 
 /*
  * Sample books for a new app: what a small company's ledger holds that no
@@ -65,41 +73,6 @@ export interface SampleCounts {
   /** Imports stored that wait on the review page. */
   pendingImports: number;
 }
-
-/* The chart a small company starts with. It has the account of every code
-   in POSTING_ACCOUNTS, so postPayment and the four functions beside it post
-   to it with no `accounts`. */
-const SAMPLE_CHART: NewAccount[] = [
-  { code: "1010", name: "Checking", kind: AccountKind.Asset },
-  { code: "1020", name: "Savings", kind: AccountKind.Asset },
-  { code: "1050", name: "Payment Processor Balance", kind: AccountKind.Asset },
-  { code: "1100", name: "Accounts Receivable", kind: AccountKind.Asset },
-  { code: "1200", name: "Prepaid Expenses", kind: AccountKind.Asset },
-  { code: "1500", name: "Equipment", kind: AccountKind.Asset },
-  { code: "2000", name: "Accounts Payable", kind: AccountKind.Liability },
-  { code: "2010", name: "Business Credit Card", kind: AccountKind.Liability },
-  { code: "2100", name: "Payroll Liabilities", kind: AccountKind.Liability },
-  { code: "2200", name: "Sales Tax Payable", kind: AccountKind.Liability },
-  { code: "2300", name: "Deferred Revenue", kind: AccountKind.Liability },
-  { code: "3000", name: "Owner's Capital", kind: AccountKind.Equity },
-  { code: "3100", name: "Owner's Draws", kind: AccountKind.Equity },
-  { code: "3900", name: "Retained Earnings", kind: AccountKind.Equity },
-  { code: "4000", name: "Sales", kind: AccountKind.Income },
-  { code: "4900", name: "Interest Income", kind: AccountKind.Income },
-  { code: "5100", name: "Payment Processing Fees", kind: AccountKind.Cogs },
-  { code: "6000", name: "Salaries and Wages", kind: AccountKind.Expense },
-  { code: "6010", name: "Payroll Taxes", kind: AccountKind.Expense },
-  { code: "6100", name: "Software Subscriptions", kind: AccountKind.Expense },
-  { code: "6200", name: "Contractors", kind: AccountKind.Expense },
-  { code: "6300", name: "Legal and Accounting", kind: AccountKind.Expense },
-  { code: "6400", name: "Advertising and Marketing", kind: AccountKind.Expense },
-  { code: "6500", name: "Office Expenses", kind: AccountKind.Expense },
-  { code: "6510", name: "Rent", kind: AccountKind.Expense },
-  { code: "6700", name: "Insurance", kind: AccountKind.Expense },
-  { code: "6800", name: "Bank Fees", kind: AccountKind.Expense },
-  { code: "6950", name: "Interest Expense", kind: AccountKind.Expense },
-  { code: "6990", name: "Uncategorized Expense", kind: AccountKind.Expense },
-];
 
 const CHECKING = "1010";
 const SAVINGS = "1020";
@@ -522,23 +495,22 @@ function sameKind(kind: AccountKind, wanted: AccountKind): boolean {
   return kind === wanted || (costs.includes(kind) && costs.includes(wanted));
 }
 
-/* Adds the sample chart to books with no account. Books with a chart get
-   only the accounts the sample posts to that the chart has no code for, and
-   no account of the app is renamed. An account of the app that has one of
-   those codes and another kind is refused, before anything is written.
-   Returns how many accounts were added. */
+/* Adds the standard chart to books with no account, through
+   addStandardChart. Books with a chart get only the accounts the sample
+   posts to that the chart has no code for, and no account of the app is
+   renamed. An account of the app that has one of those codes and another
+   kind is refused, before anything is written. Returns how many accounts
+   were added. */
 function addChart(codes: Set<string>): number {
   const existing = listAccounts();
 
   if (existing.length === 0) {
-    addAccounts(SAMPLE_CHART);
-
-    return SAMPLE_CHART.length;
+    return addStandardChart();
   }
 
   const missing: NewAccount[] = [];
 
-  for (const wanted of SAMPLE_CHART.filter((account) => codes.has(account.code))) {
+  for (const wanted of STANDARD_CHART.filter((account) => codes.has(account.code))) {
     const found = existing.find((account: Account) => account.code === wanted.code);
 
     if (!found) {

@@ -47,6 +47,7 @@ export {
   SavedAccount,
   accountBalances,
   addAccounts,
+  addStandardChart,
   closeBooks,
   closeBooksThrough,
   closedThrough,

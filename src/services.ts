@@ -14,6 +14,7 @@ import {
   NewAccount,
   PostedLine,
   Posting,
+  STANDARD_CHART,
   Sides,
   Transaction,
   TransactionStatus,
@@ -113,6 +114,42 @@ export function addAccounts(accounts: NewAccount[]): void {
       `;
     }
   });
+}
+
+/**
+ * Adds the accounts of STANDARD_CHART whose codes the chart of accounts
+ * does not have, and returns how many it added. An account whose code
+ * exists is left as it is, with its name and its kind, so an app calls this
+ * each time it starts: the first call adds the chart, and a later call
+ * writes nothing.
+ *
+ * The call is one statement, so the chart is added in full or not at all.
+ * The accounts are written in the order of their codes, as addAccounts
+ * writes them, so two calls at once take the locks on the codes in the same
+ * order: one waits for the other and then adds nothing.
+ *
+ * @server
+ */
+export function addStandardChart(): number {
+  return db.query<{ id: string }>`
+    insert into accountingLedger.accounts (
+      code,
+      name,
+      kind
+    )
+    select
+      standard.code,
+      standard.name,
+      standard.kind::accountingLedger.accountKind
+    from unnest(
+      ${STANDARD_CHART.map((account) => account.code)}::text[],
+      ${STANDARD_CHART.map((account) => account.name)}::text[],
+      ${STANDARD_CHART.map((account) => account.kind)}::text[]
+    ) as standard (code, name, kind)
+    order by standard.code
+    on conflict (code) do nothing
+    returning id
+  `.all().length;
 }
 
 /* A line is a debit or a credit, in whole cents. */
