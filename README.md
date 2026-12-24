@@ -5,6 +5,8 @@ accounts, journal entries, the income statement, balance sheet and cash flow
 statement, and an import step that turns bank and payment processor
 transactions into journal entries. Money is an integer number of cents.
 
+Its page: https://elements.dev/packages/@elements/accounting-ledger
+
 ## Integration
 
 ### Install
