@@ -21,8 +21,8 @@ import {
   discardTransaction,
   journal,
   journalEntries,
+  journalPage,
   listAccounts,
-  moreJournal,
   postTransaction,
   reenterTransaction,
   reopenBooksThrough,
@@ -30,7 +30,6 @@ import {
   saveAccount,
   saveChart,
   saveTransaction,
-  searchJournal,
 } from "./services";
 import { checkBooks } from "./verify";
 
@@ -89,8 +88,7 @@ const GUARDED: Record<AccountingLedgerAction, Record<string, () => unknown>> = {
     "compare load": () => compareLoad(REQUEST, RESPONSE),
     "review load": () => reviewLoad(REQUEST, RESPONSE),
     "rules load": () => rulesLoad(REQUEST, RESPONSE),
-    searchJournal: () => searchJournal(noFilter()),
-    moreJournal: () => moreJournal(noFilter(), ""),
+    journalPage: () => journalPage(noFilter(), 0, 10),
     refreshEquation: () => refreshEquation(parseEquationFilter({}, "2026-12-15"), true),
   },
 

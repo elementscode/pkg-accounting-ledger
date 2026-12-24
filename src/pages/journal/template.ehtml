@@ -11,12 +11,13 @@ import {
 } from "@elements/ui/alert-dialog";
 import {
   backTo,
+  byNewest,
   filteredAccounts,
   filteredLines,
   isFiltered,
   journalQuery,
-  noFilter,
   parseFilter,
+  postedOnPage,
   searchAsked,
   setSubject,
   subjectOf,
@@ -26,10 +27,9 @@ import {
 import {
   createTransaction,
   discardTransaction,
-  moreJournal,
+  journalPage,
   postTransaction,
   reverseTransaction,
-  searchJournal,
 } from "../../services";
 import { Icon } from "@elements/ui/icon";
 import { Input } from "@elements/ui/input";
@@ -46,6 +46,7 @@ import {
   CellContent,
   EditableColumn,
   DataGrid,
+  GridSnapshot,
   RowAction,
   dataTable,
 } from "@elements/ui/data-grid";
@@ -55,8 +56,10 @@ import {
   AccountKind,
   EquationColumn,
   GridRow,
+  JOURNAL_PAGE_SIZES,
   JournalFilter,
   JournalLine,
+  JournalPlace,
   JournalTotals,
   TransactionStatus,
   accountLabel,
@@ -92,13 +95,38 @@ const KIND_TONES: Record<AccountKind, BadgeVariant> = {
    before. */
 const DAY_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
 
-/* Newest first, as the server pages them. Within a transaction a debit
-   sorts ahead of a credit, the order a journal lists them in. */
-const JOURNAL_ORDER = [
-  { id: "postedOn", desc: true },
-  { id: "reference", desc: true },
-  { id: "credit", desc: false },
-];
+/* The grid shows one page of the journal at a time, so it cannot measure
+   the entries of the other pages. Each column but the memo is given the
+   width of what it holds, in px: a day, a reference, a kind of account and
+   an amount in the millions. The memo takes the width that is left, and no
+   column changes width from one page to the next. */
+const WIDTHS: Record<string, number> = {
+  postedOn: 128,
+  reference: 104,
+  kind: 168,
+  amount: 144,
+  assets: 132,
+  equals: 44,
+  liabilities: 132,
+  plus: 44,
+  equity: 132,
+  debit: 144,
+  credit: 144,
+};
+
+/* The narrowest the memo gets, in px, before the grid scrolls sideways. A
+   longer memo ends in an ellipsis. */
+const MEMO_LEAST = 192;
+
+/* The width of the Account column, in px: room for the longest name in the
+   chart of accounts, from 160 to 296. The grid cannot measure a name, so
+   the width is reckoned from its length: a letter of a badge is 6.4px wide
+   on average, and the badge and the cell around it take 50px. */
+function accountWidth(accounts: Account[]): number {
+  const longest = Math.max(0, ...accounts.map((account) => accountLabel(account).length));
+
+  return Math.min(Math.max(Math.ceil(longest * 6.4) + 50, 160), 296);
+}
 
 /* A journal leaves the side a line does not post to blank. The grid holds
    an amount in dollars, and it is printed from its cents. */
@@ -120,24 +148,25 @@ function signed(value: number): string {
   return accountingDollars(toCents(value));
 }
 
-/* A transaction opened from a narrowed journal comes back to that journal,
-   so its link carries the address this page was asked for. */
-function openUrl(row: GridRow, data: JournalData, links: JournalLinks): string {
-  if (!isFiltered(data.filter)) {
+/* A transaction opened from a narrowed journal, or from a page of it after
+   the first, comes back to those entries, so its link carries the address
+   of the entries this page shows. */
+function openUrl(row: GridRow, data: JournalData, held: Held, links: JournalLinks): string {
+  if (!isFiltered(data.filter) && held.place.page === 0) {
     return links.transaction(row.reference);
   }
 
-  return links.transaction(row.reference) + transactionQuery(backTo(data.here, "Journal"));
+  return links.transaction(row.reference) + transactionQuery(backTo(held.here, "Journal"));
 }
 
 /* The reference links to its transaction. A row the server has not numbered
    yet has no page to link to. */
-function referenceCell(row: GridRow, data: JournalData, links: JournalLinks): CellContent {
+function referenceCell(row: GridRow, data: JournalData, held: Held, links: JournalLinks): CellContent {
   if (!String(row.reference).startsWith("TX-")) {
     return { text: row.reference, mono: true, muted: true };
   }
 
-  return { text: row.reference, href: openUrl(row, data, links), mono: true };
+  return { text: row.reference, href: openUrl(row, data, held, links), mono: true };
 }
 
 /* Only a line of a draft can be changed. A posted line is reversed. */
@@ -154,7 +183,6 @@ function equationAmount(accounts: Account[], column: EquationColumn, header: str
     header,
     type: "currency",
     cell: (row: GridRow) => signed(row[column] ?? 0),
-    size: 132,
     editable: (row: GridRow) => isDraft(row) && equationColumn(kindOf(accounts, row.accountId)) === column,
   };
 }
@@ -166,7 +194,6 @@ function signColumn(id: string, sign: string): EditableColumn<GridRow> {
     id,
     header: sign,
     align: "center",
-    size: 44,
     cellSelection: false,
     sortable: false,
     searchable: false,
@@ -193,7 +220,9 @@ function effectColumns(accounts: Account[]): EditableColumn<GridRow>[] {
   ];
 }
 
-function journalColumns(data: JournalData, links: JournalLinks): EditableColumn<GridRow>[] {
+/* The server sorts and narrows the journal, over every page of it, so no
+   column sorts, filters or groups the one page the grid holds. */
+function journalColumns(data: JournalData, held: Held, links: JournalLinks): EditableColumn<GridRow>[] {
   const accounts = data.accounts;
   const filter = data.filter;
 
@@ -214,7 +243,6 @@ function journalColumns(data: JournalData, links: JournalLinks): EditableColumn<
     header: "Amount",
     type: "currency",
     cell: (row: GridRow) => signed(row.amount),
-    size: 140,
     editable: isDraft,
   };
 
@@ -224,19 +252,17 @@ function journalColumns(data: JournalData, links: JournalLinks): EditableColumn<
       header: "Date",
       type: "date",
       format: DAY_FORMAT,
-      size: 130,
       editable: isDraft,
     },
     {
       key: "reference",
       header: "Ref",
-      size: 110,
-      cell: (row: GridRow) => referenceCell(row, data, links),
+      cell: (row: GridRow) => referenceCell(row, data, held, links),
     },
     {
       key: "memo",
       header: "Memo",
-      size: filter.effect ? 190 : 360,
+      size: MEMO_LEAST,
       editable: isDraft,
       rowHeader: true,
     },
@@ -245,11 +271,8 @@ function journalColumns(data: JournalData, links: JournalLinks): EditableColumn<
       header: "Account",
       type: "tag",
       options: accountOptions,
-      size: filter.effect ? 200 : 230,
       editable: isDraft,
       editor: "select",
-      facet: "select",
-      sortByOptions: true,
     },
     {
       id: "kind",
@@ -257,8 +280,6 @@ function journalColumns(data: JournalData, links: JournalLinks): EditableColumn<
       type: "tag",
       value: (row: GridRow) => kindOf(accounts, row.accountId),
       options: kindOptions,
-      facet: "select",
-      sortByOptions: true,
       hidden: true,
     },
     ...(filter.effect ? effectColumns(accounts) : [amount]),
@@ -267,11 +288,8 @@ function journalColumns(data: JournalData, links: JournalLinks): EditableColumn<
       header: "Debit",
       type: "currency",
       cell: (row: GridRow) => side(row.debit),
-      size: 140,
       editable: isDraft,
       min: 0,
-      aggregate: "sum",
-      summary: "sum",
       hidden: true,
     },
     {
@@ -279,32 +297,48 @@ function journalColumns(data: JournalData, links: JournalLinks): EditableColumn<
       header: "Credit",
       type: "currency",
       cell: (row: GridRow) => side(row.credit),
-      size: 140,
       editable: isDraft,
       min: 0,
-      aggregate: "sum",
-      summary: "sum",
       hidden: true,
     },
   ];
 }
 
 /**
- * What the page holds beside the drafts: the posted lines loaded so far,
- * what to ask for to load older ones, the totals of the filter, and what
- * the reader did here since the page loaded.
+ * What the page holds beside the drafts: the posted lines of the page of
+ * the journal it shows, the totals of the filter, and what the reader did
+ * here since the page loaded.
  */
 interface Held {
   lines: JournalLine[];
-  next: string;
   totals: JournalTotals;
+
+  /** The page of the journal the lines are from. */
+  place: JournalPlace;
+
+  /**
+   * The page and the entries on a page the grid's pager asks for, which the
+   * lines follow when the server answers.
+   */
+  page: number;
+  size: number;
+
+  /** The widths of the grid's columns, which a reader changes by dragging a column's edge. */
+  widths: Record<string, number>;
+
+  /**
+   * The query of the entries the server was asked for last, so an answer to
+   * an older one is dropped. Null until the reader asks for other entries
+   * than the page loaded with.
+   */
+  wanted: string | null;
+
+  /** The address of the entries the page shows, which a transaction opened from them comes back to. */
+  here: string;
 
   /** The ids of the drafts posted on this page, and of the ones deleted. */
   posted: string[];
   discarded: string[];
-
-  /** Counts the searches sent, so an answer to an older one is dropped. */
-  asked: number;
   error: string;
 
   /** The search the server was asked last, or null when it has not been asked since the page loaded. */
@@ -321,12 +355,12 @@ interface Held {
   asking: boolean;
 }
 
-/* The lines of the drafts the filter shows, each with the status it has
-   now: a draft posted on this page is posted. */
+/* The lines of the drafts the filter shows, in the order of the journal,
+   each with the status it has now: a draft posted on this page is posted. */
 function draftLines(data: JournalData, held: Held): JournalLine[] {
   const kept = data.drafts.filter((line) => !held.discarded.includes(line.transactionId));
 
-  return filteredLines(data.accounts, kept, data.filter).map((line) => {
+  return filteredLines(data.accounts, kept, data.filter).sort(byNewest).map((line) => {
     if (held.posted.includes(line.transactionId)) {
       return { ...line, status: TransactionStatus.Posted };
     }
@@ -435,7 +469,7 @@ function journalActions(data: JournalData, held: Held, links: JournalLinks): Row
       label: "Open transaction",
       icon: "panel-right",
       inline: true,
-      onSelect: (row: GridRow) => redirect(openUrl(row, data, links)),
+      onSelect: (row: GridRow) => redirect(openUrl(row, data, held, links)),
     },
     {
       id: "post",
@@ -507,21 +541,39 @@ function editedLine(accounts: Account[], change: CellChange<GridRow>): JournalLi
    the choice, so a reload or a shared link shows the same columns. */
 function showEffect(data: JournalData, held: Held, shown: boolean): void {
   data.filter.effect = shown;
-  keepInAddress(askedFilter(data, held));
+  held.wanted = askedQuery(data, held);
+  keepInAddress(held, held.wanted);
 }
 
-/* Writes a filter into the address of the page the browser is on, with no
-   load. A filter that narrows nothing is the page's address with no query. */
-function keepInAddress(filter: JournalFilter): void {
-  history.replaceState(null, "", journalQuery(filter) || location.pathname);
+/* Writes the query of the entries the page shows into the address of the
+   page the browser is on, with no load, and into the address a transaction
+   comes back to. A query that asks for nothing is the page's address with
+   no query. */
+function keepInAddress(held: Held, query: string): void {
+  history.replaceState(null, "", query || location.pathname);
+
+  if (held.here !== "") {
+    held.here = location.pathname + query;
+  }
 }
 
-/* The rows of the grid: the lines of the drafts, then the posted lines
-   loaded so far, each with its amounts in dollars. */
+/* The rows of the grid, each with its amounts in dollars: the lines of the
+   drafts that fall on the page shown, then its posted lines. A draft posted
+   on this page stays among the drafts, so the server's line of it is left
+   out. */
 function journalRows(data: JournalData, held: Held): GridRow[] {
-  const shown = [...draftLines(data, held), ...held.lines];
+  const start = held.place.page * held.place.size;
+  const drafts = draftLines(data, held).slice(start, start + held.place.size);
+  const posted = held.lines.filter((line) => !held.posted.includes(line.transactionId));
+  const shown = [...drafts, ...posted.slice(0, held.place.size - drafts.length)];
 
   return shown.map((line) => toDisplay(data.accounts, line));
+}
+
+/* How many entries the journal has over every page: the lines of the drafts
+   and the posted lines of the filter. */
+function entryCount(data: JournalData, held: Held): number {
+  return draftLines(data, held).length + held.totals.entries;
 }
 
 /** The choice in the accounts select, which the filter's account or kinds follow. */
@@ -564,12 +616,56 @@ function askedFilter(data: JournalData, held: Held): JournalFilter {
   return { ...data.filter, search: held.searched ?? data.filter.search };
 }
 
+/* The query of the entries the reader asks for now: the filter the server
+   is asked with, and the page the grid's pager is on. */
+function askedQuery(data: JournalData, held: Held): string {
+  return journalQuery(askedFilter(data, held), { page: held.page, size: held.size });
+}
+
+/* False while the reader has asked for no other entries than the page
+   loaded with: no search, and the pager on the page and the page size the
+   entries were loaded for. */
+function hasAsked(held: Held): boolean {
+  return held.wanted !== null
+    || held.searched !== null
+    || held.page !== held.place.page
+    || held.size !== held.place.size;
+}
+
+/* Reads the entries the reader asks for from the server, unless they are
+   the ones it was asked for last. The address keeps the search and the
+   page, so a reload, a shared link or the way back from a transaction shows
+   the same entries. An answer that arrives after a later ask is dropped.
+   The entries shown stay until the answer is here, so nothing moves while
+   the server is asked. */
+function read(data: JournalData, held: Held): void {
+  const wanted = askedQuery(data, held);
+
+  if (wanted === held.wanted || !hasAsked(held)) {
+    return;
+  }
+
+  held.wanted = wanted;
+
+  const place = { page: held.page, size: held.size };
+  const span = postedOnPage(place, draftLines(data, held).length);
+  const answer = journalPage(askedFilter(data, held), span.first, span.count);
+
+  if (wanted !== held.wanted) {
+    return;
+  }
+
+  held.lines = answer.lines;
+  held.totals = answer.totals;
+  held.place = place;
+  keepInAddress(held, wanted);
+}
+
 /* The search box of the grid asks the server, so a search finds entries on
-   pages that are not loaded. The address keeps the search, so a reload or a
-   shared link shows the same entries. An answer that arrives after a later
-   search was typed is dropped. The grid writes the typed text into the
-   filter before it calls this, so the text is compared with the search the
-   server was asked last, which only this function sets. */
+   every page of the journal, and shows the first page of them. The grid
+   writes the typed text into the filter before it calls this, so the text
+   is compared with the search the server was asked last, which only this
+   function sets. */
 function search(data: JournalData, held: Held, text: string): void {
   const wanted = searchAsked(held.searched, text);
 
@@ -578,29 +674,22 @@ function search(data: JournalData, held: Held, text: string): void {
   }
 
   held.searched = wanted;
-  held.asked += 1;
-
-  const filter = askedFilter(data, held);
-  const asked = held.asked;
-
-  keepInAddress(filter);
-
-  const page = searchJournal(filter);
-
-  if (asked !== held.asked) {
-    return;
-  }
-
-  held.lines = page.lines;
-  held.next = page.next;
-  held.totals = page.totals;
+  held.page = 0;
+  read(data, held);
 }
 
-function loadOlder(data: JournalData, held: Held): void {
-  const older = moreJournal(askedFilter(data, held), held.next);
+/* The grid's pager turned to a page. */
+function turn(data: JournalData, held: Held, page: number): void {
+  held.page = page;
+  read(data, held);
+}
 
-  held.lines = [...held.lines, ...older.lines];
-  held.next = older.next;
+/* The grid reports every change to what it shows. One that changes how many
+   entries a page holds reads a page of that many, and the grid turns to the
+   first page itself. */
+function resize(data: JournalData, held: Held, size: number): void {
+  held.size = size;
+  read(data, held);
 }
 
 /* A new transaction is built on its own page. It is dated the day it is
@@ -679,7 +768,7 @@ function onCellEdit(data: JournalData, change: CellChange<GridRow>): void {
    menu, its tone and the handler that saves an edit. */
 function journalTable(data: JournalData, held: Held, links: JournalLinks) {
   return dataTable(journalRows(data, held), {
-    columns: journalColumns(data, links),
+    columns: journalColumns(data, held, links),
     actions: journalActions(data, held, links),
     rowTone: (row: GridRow) => (isDraft(row) ? "warning" : ""),
     onCellEdit: (change: CellChange<GridRow>) => onCellEdit(data, change),
@@ -727,11 +816,13 @@ function emptyText(filter: JournalFilter): string {
 }
 
 /**
- * The journal page: the drafts and the posted entries in one grid, newest
- * first, a page of posted entries at a time. A line of a draft edits in
- * place. A posted line does not: its row menu reverses its transaction.
- * The entries are narrowed on the server by account, kind of account,
- * period and search. data is what load() returns. links is where a
+ * The journal page: the drafts and the posted entries in one grid, the
+ * drafts first and then newest first, a page of entries at a time. The
+ * grid's pager turns the pages, and the server reads each one. A line of a
+ * draft edits in place. A posted line does not: its row menu reverses its
+ * transaction. The entries are sorted and narrowed on the server, by
+ * account, kind of account, period and search, so the grid sorts, filters
+ * and groups nothing. data is what load() returns. links is where a
  * transaction's page is, which the app's page decides.
  */
 <Journal (
@@ -739,12 +830,16 @@ function emptyText(filter: JournalFilter): string {
   links: JournalLinks,
   private chosen: Chosen = { subject: subjectOf(data.filter) },
   private held: Held = {
-    lines: data.posted.lines,
-    next: data.posted.next,
+    lines: data.posted,
     totals: data.totals,
+    place: data.place,
+    page: data.place.page,
+    size: data.place.size,
+    widths: { ...WIDTHS, accountId: accountWidth(data.accounts) },
+    wanted: null,
+    here: data.here,
     posted: [],
     discarded: [],
-    asked: 0,
     error: "",
     searched: null,
     busy: false,
@@ -836,20 +931,25 @@ function emptyText(filter: JournalFilter): string {
         label="Journal"
         table={journalTable(data, held, links)}
         density="default"
-        sorting={JOURNAL_ORDER}
-        pageSize={50}
+        manual
+        rowCount={entryCount(data, held)}
+        page={held.page}
+        pageSize={held.size}
+        pageSizes={JOURNAL_PAGE_SIZES}
+        sizes={held.widths}
+        sortable={false}
+        filterable={false}
+        groupable={false}
         cellSelection
         fillHandle={false}
         search={data.filter.search}
         searchPlaceholder="Search the journal..."
         onSearchChange={(text: string) => search(data, held, text)}
+        onPageChange={(page: number) => turn(data, held, page)}
+        onStateChange={(state: GridSnapshot) => resize(data, held, state.pageSize)}
         exportFilename={exportName()}
         emptyText={emptyText(data.filter)}
       />
-
-      <Button e:if={held.next !== ""} slot="footer" variant="outline" size="sm" onclick={() => loadOlder(data, held)}>
-        Load older entries
-      </Button>
     </TableFrame>
   </div>
 </Journal>

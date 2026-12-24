@@ -3,8 +3,11 @@ import {
   Account,
   AccountKind,
   Back,
+  JOURNAL_PAGE,
+  JOURNAL_PAGE_SIZES,
   JournalFilter,
   JournalLine,
+  JournalPlace,
   kindGroupName,
   risesWithDebit,
   toDay,
@@ -124,7 +127,7 @@ export function ownPage(value: unknown): string {
  * against the address it is on. From another page a link is the journal's
  * address from that page's `links` followed by this.
  */
-export function journalQuery(filter: Partial<JournalFilter>): string {
+export function journalQuery(filter: Partial<JournalFilter>, place?: JournalPlace): string {
   const parts: string[] = [];
 
   if (filter.account) {
@@ -155,11 +158,67 @@ export function journalQuery(filter: Partial<JournalFilter>): string {
     parts.push("effect=1");
   }
 
+  if (place && place.page > 0) {
+    parts.push(`page=${place.page + 1}`);
+  }
+
+  if (place && place.size !== JOURNAL_PAGE) {
+    parts.push(`size=${place.size}`);
+  }
+
   if (parts.length === 0) {
     return "";
   }
 
   return `?${parts.join("&")}`;
+}
+
+/**
+ * The place in the journal a journal url asks for. The page query counts
+ * from 1, the newest entries, and size is how many entries a page holds. A
+ * value it does not know is the first page, or a full page.
+ */
+export function parsePlace(query: Record<string, unknown>): JournalPlace {
+  const page = Math.floor(Number(query.page ?? 1));
+  const size = Number(query.size);
+
+  return {
+    page: Number.isFinite(page) && page > 1 ? page - 1 : 0,
+    size: JOURNAL_PAGE_SIZES.includes(size) ? size : JOURNAL_PAGE,
+  };
+}
+
+/** The last page a journal of some entries has, counted from 0. */
+export function lastPage(entries: number, size: number): number {
+  return Math.max(Math.ceil(entries / size) - 1, 0);
+}
+
+/**
+ * The posted lines one page of the journal shows. The journal lists the
+ * lines of the drafts first, so a page holds the drafts' lines that fall on
+ * it and then posted lines. first is how many posted lines the pages before
+ * it hold, and count is how many this page has room for.
+ */
+export function postedOnPage(place: JournalPlace, drafts: number): { first: number; count: number } {
+  const start = place.page * place.size;
+  const draftsHere = Math.min(Math.max(drafts - start, 0), place.size);
+
+  return { first: Math.max(start - drafts, 0), count: place.size - draftsHere };
+}
+
+/** Newest day first, then by reference, a transaction's debits ahead of its credits: the order of the journal. */
+export function byNewest(a: JournalLine, b: JournalLine): number {
+  const days = toDay(b.postedOn).localeCompare(toDay(a.postedOn));
+
+  if (days !== 0) {
+    return days;
+  }
+
+  if (a.reference !== b.reference) {
+    return a.reference < b.reference ? 1 : -1;
+  }
+
+  return a.creditCents - b.creditCents;
 }
 
 /**

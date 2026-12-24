@@ -640,13 +640,19 @@ export interface Approved {
   rule?: Rule;
 }
 
+/** The most entries one page of the journal holds, and how many it holds unless a reader chooses fewer. */
+export const JOURNAL_PAGE = 50;
+
+/** How many entries a reader can choose to have on one page of the journal. */
+export const JOURNAL_PAGE_SIZES = [10, 20, 25, 30, 40, JOURNAL_PAGE];
+
 /**
- * One page of the posted journal lines a filter shows, newest first. next is
- * what to pass to load the page after it, or "" when this is the last one.
+ * Where a reader is in the journal: the page, counted from 0, the newest
+ * entries, and how many entries one page holds.
  */
-export interface JournalWindow {
-  lines: JournalLine[];
-  next: string;
+export interface JournalPlace {
+  page: number;
+  size: number;
 }
 
 /** What the posted lines of a filter add up to, over every page of them. */

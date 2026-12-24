@@ -6,10 +6,10 @@ import {
   Account,
   AccountBalance,
   AccountKind,
+  JOURNAL_PAGE,
   JournalFilter,
   JournalLine,
   JournalTotals,
-  JournalWindow,
   AccountingLedgerAction,
   NewAccount,
   PostedLine,
@@ -426,9 +426,6 @@ export function journalEntries(range: Partial<DateRange> = {}): JournalLine[] {
   return db.query<JournalLine>(lines).all();
 }
 
-/** How many posted lines one page of the journal holds. */
-export const JOURNAL_PAGE = 200;
-
 /* The text of a search as a pattern for "ilike", with the characters that
    mean something in a pattern taken as themselves. */
 function containing(text: string): string {
@@ -472,27 +469,32 @@ function postedMatching(filter: JournalFilter): Sql {
   return sql`where ${sql.join(conditions, sql` and `)}`;
 }
 
+/* A whole number from least to most, for a count a browser sends. */
+function within(value: number, least: number, most: number): number {
+  const whole = Math.floor(Number(value));
+
+  if (!Number.isFinite(whole)) {
+    return least;
+  }
+
+  return Math.min(Math.max(whole, least), most);
+}
+
 /**
- * One page of the posted journal lines a filter shows: newest day first,
- * then by transaction, then by entry, so the order is the same on every
- * call. after is the next of the page before, or "" for the first page.
- * A draft's lines are not in it.
+ * Some of the posted journal lines a filter shows: newest day first, then
+ * by reference, a transaction's debits ahead of its credits, then by entry,
+ * so the order is the same on every call. first is how many lines to pass
+ * over, and count is how many to read, at most JOURNAL_PAGE. A draft's
+ * lines are not in it.
  *
  * @server
  */
-export function journalWindow(filter: JournalFilter, after: string = ""): JournalWindow {
-  let matching = postedMatching(filter);
-
-  if (after !== "") {
-    const [day, transactionId, id] = after.split("|");
-
-    matching = sql`
-      ${matching}
-      and (t.postedOn, t.id, e.id) < (${checkedDay(day ?? "")}::date, ${transactionId}::uuid, ${id}::uuid)
-    `;
-  }
-
-  const lines = db.query<JournalLine>`
+export function journalWindow(
+  filter: JournalFilter,
+  first: number = 0,
+  count: number = JOURNAL_PAGE,
+): JournalLine[] {
+  return db.query<JournalLine>`
     select
       e.id,
       e.transactionId,
@@ -507,22 +509,15 @@ export function journalWindow(filter: JournalFilter, after: string = ""): Journa
     from accountingLedger.entries e
     join accountingLedger.transactions t on t.id = e.transactionId
     join accountingLedger.accounts a on a.id = e.accountId
-    ${matching}
+    ${postedMatching(filter)}
     order by
       t.postedOn desc,
-      t.id desc,
-      e.id desc
-    limit ${JOURNAL_PAGE + 1}
+      t.reference desc,
+      e.creditCents,
+      e.id
+    limit ${within(count, 0, JOURNAL_PAGE)}
+    offset ${within(first, 0, Number.MAX_SAFE_INTEGER)}
   `.all();
-
-  if (lines.length <= JOURNAL_PAGE) {
-    return { lines, next: "" };
-  }
-
-  const shown = lines.slice(0, JOURNAL_PAGE);
-  const last = shown[shown.length - 1];
-
-  return { lines: shown, next: `${toDay(last.postedOn)}|${last.transactionId}|${last.id}` };
 }
 
 /**
@@ -544,33 +539,23 @@ export function journalTotals(filter: JournalFilter): JournalTotals {
   `.firstOrThrow();
 }
 
-/** One page of the journal and what the whole filter adds up to. */
-export interface JournalPage extends JournalWindow {
+/** Some posted lines of the journal and what the whole filter adds up to. */
+export interface JournalPage {
+  lines: JournalLine[];
   totals: JournalTotals;
 }
 
 /**
- * The first page of the posted journal lines of a filter, with its totals,
- * for a journal page whose reader changed the search.
+ * Posted journal lines of a filter, with its totals, for a journal page
+ * whose reader changed the search or turned to another page. first and
+ * count are those of journalWindow.
  *
  * @rpc
  */
-export function searchJournal(filter: JournalFilter): JournalPage {
+export function journalPage(filter: JournalFilter, first: number, count: number): JournalPage {
   authorize(AccountingLedgerAction.Read);
 
-  return { ...journalWindow(filter), totals: journalTotals(filter) };
-}
-
-/**
- * The page of posted journal lines after another, for a journal page whose
- * reader asked for older entries.
- *
- * @rpc
- */
-export function moreJournal(filter: JournalFilter, after: string): JournalWindow {
-  authorize(AccountingLedgerAction.Read);
-
-  return journalWindow(filter, after);
+  return { lines: journalWindow(filter, first, count), totals: journalTotals(filter) };
 }
 
 /**

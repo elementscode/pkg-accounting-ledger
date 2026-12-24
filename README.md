@@ -220,7 +220,7 @@ Every `load` returns `title`, which the template writes as its `<h1>`.
 | Folder | Menu label | Icon | What `load` reads |
 |---|---|---|---|
 | `overview` | Overview | `layout-dashboard` | Nothing from the request. |
-| `journal` | Journal | `list-ordered` | The query `account`, `kinds`, `from`, `to`, `q` for a search, `back` with `backText` for the link back, and `effect=1` for the equation columns. One page is 200 posted lines, newest first. |
+| `journal` | Journal | `list-ordered` | The query `account`, `kinds`, `from`, `to`, `q` for a search, `back` with `backText` for the link back, `effect=1` for the equation columns, `page` for the page of entries, counted from 1, and `size` for the entries on a page. One page is 50 entries, the lines of the drafts first and then the posted lines, newest first. |
 | `equation` | Equation | `variable` | The query `from`, `to`, `account`, `q`, `view=expanded`, `page`, and `at`, the reference of a transaction whose row the page opens at. One page is 50 transactions, oldest first. |
 | `transaction` | | | `req.params.reference`, and the query `back` with `backText`. Not found when no transaction has the reference. |
 | `accounts` | Accounts | `list` | Nothing from the request. |
@@ -271,7 +271,7 @@ to one is listed as `Adjustment to Retained Earnings`.
 | `accountBalances(): AccountBalance[]`, `ledgerBalance(code: string, asOf: string): number` | Each account with its entry count and balance, and one account's balance at the end of a day. |
 | `findTransaction(reference: string): Transaction` | One transaction with its status. |
 | `journalEntries(range?: { from?: string; to?: string }): JournalLine[]` | The lines of the posted transactions of a period. |
-| `journalWindow(filter: JournalFilter, after?: string): JournalWindow`, `journalTotals(filter)` | One page of the posted lines a filter shows, and the count and sums of every page. |
+| `journalWindow(filter: JournalFilter, first?: number, count?: number): JournalLine[]`, `journalTotals(filter)` | Up to `count` posted lines a filter shows after the first `first` of them, newest first, and the count and sums of every line. |
 | `journal` | The `LiveTable<JournalLine>` the pages write drafts through. |
 | `verify(): VerifyReport` | Tests every rule of the books against the stored rows and writes nothing. The report has `ok` and, for each check, `id`, `title`, `ok`, `failures` and the first twenty `ids` that fail. |
 
@@ -314,7 +314,7 @@ to one is listed as `Adjustment to Retained Earnings`.
 | `saveTransaction(transaction: Transaction): void` | Saves a draft's date and memo. |
 | `postTransaction(transactionId: string): Transaction`, `discardTransaction(transactionId: string): void` | Post a draft whose lines balance, or delete a draft. |
 | `reverseTransaction(transactionId: string): string`, `reenterTransaction(transactionId: string): string` | Reverse a posted transaction and return the reversal's reference. The second also starts a draft with the same lines and returns the draft's reference. |
-| `searchJournal`, `moreJournal`, `refreshEquation` | Read a page of the journal or of the equation worksheet again. |
+| `journalPage`, `refreshEquation` | Read a page of the journal or of the equation worksheet again. |
 | `saveAccount(account: SavedAccount): Account`, `saveChart(accounts: NewAccount[]): Account[]` | Add or change one account, or save a chart of accounts in one call. A `SavedAccount` is `{ id?, code, name, kind }`, and an `Account` is `{ id, code, name, kind }`. |
 | `approveImport(importId: string, approval?: Approval): Approved` | Posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`. An account that differs from the suggestion saves a rule. |
 | `approveImports(importIds: string[]): Approved[]`, `approveAtOrAbove(confidence: number): Approved[]` | Post several imports to their suggested accounts. |
@@ -325,7 +325,7 @@ to one is listed as `Adjustment to Retained Earnings`.
 
 | `AccountingLedgerAction` | Functions that pass it to `authorize` |
 |---|---|
-| `Read` | The `load` of every page but `books-check`, `searchJournal`, `moreJournal`, `refreshEquation` |
+| `Read` | The `load` of every page but `books-check`, `journalPage`, `refreshEquation` |
 | `Post` | `createTransaction`, `saveTransaction`, `postTransaction`, `discardTransaction`, `reverseTransaction`, `reenterTransaction`, and each write to the `journal` LiveTable |
 | `ManageAccounts` | `saveAccount`, `saveChart` |
 | `Approve` | `approveImport`, `approveImports`, `approveAtOrAbove` |

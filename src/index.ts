@@ -40,7 +40,6 @@ export {
   saveRule,
 } from "./imports";
 export {
-  JOURNAL_PAGE,
   JournalPage,
   ReverseOptions,
   SavedAccount,
@@ -56,11 +55,11 @@ export {
   findTransaction,
   journal,
   journalEntries,
+  journalPage,
   journalTotals,
   journalWindow,
   ledgerBalance,
   listAccounts,
-  moreJournal,
   post,
   postTransaction,
   reenterTransaction,
@@ -70,6 +69,5 @@ export {
   reverseTransaction,
   saveAccount,
   saveChart,
-  searchJournal,
   saveTransaction,
 } from "./services";

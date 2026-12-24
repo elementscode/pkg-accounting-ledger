@@ -319,7 +319,7 @@ test("equation", () => {
     const asked = `/served/equation?from=2026-03-01&to=2026-03-31&q=${MEMO}`;
     const data = load(request({ from: "2026-03-01", to: "2026-03-31", q: MEMO }, {}, asked), RESPONSE);
     const page = new Equation({ data, links: LINKS }).toHtml();
-    const sale = journalWindow(parseFilter({ q: `${MEMO} cash sale` })).lines[0].reference;
+    const sale = journalWindow(parseFilter({ q: `${MEMO} cash sale` }))[0].reference;
 
     equal(data.title, "Equation");
     equal(data.sheet.total, 7);
