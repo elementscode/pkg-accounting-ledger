@@ -12,6 +12,7 @@ export * from "./money";
 export * from "./patterns";
 export * from "./postings";
 export * from "./reports";
+export { SampleCounts, SampleOptions, sample } from "./sample";
 export * from "./verify";
 export {
   addRules,

@@ -113,9 +113,8 @@ The ledger needs no hook but `authorize`. Another package writes to the
 books when the app calls `postPayment`, `postRefund`, `postPayout`,
 `postReceipt` or `postInvoice` from that package's hook. The chart must have
 the accounts each one posts to: API lists their codes. Any other entry is a
-`post`, which returns the transaction's id. Each line is a debit or a credit
-with the other 0, and the debits and credits sum to the same cents. `source`
-and `sourceId` name the app's record: a second `post` of the same two writes
+`post`. Each line is a debit or a credit with the other 0. `source` and
+`sourceId` name the app's record: a second `post` of the same two writes
 nothing and returns the first id.
 
 ```ts app/books/postings.ts
@@ -140,17 +139,30 @@ A bank package's hook calls `importTransactions` the same way (see API). The
 optional hook is `classify`: see Hooks. `elements scaffold show services`
 describes an app with `@elements/accounting-ledger`.
 
+### Sample Data
+
+`elements run app/scripts/sample.ts` posts a year of a small company's
+entries to a development database: a chart of accounts when the app has
+none, the owner's capital, each month's costs, five bank lines on the review
+page and two rules.
+
+```ts app/scripts/sample.ts
+import "../../setup";
+import * as ledger from "@elements/accounting-ledger";
+
+ledger.sample();
+```
+
 Everything an app must do is above. What follows is reference: read a section when you need it.
 
 ## Hooks
 
 `configure(opts?: AccountingLedgerOptions, hooks?: AccountingLedgerHooks): void`.
-The ledger has no option.
 
 | Hook | Type | When the ledger calls it |
 |---|---|---|
 | `authorize` | `(action: AccountingLedgerAction) => boolean \| Promise<boolean>` | First in every page's `load`, every `@rpc` function and every write to the `journal` LiveTable. Only `true` allows. Any other answer, or no hook, is a `ForbiddenError`. An error the hook throws is thrown on unchanged. |
-| `classify` | `(transaction: ImportedTransaction, accounts: Account[]) => Classification \| Promise<Classification>` | For an imported transaction no saved rule matches. The answer is `{ accountId, confidence, reason, newAccount? }`: an id from `accounts`, a confidence from 0 to 1, a sentence, and a `{ code, name, kind }` to create on approval. The hook posts nothing: the import waits on the review page. A throw stores the error message as the reason. |
+| `classify` | `(transaction: ImportedTransaction, accounts: Account[]) => Classification \| Promise<Classification>` | For an imported transaction no saved rule matches. The answer is `{ accountId, confidence, reason, newAccount? }`: an id from `accounts`, a confidence from 0 to 1, a sentence, and a `{ code, name, kind }` to create on approval. A throw stores the error message as the reason. |
 
 ## Pages
 
@@ -162,9 +174,9 @@ after it.
 | Folder | Route | `links` members | Menu label, icon | Query `load` reads |
 |---|---|---|---|---|
 | `overview` | `/books` | `journal`, `statements`, `transaction` | Overview, `layout-dashboard` | |
-| `journal` | in Integration | `transaction` | Journal, `list-ordered` | `account`, `kinds`, `from`, `to`, `q`, `back`, `backText`, `effect=1`, `page`, `size` |
+| `journal` | in Integration | `transaction` | in Integration | `account`, `kinds`, `from`, `to`, `q`, `back`, `backText`, `effect=1`, `page`, `size` |
 | `transaction` | in Integration | `journal`, `transaction`, `equation?` | | `back`, `backText`. Not found for an unknown `reference`. |
-| `statements` | in Integration | `journal`, `equation?` | Statements, `trending-up` | `span`, `period` |
+| `statements` | in Integration | `journal`, `equation?` | in Integration | `span`, `period` |
 | `equation` | `/books/equation` | `journal`, `transaction` | Equation, `variable` | `from`, `to`, `account`, `q`, `view=expanded`, `page`, `at` |
 | `accounts` | `/books/accounts` | `account?` | Accounts, `list` | |
 | `account` | `/books/accounts/:code` | `accounts?`, `transaction` | | `page`. Not found for an unknown `code`. |
@@ -194,8 +206,7 @@ A day is a calendar day written `"2026-12-14"`. An id is a UUID, and a
 reference is `TX-0001`. Balances, statements and pages count posted
 transactions only.
 
-Account codes decide where an account is counted. Cash is the asset accounts
-below `1100`. An asset from `1500` is a long-term asset. An equity account
+Cash is the asset accounts below `1100`. An asset from `1500` is a long-term asset. An equity account
 below `3900` holds what owners paid in and took out, which the cash flow
 statement lists under Financing. An equity account from `3900` holds
 earnings kept and opening balances.
@@ -214,11 +225,11 @@ A parameter with no type below is a `string` or the type the row names.
 | `journalEntries(range?: { from?, to? }): JournalLine[]` | The lines of the posted transactions of a period. |
 | `journal` | The `LiveTable<JournalLine>` the pages write drafts through. |
 | `verify(): VerifyReport` | Tests every rule of the books against the stored rows and writes nothing. The report has `ok` and a list of `checks`. |
+| `sample(options?: { months?, today? }): SampleCounts` | Posts the sample entries of Integration: `months` calendar months (12 when left out) up to `today`. Returns the counts `{ accounts, rules, transactions, pendingImports }`, each 0 on a second call. It posts no sale, payment, invoice or pay run, and throws `ForbiddenError` on a deploy machine. |
 | `journalWindow`, `journalTotals`, `latestTransactions`, `accountRegister`, `accountBalanceOnDays`, `firstEntryOn`, `postedSpan`, `incomeRows`, `balanceRows`, `cashRows` | The reads the package's pages make. |
 
-Five functions post the journal entry of a payment, a refund, a payout, a
-receipt and an invoice. A hook of another package calls one with that
-package's record:
+A hook of another package calls a posting function with that package's
+record:
 
 ```ts setup/packages.ts
 onPaid: (payment) => {
@@ -235,8 +246,8 @@ onPaid: (payment) => {
 ```
 
 Each function takes `{ source, sourceId, postedOn, memo, accounts? }` with
-the amounts its row names, in cents. Each posts through `post`, so the same
-`source` and `sourceId` post once, and returns the `Transaction`:
+the amounts its row names, in cents. Each posts through `post` and returns
+the `Transaction`:
 `{ id, reference, postedOn, memo, status, reverses, reversedBy }`. An amount
 left out is 0, and a line of 0 cents is not posted. A function throws when a
 line would be negative, such as a fee larger than the payment.
@@ -259,10 +270,9 @@ A name in the Debits and Credits columns is a member of `accounts`, a
 `accounts: { bank: "1090" }`. A member left out is the account with the code
 below, which is `POSTING_ACCOUNTS`. A function throws when the chart has no
 such account, or the account is of another kind, and the error names the
-member, such as `accounts.bank`. No function adds an account. An app that
-made its own chart passes its own account for each member: a chart that
-uses one of these codes for a different account of the same kind is posted
-to with no error.
+member, such as `accounts.bank`. No function adds an account. An app with
+its own chart passes its account for each member: one of these codes on a
+different account of the same kind is posted to with no error.
 
 | `accounts` member | Code when left out | Kind of account |
 |---|---|---|
@@ -342,7 +352,7 @@ has an entry, a rule or an import cannot be deleted.
 
 | Table | Columns |
 |---|---|
-| `accounts` | `code` (four digits, unique), `name`, `kind` |
+| `accounts` | `code` (unique), `name`, `kind` |
 | `books` | One row: `closedThroughOn`, `closedAt` |
 | `transactions` | `postedOn`, `reference` (unique), `memo`, `status`, `source` with `sourceId` (both null or both set, unique together), `reversesId` |
 | `entries` | `transactionId` (deleted with a draft), `accountId`, `debitCents`, `creditCents` |
@@ -350,8 +360,6 @@ has an entry, a rule or an import cannot be deleted.
 | `imports` | `source` and `sourceId` (unique together), `postedOn`, `description`, `amountCents`, `cashAccountId`, `status`, `accountId`, `confidence`, `reason`, `newAccountCode`, `newAccountName`, `newAccountKind`, `transactionId` |
 
 ## Enums
-
-Each is exported from `@elements/accounting-ledger/models`.
 
 | Postgres type | TypeScript `enum` | Values |
 |---|---|---|
@@ -363,5 +371,5 @@ Each is exported from `@elements/accounting-ledger/models`.
 
 ## Tests
 
-`elements test` in the package's folder runs them. `INVARIANTS.md` lists
+`INVARIANTS.md` lists
 each rule of the books with the constraint and the tests that prove it.
