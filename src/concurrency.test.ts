@@ -1,7 +1,7 @@
 /** @test tx=false timeout=5m */
 
 import { test, assert, equal, db } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import {
   addRules,
   approveImport,
@@ -260,6 +260,54 @@ async function stillWaiting(pending: Promise<unknown>): Promise<boolean> {
   await pause(300);
 
   return !done;
+}
+
+/*
+ * Adds a trigger that makes every update of a rule wait, with its own rule
+ * locked, while another session holds the advisory lock 7311135241. A test
+ * holds that lock, starts two updates and lets go, so both go on at the
+ * same moment from the same place. Without it two updates meet there only
+ * by chance.
+ */
+function addRuleGate(): void {
+  db.tx(() => {
+    db.query`
+      create or replace function accountingLedger.raceRuleGate()
+      returns trigger
+      language plpgsql
+      as $$
+      begin
+        perform pg_advisory_xact_lock_shared(7311135241);
+        return new;
+      end;
+      $$
+    `;
+
+    db.query`
+      create or replace trigger rulesRaceGate
+        before update on accountingLedger.rules
+        for each row execute function accountingLedger.raceRuleGate()
+    `;
+  });
+}
+
+/* Removes the trigger of addRuleGate. */
+function dropRuleGate(): void {
+  db.tx(() => {
+    db.query`drop trigger if exists rulesRaceGate on accountingLedger.rules`;
+    db.query`drop function if exists accountingLedger.raceRuleGate()`;
+  });
+}
+
+/* How many sessions of this database wait for a lock. */
+function waitingSessions(): number {
+  return db.query<{ count: number }>`
+    select count(distinct held.pid)::int as count
+    from pg_locks held
+    join pg_stat_activity session on session.pid = held.pid
+    where not held.granted
+      and session.datname = current_database()
+  `.firstOrThrow().count;
 }
 
 /* The chart of the racers' codes, each account of one kind. */
@@ -1431,6 +1479,61 @@ test("concurrency", () => {
       // other still has.
       return errorsBut(outcomes, "duplicate key value");
     });
+  });
+
+  test("11: two rules that each take the other's pattern, each held at its own rule and let go together, both end", async () => {
+    setUp();
+    addRuleGate();
+
+    const errors: string[] = [];
+
+    try {
+      for (let round = 0; round < ROUNDS; round++) {
+        db.query`
+          delete from accountingLedger.rules
+          where pattern like 'race-%'
+        `;
+
+        const account = idOf(FIRST);
+        const first = saveRule({ pattern: "race-swap-a", accountId: account });
+        const second = saveRule({ pattern: "race-swap-b", accountId: account });
+        const held = gate();
+        const release = gate();
+
+        // The test holds the lock the gate asks for, so each update of a
+        // rule stops with its own rule locked, until the test lets go.
+        const holder = db.txAsync(async () => {
+          db.query`select pg_advisory_xact_lock(7311135241)`;
+          held.open();
+          await release.opened;
+        });
+
+        await held.opened;
+
+        const racing = race<unknown>([
+          async () => saveRule({ id: first.id, pattern: "race-swap-b", accountId: account }).id,
+          async () => saveRule({ id: second.id, pattern: "race-swap-a", accountId: account }).id,
+        ]);
+
+        for (let tries = 0; tries < 100 && waitingSessions() < 2; tries++) {
+          await pause(10);
+        }
+
+        release.open();
+        await holder;
+
+        // A pattern has one rule, so each is refused for the pattern the
+        // other still has.
+        for (const error of errorsBut(await racing, "duplicate key value")) {
+          errors.push(`round ${round + 1}: ${error}`);
+        }
+      }
+    } finally {
+      dropRuleGate();
+      purge();
+    }
+
+    equal(errors, []);
   });
 
   test("6, 11: two approvals of the same imports at once with a correction that changes their order", async () => {

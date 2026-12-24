@@ -88,11 +88,13 @@ reversed.
 ## 4. An account with entries stays what it is
 
 An account that has an entry cannot be deleted, cannot change its kind, and
-cannot take a code that moves it into or out of cash (below 1100) or the
-long-term assets (1500 and above). A change of kind or of that part of the
+cannot take a code that moves it into or out of cash (below 1100), the
+long-term assets (1500 and above) or, for an equity account, the accounts
+that hold earnings (3900 and above). A change of kind or of that part of the
 code would move entries that are already posted to another line of the
-statements. Its name can change, and so can its code while it stays on the
-same side of 1100 and of 1500. A code is four digits, so codes
+statements, in closed periods too. Its name can change, and so can its code
+while it stays on the same side of 1100, of 1500 and, for equity, of 3900. A
+code is four digits, so codes
 compare as text the way they compare as numbers.
 
 - Database: the foreign key of `entries.accountId` (`on delete restrict`),
@@ -100,6 +102,8 @@ compare as text the way they compare as numbers.
 - Tests: `integrity.test.ts` "4: an account with entries cannot be deleted",
   "4: an account with entries keeps its kind and its place in the
   statements", "4: an account with no entries can change its kind".
+  `audit.test.ts` "ledger 11: an equity account with entries stays on its
+  side of 3900, which the statements read its place from".
   `concurrency.test.ts` "4: a change of an account's kind waits for an entry
   being written to it, and is refused when the entry commits".
 
@@ -140,7 +144,9 @@ when two requests post it at the same moment.
 
 A source record is imported once. An import is posted exactly when it names
 a posted transaction, and that transaction moves the import's amount on the
-import's cash account. A posted import changes only after its transaction
+import's cash account. The account it is posted to is never that cash
+account: an entry on the cash account alone would move no money. A posted
+import changes only after its transaction
 was reversed: it then names the correcting transaction, or is withdrawn. A
 withdrawn import never changes. The source, sourceId and cash account of an
 import never change.
@@ -150,10 +156,13 @@ import never change.
   `importsPostedAccount`, and `importsGuard`.
 - Code: `approveImport` and `classifyPending` lock the import's row before
   they post, and `correctImport` and `withdrawImport` correct by reversal.
+  An approval, a rule and a suggestion that name the import's own cash
+  account post nothing.
 - Tests: the five `integrity.test.ts` tests whose names start with "6:",
   every test of `corrections.test.ts`, and `concurrency.test.ts` "6, 11: eight approvals
   of one import at once post one transaction" and "6, 11: eight imports of
-  one bank row at once store it once and post it once". `verify()`:
+  one bank row at once store it once and post it once". The three
+  `audit.test.ts` tests whose names start with "ledger 10:". `verify()`:
   `imports`.
 
 ## 7. Balances and statements are computed from posted entries, and nothing else
@@ -193,11 +202,21 @@ database's current day, and the journal page passes today's date in the
 browser's time zone. A date the journal page's data grid editor returns is
 a `Date` at midnight UTC, and `toDay` takes its UTC day.
 
+A day is from 1900-01-01 to 2199-12-31. The periods a page lists run from
+the first posted day to the last, and a posted transaction is never deleted,
+so the two days bound every such list for good.
+
 - Database: the column type, and Postgres refuses a day that is not on the
-  calendar.
+  calendar. The checks `transactionsPostedOnRange` and
+  `importsPostedOnRange` hold the two days.
+- Code: `isBookDay` in `src/models.ts`, which every function that takes a
+  day asks before it writes or reads.
 - Tests: `integrity.test.ts` "8: a day is stored and read as the day given,
   in every time zone of the database session", "8: a draft is dated the day
-  its writer gives".
+  its writer gives". `audit.test.ts` "ledger 12: a day is a day of the
+  calendar from 1900-01-01 to 2199-12-31, in the code and in the database"
+  and "ledger 12: the list of periods has an end whatever two days it is
+  given".
 
 ## 9. A reference is unique and never given twice
 
@@ -329,7 +348,8 @@ the books. `importsGuard` takes no lock.
 Before 2026-12-24 eleven pairs of functions took two locks in opposite
 orders. Each has a test in `concurrency.test.ts` that races the pair 50
 times in a build on separate connections. Each test failed with "deadlock
-detected" before the fix, in the round shown, and passes with it.
+detected" before the fix, in the round shown, and passes with it. For the
+pair of two `saveRule` calls that is the second of its two tests.
 
 | Pair | The two orders that crossed | Round of the first deadlock before the fix |
 |---|---|---|
@@ -342,7 +362,7 @@ detected" before the fix, in the round shown, and passes with it.
 | `postTransaction` and `journal` update of a line with no amount | The posting took the line, to delete it, and then the draft. The update took the draft and then the line. | 14 |
 | `postTransaction` and `discardTransaction` of one draft | The posting took a line with no amount and then the draft. The discard took the draft and then its lines. | 2 |
 | `discardTransaction` and `journal` delete | The discard took the draft and then its lines. The delete took the line and then a share lock on the draft. | 37 |
-| `saveRule` on two rules that each take the other's pattern | Each held its own rule and asked for the pattern of the other. | See below |
+| `saveRule` on two rules that each take the other's pattern | Each held its own rule and asked for the pattern of the other. | 3, with both held at their rules (see below) |
 | Two calls of `approveImports` with a `correctImport` between them | Each call took the imports in the order of their days, and the correction changed a day between the two reads. | 3 |
 
 The tests are "4, 11: a change of the kind of six accounts at once with
@@ -356,6 +376,21 @@ has no amount", "11: a posting of a draft at once with a discard of it",
 two rules that each take the other's pattern at once both end" and "6, 11:
 two approvals of the same imports at once with a correction that changes
 their order".
+
+The pair of two `saveRule` calls was fixed by reasoning, and the test named
+"11: two rules that each take the other's pattern at once both end" never
+failed before the fix: in 50 rounds each call ended with "duplicate key
+value", because one update had checked the unique index before the other
+had written its row. The two cross only when both have written their rows
+and neither has checked the index, which is a few microseconds of one
+statement. A second test makes them meet there: "11: two rules that each
+take the other's pattern, each held at its own rule and let go together,
+both end". It adds a trigger that stops each update with its rule locked
+while the test holds an advisory lock, starts both, and lets go when both
+wait. Run on 2026-12-24 against the code before the fix (commit `bdc51af`,
+in a worktree with a database of its own), it failed with "deadlock
+detected" in 20 of 50 rounds, first in round 3. With the rules lock the
+second call waits before it locks its rule, and the test passes.
 
 The pairs that never crossed, and why:
 
@@ -406,12 +441,17 @@ a closed period is dated the first open day.
 
 Each page's `load`, each `@rpc` function and each write of the `journal`
 LiveTable calls `authorize(action)` before it reads or writes, and goes on
-only when the app's hook returns `true`.
+only when the app's hook returns `true`. With nobody signed in the ledger
+throws `AuthError` and the hook is not asked. An approval that adds a rule
+asks for `ManageRules` as well as `Approve`, and `saveChart`, which returns
+the chart, for `Read` as well as `ManageAccounts`.
 
 - Held by code only: who is asking is known to the app, not to the
   database.
 - Tests: `authorize.test.ts`, one test for each action and for a hook that
   is missing, returns nothing, returns `false`, or answers late.
+  `signed-out.test.ts`, which names every exported function and every page.
+  `readme-authorize.test.ts`. `audit.test.ts` "h3:" and "m9:".
 
 ## What Each Trigger Costs
 
