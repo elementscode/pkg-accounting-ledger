@@ -94,10 +94,11 @@ create or replace trigger accountsTouchUpdatedAt
   before update on accountingLedger.accounts
   for each row execute function accountingLedger.touchUpdatedAt();
 
--- Refuses a change to what an account is once it has entries: its kind, and
+-- Refuses a change to what an account is once it has entries: its kind,
 -- whether its code makes it cash (below 1100) or a long-term asset (1500 and
--- above). Either change would move every entry the account already has to
--- another line of the statements. The row is locked first, so an entry being
+-- above), and whether its code makes an equity account one that holds
+-- earnings (3900 and above). Each change would move every entry the account
+-- already has to another line of the statements. The row is locked first, so an entry being
 -- written to the account by another session is seen before the change is
 -- allowed.
 create or replace function accountingLedger.guardAccount()
@@ -107,7 +108,8 @@ as $$
 begin
   if new.kind = old.kind
     and (new.code < '1100') = (old.code < '1100')
-    and (new.code >= '1500') = (old.code >= '1500') then
+    and (new.code >= '1500') = (old.code >= '1500')
+    and (new.kind = 'equity' and new.code >= '3900') = (old.kind = 'equity' and old.code >= '3900') then
     return new;
   end if;
 
@@ -240,6 +242,11 @@ create table if not exists accountingLedger.transactions (
   reversesId uuid references accountingLedger.transactions (id) on delete restrict,
 
   constraint transactionsReference unique (reference),
+
+  -- The days the books can hold, which isBookDay in src/models.ts checks
+  -- before a day is written. The periods a page lists run from the first
+  -- posted day to the last, so the two days bound every such list.
+  constraint transactionsPostedOnRange check (postedOn >= date '1900-01-01' and postedOn <= date '2199-12-31'),
   constraint transactionsNotOwnReversal check (reversesId <> id),
   constraint transactionsSource unique (source, sourceId),
   constraint transactionsSourcePair check ((source is null) = (sourceId is null)),
@@ -617,6 +624,9 @@ create table if not exists accountingLedger.imports (
 
   constraint importsSource unique (source, sourceId),
 
+  -- The days the books can hold, as for a transaction.
+  constraint importsPostedOnRange check (postedOn >= date '1900-01-01' and postedOn <= date '2199-12-31'),
+
   constraint importsNewAccount check (
     (newAccountCode is null) = (newAccountName is null)
     and (newAccountCode is null) = (newAccountKind is null)
@@ -642,7 +652,8 @@ create or replace trigger importsTouchUpdatedAt
   for each row execute function accountingLedger.touchUpdatedAt();
 
 -- Holds the life of an import. Its source, sourceId and cash account never
--- change. An import is marked posted only with a posted transaction that
+-- change. An import is marked posted only against an account that is not its
+-- cash account, with a posted transaction that
 -- moves its amount on its cash account, and that is the transaction of its
 -- source or, for a correction, one with no source. A posted import is
 -- changed only after its transaction was reversed: then it takes the
@@ -695,6 +706,13 @@ begin
     or new.cashAccountId <> old.cashAccountId
   ) then
     raise exception 'The source, sourceId and cash account of an import never change.'
+      using errcode = 'check_violation';
+  end if;
+
+  -- An entry that debits and credits the cash account alone moves no money,
+  -- so an import is never posted to its own cash account.
+  if new.status = 'posted' and new.accountId = new.cashAccountId then
+    raise exception 'The import % % cannot be posted to its own cash account.', new.source, new.sourceId
       using errcode = 'check_violation';
   end if;
 

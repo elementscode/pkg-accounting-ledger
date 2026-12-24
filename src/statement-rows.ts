@@ -1,5 +1,5 @@
 import { journalQuery } from "./filter";
-import { Account, AccountKind, Back, JournalLine, toDollars } from "./models";
+import { Account, AccountKind, Back, FIRST_BOOK_DAY, JournalLine, LAST_BOOK_DAY, toDollars } from "./models";
 import { accountingDollars } from "./money";
 import {
   AccountSums,
@@ -446,8 +446,10 @@ export function periodChoicesWithin(whole: DateRange | null, span: Span): Period
     return [yearToDate(whole.to)];
   }
 
-  const firstYear = Number(whole.from.slice(0, 4));
-  const lastYear = Number(whole.to.slice(0, 4));
+  // The years are those the books can hold (see isBookDay), so the list
+  // has an end whatever two days it is given.
+  const firstYear = Math.max(Number(whole.from.slice(0, 4)), Number(FIRST_BOOK_DAY.slice(0, 4)));
+  const lastYear = Math.min(Number(whole.to.slice(0, 4)), Number(LAST_BOOK_DAY.slice(0, 4)));
   const severalYears = lastYear > firstYear;
   const perYear = span === "quarter" ? 4 : 12;
   const choices: PeriodChoice[] = [];

@@ -4,6 +4,7 @@ import journalLoad from "./pages/journal";
 import statementsLoad from "./pages/statements";
 import transactionLoad from "./pages/transaction";
 import { RESPONSE, request, seedChart } from "./test-chart";
+import { signIn } from "./test-configure";
 import { hrefsOf } from "./test-links";
 import { ReadmeJournal, ReadmeStatements, ReadmeTransaction } from "./test-wrapper";
 
@@ -124,6 +125,7 @@ test("the readme's migration adds the account of every code in POSTING_ACCOUNTS,
 });
 
 test("the readme's payment hook posts the payment once to the chart the readme's migration adds", async () => {
+  signIn();
   ledger.configure({}, { authorize: () => true });
   readmeChart();
 

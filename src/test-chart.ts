@@ -1,5 +1,5 @@
 import { Request, Response, db } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import { AccountKind, NewAccount } from "./models";
 import { addAccounts, createTransaction, findAccount, findTransaction, post } from "./services";
 /** A chart of accounts for the tests: a company that sells labour and parts. */

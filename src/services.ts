@@ -1,5 +1,6 @@
 import { LiveTable, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import { authorize } from "./configure";
+import { parseFilter } from "./filter";
 import { announcePosted } from "./live";
 import {
   ACCOUNT_KINDS,
@@ -18,6 +19,7 @@ import {
   Sides,
   Transaction,
   TransactionStatus,
+  isBookDay,
   risesWithDebit,
   signedCents,
   toDay,
@@ -435,11 +437,10 @@ export function accountBalances(): AccountBalance[] {
   });
 }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-/* A calendar day written "2026-12-14", or a refusal. */
+/* A calendar day the books can hold, written "2026-12-14", or a refusal
+   (see isBookDay). */
 function checkedDay(day: string): string {
-  if (!DAY.test(day)) {
+  if (!isBookDay(day)) {
     throw new ValidationError("A date is written as a calendar day, such as 2026-12-14.");
   }
 
@@ -654,14 +655,38 @@ export interface JournalPage {
 export function journalPage(filter: JournalFilter, first: number, count: number): JournalPage {
   authorize(AccountingLedgerAction.Read);
 
-  return { lines: journalWindow(filter, first, count), totals: journalTotals(filter) };
+  const asked = sentFilter(filter);
+
+  return { lines: journalWindow(asked, first, count), totals: journalTotals(asked) };
 }
 
+/* The filter a browser sent, read the way the journal page's load reads
+   its address, by parseFilter: a value it does not know is left out, and
+   the search is text of at most 100 characters. */
+function sentFilter(filter: JournalFilter): JournalFilter {
+  const sent = filter ?? ({} as JournalFilter);
+
+  return parseFilter({
+    account: sent.account,
+    kinds: Array.isArray(sent.kinds) ? sent.kinds.join(",") : "",
+    from: sent.from,
+    to: sent.to,
+    q: sent.search,
+    effect: sent.effect === true ? "1" : "",
+  });
+}
+
+/* What a spreadsheet takes for the start of a formula, as a Postgres
+   regular expression: =, +, -, @, a tab or a carriage return, after any
+   spaces at the start of the text. */
+const FORMULA_START = "^ *[=+@\\t\\r-]";
+
 /* A text as one field of a CSV file: in quotes, a quote in it doubled. A
-   text that starts with =, +, - or @ gets a ' in front, so a spreadsheet
-   shows it and does not run it as a formula. */
+   text that starts with =, +, -, @, a tab or a carriage return, with or
+   without spaces before it, gets a ' in front, so a spreadsheet shows it
+   and does not run it as a formula. */
 function csvText(text: Sql): Sql {
-  return sql`'"' || replace(case when ${text} ~ '^[=+@-]' then '''' || ${text} else ${text} end, '"', '""') || '"'`;
+  return sql`'"' || replace(case when ${text} ~ ${FORMULA_START} then '''' || ${text} else ${text} end, '"', '""') || '"'`;
 }
 
 /* An amount in cents as a field of a CSV file, in dollars: 149.60. */
@@ -680,8 +705,10 @@ function csvDollars(cents: Sql): Sql {
  *
  * @rpc
  */
-export function journalExport(filter: JournalFilter): string {
+export function journalExport(sent: JournalFilter): string {
   authorize(AccountingLedgerAction.Read);
+
+  const filter = sentFilter(sent);
 
   const rising = ACCOUNT_KINDS.filter(risesWithDebit);
   const net = sql`e.debitCents - e.creditCents`;
@@ -814,7 +841,7 @@ const POSTED = "A posted transaction cannot be changed. Reverse it instead.";
 export function saveTransaction(transaction: Transaction): void {
   authorize(AccountingLedgerAction.Post);
 
-  if (!DAY.test(transaction.postedOn)) {
+  if (!isBookDay(transaction.postedOn)) {
     throw new ValidationError("Pick a date.");
   }
 
@@ -1332,6 +1359,10 @@ export interface SavedAccount extends NewAccount {
 export function saveChart(accounts: NewAccount[]): Account[] {
   authorize(AccountingLedgerAction.ManageAccounts);
 
+  // It returns the whole chart, which is what the accounts page reads, so
+  // the caller must be allowed to read it, and is asked before any write.
+  authorize(AccountingLedgerAction.Read);
+
   const codes = new Set<string>();
 
   const chart = accounts.map((account) => {
@@ -1484,7 +1515,7 @@ function insertLine(item: Partial<JournalLine>): JournalLine {
       )
       select
         ${line.transactionId}::uuid,
-        ${toDay(line.postedOn)}::date,
+        ${checkedDay(toDay(line.postedOn))}::date,
         ${line.memo ?? ""},
         ${TransactionStatus.Draft}::accountingLedger.transactionStatus
       where not exists (
@@ -1540,7 +1571,7 @@ function updateLine(line: JournalLine): JournalLine {
     db.query`
       update accountingLedger.transactions
       set
-        postedOn = ${toDay(line.postedOn)}::date,
+        postedOn = ${checkedDay(toDay(line.postedOn))}::date,
         memo = ${line.memo ?? ""}
       where id = ${stored.transactionId}
     `;

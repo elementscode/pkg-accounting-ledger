@@ -8,6 +8,8 @@ import {
   AccountingLedgerAction,
   Sides,
   TransactionStatus,
+  isBookDay,
+  localToday,
   risesWithDebit,
   signedCents,
 } from "./models";
@@ -136,15 +138,14 @@ export interface EquationWindow {
 /** How many transactions one page of the worksheet holds. */
 export const EQUATION_PAGE = 50;
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 const FIRST_DAY = "0001-01-01";
 
 const LAST_DAY = "9999-12-31";
 
-/* A calendar day written "2026-12-14", or a refusal. */
+/* A calendar day the books can hold, written "2026-12-14", or a refusal
+   (see isBookDay). */
 function checkedDay(day: string): string {
-  if (!DAY.test(day)) {
+  if (!isBookDay(day)) {
     throw new ValidationError("A date is written as a calendar day, such as 2026-12-14.");
   }
 
@@ -187,6 +188,12 @@ function partSum(part: EquationPart): Sql {
  * @server
  */
 export function equationTotals(asOf: string = LAST_DAY): EquationAmounts {
+  return totalsThrough(asOf === LAST_DAY ? LAST_DAY : checkedDay(asOf));
+}
+
+/* The balance of each part at the end of a day the caller has checked, or
+   worked out: the day before the first day of the books is one. */
+function totalsThrough(day: string): EquationAmounts {
   return db.query<EquationAmounts>`
     select
       ${partSum("assets")}::float8 as assetsCents,
@@ -198,7 +205,7 @@ export function equationTotals(asOf: string = LAST_DAY): EquationAmounts {
     join accountingLedger.transactions t on t.id = e.transactionId
     join accountingLedger.accounts a on a.id = e.accountId
     where t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
-      and t.postedOn <= ${checkedDay(asOf)}::date
+      and t.postedOn <= ${day}::date
   `.firstOrThrow();
 }
 
@@ -296,8 +303,8 @@ export function equationRows(query: EquationQuery = {}): EquationWindow {
   const account = query.account ?? "";
   const pattern = containing(query.search ?? "");
 
-  const before = query.from ? equationTotals(dayBefore(from)) : { ...NOTHING };
-  const closing = equationTotals(to);
+  const before = query.from ? totalsThrough(dayBefore(from)) : { ...NOTHING };
+  const closing = totalsThrough(to);
 
   const total = db.query<{ total: number }>`
     select count(*)::int as total
@@ -446,9 +453,7 @@ export interface EquationFilter {
 }
 
 function dayOrNone(value: unknown): string {
-  const text = String(value ?? "");
-
-  return DAY.test(text) ? text : "";
+  return isBookDay(value) ? value : "";
 }
 
 /**
@@ -516,11 +521,24 @@ export interface EquationRefresh {
 export function refreshEquation(filter: EquationFilter, follows: boolean): EquationRefresh {
   authorize(AccountingLedgerAction.Read);
 
-  const lastDay = postedSpan().period?.to ?? filter.to;
-  const to = follows && lastDay > filter.to ? lastDay : filter.to;
-  const sheet = equationRows({ ...filter, to });
+  // The filter a browser sends is read the way the page's load reads its
+  // address, by parseEquationFilter: a value it does not know is left out.
+  const sent = filter ?? ({} as EquationFilter);
+  const last = postedSpan().period?.to ?? "";
 
-  return { filter: { ...filter, to, page: sheet.page }, sheet };
+  const asked = parseEquationFilter({
+    from: sent.from ?? "",
+    to: sent.to,
+    account: sent.account,
+    q: sent.search,
+    view: sent.view,
+    page: sent.page,
+  }, last || localToday());
+
+  const to = follows === true && last > asked.to ? last : asked.to;
+  const sheet = equationRows({ ...asked, to });
+
+  return { filter: { ...asked, to, page: sheet.page }, sheet };
 }
 
 /**

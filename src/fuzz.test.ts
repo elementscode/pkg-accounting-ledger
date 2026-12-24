@@ -686,8 +686,10 @@ async function importSomething(episode: Episode): Promise<void> {
 
   episode.imported += 1;
 
-  if (code === undefined) {
-    episode.same(result.status, ImportOutcome.Review, "an import no rule matches did not wait");
+  // A rule that names the import's own cash account posts nothing: the
+  // import waits like one no rule matches.
+  if (code === undefined || code === cashCode) {
+    episode.same(result.status, ImportOutcome.Review, "an import no rule posts did not wait");
     episode.waiting.push({ importId: result.importId ?? "", sourceId: `b${number}`, postedOn, amountCents, cashCode });
 
     return;
@@ -823,6 +825,21 @@ async function approveSomething(episode: Episode): Promise<void> {
   const code = random.pick(episode.codes());
 
   episode.what = `approve import ${waiting.importId} to ${code}`;
+
+  // An import is not approved against its own cash account: it stays waiting.
+  if (code === waiting.cashCode) {
+    let refused = "";
+
+    try {
+      await atomic(() => approveImport(waiting.importId, { accountId: idOf(code), pattern: "" }));
+    } catch (error) {
+      refused = (error as Error).message;
+    }
+
+    episode.same(refused, "Pick an account.", "an import was approved against its own cash account");
+
+    return;
+  }
 
   const approved = await atomic(() => approveImport(waiting.importId, { accountId: idOf(code), pattern: "" }));
 

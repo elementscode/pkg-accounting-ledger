@@ -1,5 +1,5 @@
 import { ForbiddenError, Request, Response, test, assert, equal, throws } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import { approveAtOrAbove, approveImport, approveImports, deleteRule, saveRule } from "./imports";
 import { AccountKind, JournalLine, AccountingLedgerAction, Transaction, TransactionStatus } from "./models";
 import accountLoad from "./pages/account";
@@ -137,7 +137,7 @@ const GUARDED: Record<AccountingLedgerAction, Record<string, () => unknown>> = {
 const ALLOWED: Record<AccountingLedgerAction, () => unknown> = {
   [AccountingLedgerAction.Read]: () => rulesLoad(REQUEST, RESPONSE),
   [AccountingLedgerAction.Post]: () => createTransaction(),
-  [AccountingLedgerAction.ManageAccounts]: () => saveChart([]),
+  [AccountingLedgerAction.ManageAccounts]: () => saveAccount({ code: "6121", name: "Hosting", kind: AccountKind.Expense }),
   [AccountingLedgerAction.Approve]: () => approveImports([]),
   [AccountingLedgerAction.ManageRules]: () => deleteRule(NO_ID),
   [AccountingLedgerAction.Verify]: () => checkBooks(),

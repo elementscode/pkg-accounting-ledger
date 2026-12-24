@@ -522,6 +522,36 @@ export interface Transaction {
   reversedBy: string | null;
 }
 
+/** The first calendar day a transaction or an import can be dated. */
+export const FIRST_BOOK_DAY = "1900-01-01";
+
+/** The last calendar day a transaction or an import can be dated. */
+export const LAST_BOOK_DAY = "2199-12-31";
+
+const BOOK_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Whether a value is a calendar day the books can hold: a text written
+ * "2026-12-14", a day the calendar has, from FIRST_BOOK_DAY to
+ * LAST_BOOK_DAY. The check constraints transactionsPostedOnRange and
+ * importsPostedOnRange hold the same two days in the database.
+ */
+export function isBookDay(value: unknown): value is string {
+  // The length is checked before the expression reads the text.
+  if (typeof value !== "string" || value.length !== 10 || !BOOK_DAY.test(value)) {
+    return false;
+  }
+
+  if (value < FIRST_BOOK_DAY || value > LAST_BOOK_DAY) {
+    return false;
+  }
+
+  const date = new Date(`${value}T00:00:00Z`);
+
+  // The 31st of February is read as a day of March, which is another text.
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 /** The calendar day of a postedOn value, as "2026-12-01". */
 export function toDay(postedOn: string | Date): string {
   if (postedOn instanceof Date) {

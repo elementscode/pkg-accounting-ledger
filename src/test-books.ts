@@ -1,5 +1,5 @@
 import { db } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import { AccountKind, NewAccount, TransactionStatus } from "./models";
 import { addAccounts } from "./services";
 

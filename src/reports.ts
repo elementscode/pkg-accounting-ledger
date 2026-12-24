@@ -1,7 +1,7 @@
 import { ValidationError, db } from "@elements/app";
 import { BalanceOnDay, RegisterEntry, RegisterWindow } from "./accounts";
 import { SourcesAndUses, sourcesAndUsesFrom } from "./cash-sources";
-import { Account, AccountKind, Back, TransactionStatus, signedCents } from "./models";
+import { Account, AccountKind, Back, TransactionStatus, isBookDay, signedCents } from "./models";
 import { TransactionSize } from "./overview";
 import { listAccounts } from "./services";
 import { Statements, statementsFrom } from "./statement-rows";
@@ -24,8 +24,6 @@ import {
    them up in Postgres. Money is whole cents in bigint there, and a sum is
    read as a number, which is exact up to 2^53 cents. */
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 const FIRST_DAY = "0001-01-01";
 
 const LAST_DAY = "9999-12-31";
@@ -33,9 +31,10 @@ const LAST_DAY = "9999-12-31";
 /** How many entries one page of an account's register holds. */
 export const REGISTER_PAGE = 100;
 
-/* A calendar day written "2026-12-14", or a refusal. */
+/* A calendar day the books can hold, written "2026-12-14", or a refusal
+   (see isBookDay). */
 function checkedDay(day: string): string {
-  if (!DAY.test(day)) {
+  if (!isBookDay(day)) {
     throw new ValidationError("A date is written as a calendar day, such as 2026-12-14.");
   }
 

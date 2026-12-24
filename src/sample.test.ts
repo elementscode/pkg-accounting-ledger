@@ -1,5 +1,5 @@
 import { ForbiddenError, ValidationError, test, assert, equal, throws, db } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import { equationDifferenceCents, equationTotals } from "./equation";
 import { countPendingImports, listPendingImports, listRules } from "./imports";
 import { AccountKind, POSTING_ACCOUNTS, PaymentFor } from "./models";
@@ -97,7 +97,7 @@ function booksHold(): void {
     sums.reduce((sum, each) => sum + each.creditCents, 0),
   );
 
-  const sheet = balanceSheet("9999-12-31");
+  const sheet = balanceSheet("2199-12-31");
 
   equal(sheet.totalAssetsCents, sheet.totalLiabilitiesCents + sheet.totalEquityCents);
 }

@@ -1,5 +1,5 @@
 import { test, assert, equal } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import { effectOfTransaction } from "./equation";
 import { LINKS, strayLinks } from "./test-links";
 import {
@@ -230,9 +230,9 @@ test("imports", () => {
     equal(approveImport(waiting.id, { accountId: findAccount("6120").id }).rule?.pattern, "AWS Monthly Bill");
   });
 
-  test("a classify hook that throws keeps the transaction for review with the error as its reason", () => {
+  test("a classify hook that throws keeps the transaction for review with no suggestion, and its error text is not stored", () => {
     setUp(() => {
-      throw new Error("The model did not answer.");
+      throw new Error("401 from https://vendor.test/v1 with key sk-live-123");
     });
 
     const result = importTransaction(bank("TX1001", "AWS Monthly Bill", -89983));
@@ -241,7 +241,13 @@ test("imports", () => {
     equal(result.status, ImportOutcome.Review);
     equal(waiting.length, 1);
     equal(waiting[0].accountId, null);
-    equal(waiting[0].reason, "The model did not answer.");
+    equal(waiting[0].reason, null);
+    equal(waiting[0].confidence, null);
+
+    const review = new Review({ data: { title: "Review", imports: waiting, waiting: 1, page: 1, pageSize: REVIEW_PAGE, accounts: listAccounts() }, links: LINKS }).toHtml();
+
+    assert(!review.includes("sk-live-123"), "the review page shows the error text");
+    assert(review.includes("No suggestion."), "the review page does not say there is no suggestion");
   });
 
   test("a proposed new account is created only when the person approves it", () => {

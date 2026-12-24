@@ -1,7 +1,7 @@
 import { Sql, db, sql } from "@elements/app";
 import { authorize } from "./configure";
-import { AccountKind, AccountingLedgerAction, TransactionStatus } from "./models";
-import { balanceSheet, cashFlow, incomeStatement } from "./reports";
+import { Account, AccountKind, AccountingLedgerAction, TransactionStatus, signedCents } from "./models";
+import { AccountSums, balanceSheetFrom, cashFlowFrom, incomeStatementFrom } from "./statements";
 
 /** One check of the books: what it checks, whether it passed, and the rows that fail it. */
 export interface VerifyCheck {
@@ -89,6 +89,8 @@ const CONSTRAINTS = [
   "transactions_source",
   "transactions_source_pair",
   "transactions_not_own_reversal",
+  "transactions_posted_on_range",
+  "imports_posted_on_range",
   "entries_debit",
   "entries_credit",
   "entries_one_side",
@@ -239,12 +241,13 @@ function checks(): VerifyCheck[] {
       having count(*) > 1
     `),
 
-    check("imports", "An import is posted exactly when it has a posted transaction, and that transaction is of its source or a correction and moves its amount on its cash account.", sql`
+    check("imports", "An import is posted exactly when it has a posted transaction, and that transaction is of its source or a correction and moves its amount between its cash account and another account.", sql`
       select i.source || ' ' || i.sourceId as id
       from accountingLedger.imports i
       left join accountingLedger.transactions t on t.id = i.transactionId
       where (i.status = 'posted') <> (i.transactionId is not null)
         or (i.status = 'posted' and i.accountId is null)
+        or (i.status = 'posted' and i.accountId = i.cashAccountId)
         or (
           i.transactionId is not null
           and (
@@ -301,85 +304,129 @@ interface Position {
   cashCents: number;
 }
 
-function position(): Position {
-  return db.query<Position>`
+/* An account with what its posted entries add up to: debits less credits. */
+interface AccountNet extends Account {
+  netCents: number;
+}
+
+/* The books at one moment: the position, and every account with the sum of
+   its posted entries. */
+interface Snapshot {
+  position: Position;
+  accounts: AccountNet[];
+}
+
+/* Reads the position and the sum of each account in one statement. One
+   statement reads the database at one moment, so the two agree with each
+   other whatever is posted while it runs, and the check that compares them
+   is made once. */
+function snapshot(): Snapshot {
+  return db.query<Snapshot>`
     select
-      count(distinct t.id)::int as transactions,
-      count(e.id)::int as entries,
-      min(t.postedOn)::text as firstDay,
-      max(t.postedOn)::text as lastDay,
-      coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind in ('income', 'cogs', 'expense')), 0)::float8 as netIncomeCents,
-      coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind = 'asset'), 0)::float8 as assetsCents,
-      coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind = 'liability'), 0)::float8 as liabilitiesCents,
-      coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind = 'equity'), 0)::float8 as equityCents,
-      coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind = 'asset' and a.code < '1100'), 0)::float8 as cashCents
-    from accountingLedger.entries e
-    join accountingLedger.transactions t on t.id = e.transactionId
-    join accountingLedger.accounts a on a.id = e.accountId
-    where t.status = ${POSTED}
+      (
+        select json_build_object(
+          'transactions', count(distinct t.id)::int,
+          'entries', count(e.id)::int,
+          'firstDay', min(t.postedOn)::text,
+          'lastDay', max(t.postedOn)::text,
+          'netIncomeCents', coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind in ('income', 'cogs', 'expense')), 0)::float8,
+          'assetsCents', coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind = 'asset'), 0)::float8,
+          'liabilitiesCents', coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind = 'liability'), 0)::float8,
+          'equityCents', coalesce(sum(e.creditCents - e.debitCents) filter (where a.kind = 'equity'), 0)::float8,
+          'cashCents', coalesce(sum(e.debitCents - e.creditCents) filter (where a.kind = 'asset' and a.code < '1100'), 0)::float8
+        )
+        from accountingLedger.entries e
+        join accountingLedger.transactions t on t.id = e.transactionId
+        join accountingLedger.accounts a on a.id = e.accountId
+        where t.status = ${POSTED}
+      ) as position,
+      (
+        select coalesce(json_agg(json_build_object(
+          'id', held.id,
+          'code', held.code,
+          'name', held.name,
+          'kind', held.kind,
+          'netCents', held.net
+        ) order by held.code, held.id), '[]'::json)
+        from (
+          select
+            a.id,
+            a.code,
+            a.name,
+            a.kind,
+            coalesce(sum(e.debitCents - e.creditCents) filter (where t.id is not null), 0)::float8 as net
+          from accountingLedger.accounts a
+          left join accountingLedger.entries e on e.accountId = a.id
+          left join accountingLedger.transactions t on t.id = e.transactionId
+            and t.status = ${POSTED}
+          group by a.id
+        ) held
+      ) as accounts
   `.firstOrThrow();
 }
 
 /* Compares the three statements, over every posted day, with the position
-   read by SQL. They are several queries, so when a transaction was posted
-   while they ran the comparison is made again. */
+   read by SQL. The statements are built by the code every page builds them
+   with, from the sums of the same moment the position was read at. */
 function statementsAgree(): { check: VerifyCheck; position: Position } {
   const title = "The income statement, the balance sheet and the cash flow statement agree with the entries.";
   const started = Date.now();
+  const { position: before, accounts } = snapshot();
+  const ids: string[] = [];
 
-  for (;;) {
-    const before = position();
-    const ids: string[] = [];
+  if (before.firstDay !== null && before.lastDay !== null) {
+    const sums: AccountSums = new Map();
 
-    if (before.firstDay !== null && before.lastDay !== null) {
-      const range = { from: before.firstDay, to: before.lastDay };
-      const income = incomeStatement(range);
-      const sheet = balanceSheet(before.lastDay);
-      const flow = cashFlow(range);
-
-      if (income.netIncomeCents !== before.netIncomeCents) {
-        ids.push("income statement: net income");
-      }
-
-      if (sheet.totalAssetsCents !== before.assetsCents) {
-        ids.push("balance sheet: total assets");
-      }
-
-      if (sheet.totalLiabilitiesCents !== before.liabilitiesCents) {
-        ids.push("balance sheet: total liabilities");
-      }
-
-      if (sheet.totalEquityCents !== before.equityCents + before.netIncomeCents) {
-        ids.push("balance sheet: total equity");
-      }
-
-      if (sheet.totalAssetsCents !== sheet.totalLiabilitiesCents + sheet.totalEquityCents) {
-        ids.push("balance sheet: assets and claims");
-      }
-
-      if (flow.netIncomeCents !== before.netIncomeCents) {
-        ids.push("cash flow: net income");
-      }
-
-      if (flow.closingCashCents !== before.cashCents || flow.openingCashCents + flow.netChangeCents !== flow.closingCashCents) {
-        ids.push("cash flow: cash at the end");
+    for (const account of accounts) {
+      if (account.netCents !== 0) {
+        sums.set(account.id, signedCents(account.kind, { debitCents: account.netCents, creditCents: 0 }));
       }
     }
 
-    if (position().transactions === before.transactions) {
-      return {
-        check: {
-          id: "statements",
-          title,
-          ok: ids.length === 0,
-          failures: ids.length,
-          ids,
-          milliseconds: Date.now() - started,
-        },
-        position: before,
-      };
+    const income = incomeStatementFrom(accounts, sums);
+    const sheet = balanceSheetFrom(accounts, sums);
+    const flow = cashFlowFrom(accounts, sums, 0);
+
+    if (income.netIncomeCents !== before.netIncomeCents) {
+      ids.push("income statement: net income");
+    }
+
+    if (sheet.totalAssetsCents !== before.assetsCents) {
+      ids.push("balance sheet: total assets");
+    }
+
+    if (sheet.totalLiabilitiesCents !== before.liabilitiesCents) {
+      ids.push("balance sheet: total liabilities");
+    }
+
+    if (sheet.totalEquityCents !== before.equityCents + before.netIncomeCents) {
+      ids.push("balance sheet: total equity");
+    }
+
+    if (sheet.totalAssetsCents !== sheet.totalLiabilitiesCents + sheet.totalEquityCents) {
+      ids.push("balance sheet: assets and claims");
+    }
+
+    if (flow.netIncomeCents !== before.netIncomeCents) {
+      ids.push("cash flow: net income");
+    }
+
+    if (flow.closingCashCents !== before.cashCents || flow.openingCashCents + flow.netChangeCents !== flow.closingCashCents) {
+      ids.push("cash flow: cash at the end");
     }
   }
+
+  return {
+    check: {
+      id: "statements",
+      title,
+      ok: ids.length === 0,
+      failures: ids.length,
+      ids,
+      milliseconds: Date.now() - started,
+    },
+    position: before,
+  };
 }
 
 /**

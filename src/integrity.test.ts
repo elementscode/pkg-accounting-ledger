@@ -1,5 +1,5 @@
 import { test, assert, equal, throws, db } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import { approveImport, classifyPending, importTransaction, importTransactions, saveRule } from "./imports";
 import { AccountKind, ImportOutcome, ImportStatus, TransactionStatus } from "./models";
 import {

@@ -1,5 +1,5 @@
 import { test, equal, throws } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import { AccountKind } from "./models";
 import { saveChart } from "./services";
 

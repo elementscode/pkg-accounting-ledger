@@ -19,6 +19,7 @@ import {
   RuleKind,
   SavedRule,
   StoredImport,
+  isBookDay,
 } from "./models";
 import { derivePattern } from "./patterns";
 import {
@@ -31,8 +32,6 @@ import {
   post,
   reverse,
 } from "./services";
-
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /* A stored import: the transaction as it came, and where it stands. */
 interface ImportRow extends StoredImport {
@@ -225,6 +224,37 @@ function checkedRule(rule: SavedRule): { pattern: string; kind: RuleKind } {
   return { pattern, kind };
 }
 
+/* Adds the rule of an approval, with no access check: the approval has
+   asked for ManageRules. A pattern that is already a rule keeps its rule as
+   it is, and undefined is returned: an approval never points a rule that
+   exists at another account. The locks are those of writeRule. */
+function addRuleOnce(rule: SavedRule): Rule | undefined {
+  const { pattern, kind } = checkedRule(rule);
+
+  return db.tx(() => {
+    lockAccounts([rule.accountId]);
+    lockRules();
+
+    return db.query<Rule>`
+      insert into accountingLedger.rules (
+        pattern,
+        kind,
+        accountId
+      ) values (
+        ${pattern},
+        ${kind}::accountingLedger.ruleKind,
+        ${rule.accountId}
+      )
+      on conflict (lower(pattern)) do nothing
+      returning
+        id,
+        pattern,
+        kind,
+        accountId
+    `.first() ?? undefined;
+  });
+}
+
 /* Writes a rule. The caller has locked the rule's account and the rules. */
 function storeRule(rule: SavedRule): Rule {
   const { pattern, kind } = checkedRule(rule);
@@ -376,7 +406,7 @@ function checkImported(transaction: ImportedTransaction): Account {
     throw new ValidationError("An imported transaction needs a source and a sourceId.");
   }
 
-  if (!DAY.test(transaction.postedOn)) {
+  if (!isBookDay(transaction.postedOn)) {
     throw new ValidationError("postedOn is a calendar day, such as 2026-12-14.");
   }
 
@@ -677,7 +707,9 @@ function storeAndMatch(each: Checked): { result: ImportResult; row?: ImportRow }
 
   const account = each.rule ? accountWithId(listAccounts(), each.rule.accountId) : undefined;
 
-  if (!account) {
+  // A rule whose account is the import's own cash account posts nothing:
+  // the import waits for a person, like one no rule matches.
+  if (!account || account.id === each.cash.id) {
     return { result: { status: ImportOutcome.Review, importId: row.id }, row };
   }
 
@@ -761,6 +793,13 @@ function classifyStored(row: StoredImport & { id: string }, accounts: Account[])
       const suggestion = askClassify(transaction, accounts);
 
       accountId = accountWithId(accounts, suggestion.accountId)?.id ?? null;
+
+      // The import's own cash account is no suggestion: an entry on it
+      // alone moves no money.
+      if (accountId === row.cashAccountId) {
+        accountId = null;
+      }
+
       newAccount = proposedAccount(accounts, suggestion.newAccount);
       reason = String(suggestion.reason ?? "").trim() || null;
 
@@ -768,7 +807,14 @@ function classifyStored(row: StoredImport & { id: string }, accounts: Account[])
         confidence = Math.min(1, Math.max(0, Number(suggestion.confidence) || 0));
       }
     } catch (e) {
-      reason = (e instanceof Error ? e.message : String(e)) || null;
+      // The text of the error is for the app's log and not for the review
+      // page: it can hold a key, an address or a vendor's answer. The
+      // import waits with no suggestion and no reason.
+      console.error("@elements/accounting-ledger: the classify hook threw.", e);
+      accountId = null;
+      confidence = null;
+      reason = null;
+      newAccount = null;
     }
   }
 
@@ -941,8 +987,9 @@ export function classifyPending(limit: number = 50): number {
     // A rule saved since the row was stored posts it with no classify call.
     // The row is read again under its lock: a person may have approved it,
     // or its source withdrawn it, since the list above was read, and such
-    // an import is left as it is.
-    if (account) {
+    // an import is left as it is. A rule that names the import's own cash
+    // account posts nothing, and the import is classified.
+    if (account && account.id !== row.cashAccountId) {
       db.tx(() => {
         const locked = readImport(row.id);
 
@@ -1112,6 +1159,12 @@ function approve(importId: string, approval: Approval): Posted {
 
     const account = approvedAccount(row, approval);
 
+    // An entry that debits and credits the import's own cash account moves
+    // no money: the import would read as posted with cash where it was.
+    if (account.id === row.cashAccountId) {
+      throw new ValidationError("Pick an account.");
+    }
+
     // The two accounts of the entry are locked in the order of their codes
     // before anything is written for either (see lockAccounts).
     lockAccounts([row.cashAccountId, account.id]);
@@ -1122,9 +1175,16 @@ function approve(importId: string, approval: Approval): Posted {
     // rules after its accounts and before anything else.
     const pattern = isSuggestion(row, approval, account)
       ? ""
-      : (approval.pattern ?? derivePattern(row.description)).trim();
+      : String(approval.pattern ?? derivePattern(row.description)).trim();
 
-    const rule = pattern === "" ? undefined : writeRule({ pattern, accountId: account.id });
+    // Saving a rule is its own action: a person who may approve and may
+    // not manage rules approves what was suggested, and nothing else. The
+    // refusal ends this database transaction, so nothing is posted either.
+    if (pattern !== "") {
+      authorize(AccountingLedgerAction.ManageRules);
+    }
+
+    const rule = pattern === "" ? undefined : addRuleOnce({ pattern, accountId: account.id });
     const transactionId = postImport(row, account);
 
     if (!rule) {
@@ -1201,6 +1261,7 @@ export function approveImports(importIds: string[]): Approved[] {
     where id = any(${importIds}::uuid[])
       and status = ${ImportStatus.Review}::accountingLedger.importStatus
       and accountId is not null
+      and accountId <> cashAccountId
       and newAccountCode is null
     order by
       postedOn,
@@ -1221,11 +1282,16 @@ export function approveImports(importIds: string[]): Approved[] {
 export function approveAtOrAbove(confidence: number): Approved[] {
   authorize(AccountingLedgerAction.Approve);
 
+  if (typeof confidence !== "number" || !(confidence >= 0 && confidence <= 1)) {
+    throw new ValidationError("A confidence is a number from 0 to 1.");
+  }
+
   const rows = db.query<{ id: string }>`
     select id
     from accountingLedger.imports
     where status = ${ImportStatus.Review}::accountingLedger.importStatus
       and accountId is not null
+      and accountId <> cashAccountId
       and newAccountCode is null
       and confidence >= ${confidence}
     order by

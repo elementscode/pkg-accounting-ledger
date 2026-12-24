@@ -1,5 +1,5 @@
 import { test, assert, equal } from "@elements/app";
-import { configure } from "./configure";
+import { configure } from "./test-configure";
 import { AccountKind, POSTING_ACCOUNTS, STANDARD_CHART } from "./models";
 import { postInvoice, postPayment, postPayout, postReceipt, postRefund } from "./postings";
 import { sample } from "./sample";

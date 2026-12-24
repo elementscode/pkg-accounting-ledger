@@ -8,6 +8,7 @@ import {
   JournalFilter,
   JournalLine,
   JournalPlace,
+  isBookDay,
   kindGroupName,
   risesWithDebit,
   toDay,
@@ -17,8 +18,6 @@ import { isCash } from "./statements";
 /* The words the kinds filter takes: each kind of account, and "cash" for the
    accounts that hold cash. */
 const KINDS: string[] = [...ACCOUNT_KINDS, "cash"];
-
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function noFilter(): JournalFilter {
   return { account: "", kinds: [], from: "", to: "", search: "", back: "", backText: "", effect: false };
@@ -33,9 +32,7 @@ export function isFiltered(filter: JournalFilter): boolean {
 }
 
 function day(value: unknown): string {
-  const text = String(value ?? "");
-
-  return DAY.test(text) ? text : "";
+  return isBookDay(value) ? value : "";
 }
 
 /** The filter a journal url asks for. A value it does not know is left out. */
@@ -113,12 +110,30 @@ function backParts(back: string, text: string): string[] {
 export function ownPage(value: unknown): string {
   const path = String(value ?? "");
 
-  if (path.startsWith("/") && !path.startsWith("//") && !path.includes("\\")) {
-    return path;
+  if (!isOwnPath(path)) {
+    return "";
   }
 
-  return "";
+  // The address is read once more as a browser would read it decoded, so
+  // "/%09/evil.example" and "/%2Fevil.example" are refused too. Text that
+  // does not decode is no address of this app.
+  try {
+    return isOwnPath(decodeURIComponent(path)) ? path : "";
+  } catch {
+    return "";
+  }
 }
+
+/* A path of this app starts with one "/" and then a letter, a digit, the
+   start of a query or a heading, or nothing. A browser drops a tab and a
+   line break from an address and reads "\" as "/", so "/\t/evil.example"
+   and "/\evil.example" would both open another site: any other character
+   after the first "/" is refused, and so is a "\" anywhere. */
+function isOwnPath(path: string): boolean {
+  return OWN_PATH.test(path) && !path.includes("\\");
+}
+
+const OWN_PATH = /^\/(?:[A-Za-z0-9?#]|$)/;
 
 /**
  * The query that shows the entries of a filter on the journal page, such as
