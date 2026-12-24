@@ -55,6 +55,7 @@ export {
   findTransaction,
   journal,
   journalEntries,
+  journalExport,
   journalPage,
   journalTotals,
   journalWindow,

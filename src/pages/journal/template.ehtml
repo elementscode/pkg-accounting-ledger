@@ -27,6 +27,7 @@ import {
 import {
   createTransaction,
   discardTransaction,
+  journalExport,
   journalPage,
   postTransaction,
   reverseTransaction,
@@ -101,10 +102,10 @@ const DAY_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: 
    an amount in the millions. The memo takes the width that is left, and no
    column changes width from one page to the next. */
 const WIDTHS: Record<string, number> = {
-  postedOn: 128,
-  reference: 104,
+  postedOn: 126,
+  reference: 96,
   kind: 168,
-  amount: 144,
+  amount: 140,
   assets: 132,
   equals: 44,
   liabilities: 132,
@@ -118,14 +119,91 @@ const WIDTHS: Record<string, number> = {
    longer memo ends in an ellipsis. */
 const MEMO_LEAST = 192;
 
-/* The width of the Account column, in px: room for the longest name in the
-   chart of accounts, from 160 to 296. The grid cannot measure a name, so
-   the width is reckoned from its length: a letter of a badge is 6.4px wide
-   on average, and the badge and the cell around it take 50px. */
+/* The width of the Account column, in px, in a frame with room for it: the
+   longest name in the chart of accounts, from 160 to 296. The grid cannot
+   measure a name, so the width is reckoned from its length: a letter of a
+   badge is 6.4px wide on average, and the badge and the cell around it take
+   44px. */
 function accountWidth(accounts: Account[]): number {
   const longest = Math.max(0, ...accounts.map((account) => accountLabel(account).length));
 
-  return Math.min(Math.max(Math.ceil(longest * 6.4) + 50, 160), 296);
+  return Math.min(Math.max(Math.ceil(longest * 6.4) + 44, 160), 296);
+}
+
+/* The narrowest the Account column gets, in px, in a frame too narrow for
+   every column. A longer name ends in an ellipsis. */
+const ACCOUNT_LEAST = 72;
+
+/* Fits the Account column to the frame. The memo gives up its width first,
+   down to its least. In a frame still too narrow the Account column gives
+   up what the grid is too wide by, down to its own least. A frame narrower
+   than that, such as a phone, scrolls the grid sideways whatever the
+   column gives up, so there the column keeps its whole width. In a wider
+   frame the column takes back what the memo has to spare, up to the width
+   of the longest name. A width a reader dragged the column to is left as
+   it is. */
+function fit(data: JournalData, held: Held): void {
+  const frame = document.getElementById(LIST);
+  const scroll = frame?.querySelector(".data-table-scroll");
+  const memo = frame?.querySelector(".data-table-header[data-col='memo']");
+
+  if (!scroll || held.widths.accountId !== held.fitted) {
+    return;
+  }
+
+  const whole = accountWidth(data.accounts);
+  const over = scroll.scrollWidth - scroll.clientWidth;
+  const spare = memo ? Math.floor(memo.getBoundingClientRect().width) - MEMO_LEAST : 0;
+  let width = held.fitted;
+
+  if (over > 0) {
+    width = held.fitted - over < ACCOUNT_LEAST ? whole : held.fitted - over;
+  } else if (spare > 0) {
+    width = Math.min(held.fitted + spare, whole);
+  }
+
+  if (width !== held.fitted) {
+    held.fitted = width;
+    held.widths = { ...held.widths, accountId: width };
+  }
+}
+
+/* An account's name cut short by its column shows in full as the title of
+   its badge, set when the pointer arrives so only a cut name carries one. */
+function titleCutName(event: Event): void {
+  const badge = (event.target as Element | null)?.closest?.<HTMLElement>("[data-col='accountId'] .badge");
+
+  if (!badge) {
+    return;
+  }
+
+  if (badge.scrollWidth > badge.clientWidth) {
+    badge.title = badge.textContent ?? "";
+  } else {
+    badge.removeAttribute("title");
+  }
+}
+
+/* What stops watching the frame of each journal on the page. */
+const watched = new Map<Element, () => void>();
+
+/* Fits the Account column when the journal is drawn, and again whenever
+   the frame or the grid in it changes width. */
+function watch(root: Element, data: JournalData, held: Held): void {
+  const observer = new ResizeObserver(() => fit(data, held));
+
+  observer.observe(root);
+
+  for (const part of root.querySelectorAll(".data-table-scroll, .data-table-grid")) {
+    observer.observe(part);
+  }
+
+  watched.set(root, () => observer.disconnect());
+}
+
+function unwatch(root: Element): void {
+  watched.get(root)?.();
+  watched.delete(root);
 }
 
 /* A journal leaves the side a line does not post to blank. The grid holds
@@ -325,6 +403,12 @@ interface Held {
 
   /** The widths of the grid's columns, which a reader changes by dragging a column's edge. */
   widths: Record<string, number>;
+
+  /** The width the Account column was last fitted to the frame at. */
+  fitted: number;
+
+  /** True while the export is being written, so a second press starts no second one. */
+  exporting: boolean;
 
   /**
    * The query of the entries the server was asked for last, so an answer to
@@ -543,6 +627,7 @@ function showEffect(data: JournalData, held: Held, shown: boolean): void {
   data.filter.effect = shown;
   held.wanted = askedQuery(data, held);
   keepInAddress(held, held.wanted);
+  fitSoon(data, held);
 }
 
 /* Writes the query of the entries the page shows into the address of the
@@ -690,6 +775,14 @@ function turn(data: JournalData, held: Held, page: number): void {
 function resize(data: JournalData, held: Held, size: number): void {
   held.size = size;
   read(data, held);
+  fitSoon(data, held);
+}
+
+/* Fits the Account column once the grid has drawn a change to its columns,
+   which may leave the grid as wide as it was and so not be seen by what
+   watches its width. */
+function fitSoon(data: JournalData, held: Held): void {
+  requestAnimationFrame(() => requestAnimationFrame(() => fit(data, held)));
 }
 
 /* A new transaction is built on its own page. It is dated the day it is
@@ -805,6 +898,37 @@ function exportName(): string {
   return `journal-${toDay(new Date())}.csv`;
 }
 
+/* Downloads every posted entry the filter and the search show, over every
+   page, as a CSV file. The server writes the file, because the page holds
+   one page of the journal. The file starts with a byte order mark, which a
+   spreadsheet reads the accents of a memo by. */
+function exportJournal(data: JournalData, held: Held): void {
+  if (held.exporting) {
+    return;
+  }
+
+  held.exporting = true;
+  held.error = "";
+
+  try {
+    const text = journalExport(askedFilter(data, held));
+    const url = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = exportName();
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    held.error = (e as Error).message;
+  }
+
+  held.exporting = false;
+}
+
 /* A journal with a filter or a search that shows nothing says so. Only a
    journal with no entries at all invites the first one. */
 function emptyText(filter: JournalFilter): string {
@@ -836,6 +960,8 @@ function emptyText(filter: JournalFilter): string {
     page: data.place.page,
     size: data.place.size,
     widths: { ...WIDTHS, accountId: accountWidth(data.accounts) },
+    fitted: accountWidth(data.accounts),
+    exporting: false,
     wanted: null,
     here: data.here,
     posted: [],
@@ -848,7 +974,12 @@ function emptyText(filter: JournalFilter): string {
     asking: false,
   },
 )>
-  <div class="accounting-ledger-journal stack is-xl">
+  <div
+    class="accounting-ledger-journal stack is-xl"
+    oninsert={(e) => watch(e.target as Element, data, held)}
+    onremove={(e) => unwatch(e.target as Element)}
+    onpointerover={(e) => titleCutName(e)}
+  >
     <PageHeader
       label="General ledger"
       title={data.title}
@@ -947,9 +1078,20 @@ function emptyText(filter: JournalFilter): string {
         onSearchChange={(text: string) => search(data, held, text)}
         onPageChange={(page: number) => turn(data, held, page)}
         onStateChange={(state: GridSnapshot) => resize(data, held, state.pageSize)}
-        exportFilename={exportName()}
+        exportable={false}
         emptyText={emptyText(data.filter)}
-      />
+      >
+        <Button
+          slot="tools"
+          class="accounting-ledger-journal-export"
+          variant="outline"
+          size="sm"
+          onclick={() => exportJournal(data, held)}
+        >
+          <Icon name="download" />
+          Export
+        </Button>
+      </DataGrid>
     </TableFrame>
   </div>
 </Journal>

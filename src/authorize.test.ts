@@ -21,6 +21,7 @@ import {
   discardTransaction,
   journal,
   journalEntries,
+  journalExport,
   journalPage,
   listAccounts,
   postTransaction,
@@ -89,6 +90,7 @@ const GUARDED: Record<AccountingLedgerAction, Record<string, () => unknown>> = {
     "review load": () => reviewLoad(REQUEST, RESPONSE),
     "rules load": () => rulesLoad(REQUEST, RESPONSE),
     journalPage: () => journalPage(noFilter(), 0, 10),
+    journalExport: () => journalExport(noFilter()),
     refreshEquation: () => refreshEquation(parseEquationFilter({}, "2026-12-15"), true),
   },
 

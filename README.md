@@ -315,6 +315,7 @@ to one is listed as `Adjustment to Retained Earnings`.
 | `postTransaction(transactionId: string): Transaction`, `discardTransaction(transactionId: string): void` | Post a draft whose lines balance, or delete a draft. |
 | `reverseTransaction(transactionId: string): string`, `reenterTransaction(transactionId: string): string` | Reverse a posted transaction and return the reversal's reference. The second also starts a draft with the same lines and returns the draft's reference. |
 | `journalPage`, `refreshEquation` | Read a page of the journal or of the equation worksheet again. |
+| `journalExport(filter: JournalFilter): string` | Every posted line a filter shows as the text of a CSV file, in the order of the journal: the day, reference, memo, account and amount in dollars. |
 | `saveAccount(account: SavedAccount): Account`, `saveChart(accounts: NewAccount[]): Account[]` | Add or change one account, or save a chart of accounts in one call. A `SavedAccount` is `{ id?, code, name, kind }`, and an `Account` is `{ id, code, name, kind }`. |
 | `approveImport(importId: string, approval?: Approval): Approved` | Posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`. An account that differs from the suggestion saves a rule. |
 | `approveImports(importIds: string[]): Approved[]`, `approveAtOrAbove(confidence: number): Approved[]` | Post several imports to their suggested accounts. |
@@ -325,7 +326,7 @@ to one is listed as `Adjustment to Retained Earnings`.
 
 | `AccountingLedgerAction` | Functions that pass it to `authorize` |
 |---|---|
-| `Read` | The `load` of every page but `books-check`, `journalPage`, `refreshEquation` |
+| `Read` | The `load` of every page but `books-check`, `journalPage`, `journalExport`, `refreshEquation` |
 | `Post` | `createTransaction`, `saveTransaction`, `postTransaction`, `discardTransaction`, `reverseTransaction`, `reenterTransaction`, and each write to the `journal` LiveTable |
 | `ManageAccounts` | `saveAccount`, `saveChart` |
 | `Approve` | `approveImport`, `approveImports`, `approveAtOrAbove` |

@@ -15,4 +15,23 @@
   .accounting-ledger-journal .data-table-cell[data-type="currency"] {
     font-variant-numeric: tabular-nums lining-nums;
   }
+
+  /* An account's name longer than its column ends in an ellipsis inside its
+     badge. A badge lays its text out as a flex item, which takes no
+     ellipsis, so here it is a block as tall as a badge with its one line
+     centered by the line height. */
+  .accounting-ledger-journal .data-table-cell[data-col="accountId"] .badge {
+    display:       block;
+    flex:          0 1 auto;
+    min-width:     0;
+    max-width:     100%;
+    line-height:   calc(var(--tag-height) - 2 * var(--control-border-width));
+    text-overflow: ellipsis;
+  }
+
+  /* The export button is the last of the grid's tools, where the grid's own
+     export button is. The grid draws the tools an app adds first. */
+  .accounting-ledger-journal .accounting-ledger-journal-export {
+    order: 1;
+  }
 }

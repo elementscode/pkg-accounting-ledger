@@ -17,8 +17,10 @@ import {
   createTransaction,
   findTransaction,
   journal,
+  journalExport,
   journalTotals,
   journalWindow,
+  listAccounts,
   post,
   reverse,
   saveTransaction,
@@ -332,4 +334,56 @@ test("journal window", () => {
     assert(draftPage.includes("Add entry"), "a draft has no row to add an entry");
     assert(!draftPage.includes("Reverse and re-enter"), "a draft offers to reverse it");
   });
+
+  test("the export is every posted line of a filter as a CSV file, in the order of the journal", () => {
+    openLedger(BOOKS);
+
+    const posted = postSales();
+
+    post({
+      postedOn: "2026-12-30",
+      memo: `${MEMO} "quoted", with a comma`,
+      lines: [
+        { code: "1010", debitCents: 123456, creditCents: 0 },
+        { code: "4000", debitCents: 0, creditCents: 123456 },
+      ],
+    });
+
+    const filter = parseFilter({ q: MEMO });
+    const lines = journalExport(filter).split("\r\n");
+    const every = everyPage({ q: MEMO }).flat();
+    const bank = listAccounts().find((account) => account.code === "1010")!.name;
+    const sales = listAccounts().find((account) => account.code === "4000")!.name;
+
+    // A header, a line for each entry, and a line break after the last one.
+    equal(lines.length, posted + 2 + 2);
+    equal(lines[0], "Date,Ref,Memo,Account,Amount");
+    equal(lines[lines.length - 1], "");
+
+    // The newest entry first: its debit, then its credit. Each account went up.
+    const reference = every[0].reference;
+
+    equal(lines[1], `2026-12-30,"${reference}","${MEMO} ""quoted"", with a comma","${bank}",1234.56`);
+    equal(lines[2], `2026-12-30,"${reference}","${MEMO} ""quoted"", with a comma","${sales}",1234.56`);
+    equal(lines.slice(1, -1).map((line) => line.split(",")[1]), every.map((line) => `"${line.reference}"`));
+
+    // A draft's lines are not in it, and the filter narrows it.
+    const draft = findTransaction(createTransaction("2026-12-31"));
+
+    saveTransaction({ ...draft, memo: `${MEMO} draft` });
+    equal(journalExport(filter).split("\r\n").length, lines.length);
+    equal(journalExport(parseFilter({ q: MEMO, account: "2000" })).split("\r\n").length, 150 + 2);
+    equal(journalExport(parseFilter({ q: "no-such-entry-anywhere" })), "Date,Ref,Memo,Account,Amount\r\n");
+
+    // With the equation columns an amount is in the column of its account,
+    // and a credit to a liability adds to its side.
+    const effect = journalExport(parseFilter({ q: MEMO, effect: "1" })).split("\r\n");
+    const owed = journalExport(parseFilter({ q: MEMO, effect: "1", account: "2000" })).split("\r\n");
+
+    equal(effect[0], "Date,Ref,Memo,Account,Assets,Liabilities,Equity");
+    assert(effect[1].endsWith(`"${bank}",1234.56,,`), `an asset is not in the assets column: ${effect[1]}`);
+    assert(effect[2].endsWith(`"${sales}",,,1234.56`), `income is not in the equity column: ${effect[2]}`);
+    assert(owed[1].endsWith(",,10.00,"), `a liability is not in the liabilities column: ${owed[1]}`);
+  });
+
 });

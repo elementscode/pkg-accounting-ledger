@@ -558,6 +558,77 @@ export function journalPage(filter: JournalFilter, first: number, count: number)
   return { lines: journalWindow(filter, first, count), totals: journalTotals(filter) };
 }
 
+/* A text as one field of a CSV file: in quotes, a quote in it doubled. A
+   text that starts with =, +, - or @ gets a ' in front, so a spreadsheet
+   shows it and does not run it as a formula. */
+function csvText(text: Sql): Sql {
+  return sql`'"' || replace(case when ${text} ~ '^[=+@-]' then '''' || ${text} else ${text} end, '"', '""') || '"'`;
+}
+
+/* An amount in cents as a field of a CSV file, in dollars: 149.60. */
+function csvDollars(cents: Sql): Sql {
+  return sql`round((${cents})::numeric / 100, 2)::text`;
+}
+
+/**
+ * Every posted journal line a filter shows as the text of a CSV file, in
+ * the order of the journal: a header line, then one line for each entry
+ * with its day, reference, memo, account and amount. The amount is the
+ * change to the account, in dollars, and is negative when the account went
+ * down. With filter.effect the amount is three columns, what the entry
+ * changed assets, liabilities or equity by. The database writes the lines,
+ * so no entry is read into the app.
+ *
+ * @rpc
+ */
+export function journalExport(filter: JournalFilter): string {
+  authorize(AccountingLedgerAction.Read);
+
+  const rising = ACCOUNT_KINDS.filter(risesWithDebit);
+  const net = sql`e.debitCents - e.creditCents`;
+  const asset = sql`a.kind = ${AccountKind.Asset}::accountingLedger.accountKind`;
+  const liability = sql`a.kind = ${AccountKind.Liability}::accountingLedger.accountKind`;
+
+  const amounts = filter.effect
+    ? sql`
+      case when ${asset} then ${csvDollars(net)} end,
+      case when ${liability} then ${csvDollars(sql`-(${net})`)} end,
+      case when not (${asset} or ${liability}) then ${csvDollars(sql`-(${net})`)} end
+    `
+    : sql`
+      ${csvDollars(sql`case when a.kind::text = any(${rising}::text[]) then ${net} else -(${net}) end`)}
+    `;
+
+  const file = db.query<{ lines: string }>`
+    select
+      coalesce(string_agg(
+        array_to_string(array[
+          to_char(t.postedOn, 'YYYY-MM-DD'),
+          ${csvText(sql`t.reference`)},
+          ${csvText(sql`t.memo`)},
+          ${csvText(sql`a.name`)},
+          ${amounts}
+        ], ',', ''),
+        chr(13) || chr(10)
+        order by
+          t.postedOn desc,
+          t.reference desc,
+          e.creditCents,
+          e.id
+      ) || chr(13) || chr(10), '') as lines
+    from accountingLedger.entries e
+    join accountingLedger.transactions t on t.id = e.transactionId
+    join accountingLedger.accounts a on a.id = e.accountId
+    ${postedMatching(filter)}
+  `.firstOrThrow();
+
+  const header = filter.effect
+    ? "Date,Ref,Memo,Account,Assets,Liabilities,Equity"
+    : "Date,Ref,Memo,Account,Amount";
+
+  return `${header}\r\n${file.lines}`;
+}
+
 /**
  * The transaction with a reference such as "TX-0002".
  *
