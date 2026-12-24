@@ -22,15 +22,41 @@ The package reads no config key.
 ### Setup
 
 ```ts setup/packages.ts
-import { session } from "@elements/app";
+import * as auth from "@elements/auth";
 import * as ledger from "@elements/accounting-ledger";
+import { AccountingLedgerAction } from "@elements/accounting-ledger/models";
+
+/** @server */
+export function authorizeLedger(action: AccountingLedgerAction): boolean {
+  switch (action) {
+    case AccountingLedgerAction.Read:
+    case AccountingLedgerAction.Post:
+    case AccountingLedgerAction.Approve:
+    case AccountingLedgerAction.ManageRules:
+    case AccountingLedgerAction.Verify:
+      auth.requireRoles(["finance"]);
+
+      return true;
+
+    case AccountingLedgerAction.ManageAccounts:
+    case AccountingLedgerAction.Close:
+      auth.requireRoles(["finance", "owner"]);
+
+      return true;
+
+    default:
+      return false;
+  }
+}
 
 ledger.configure({}, {
-  authorize: () => session.isLoggedIn(),
+  authorize: authorizeLedger,
 });
 ```
 
-`authorize` is required.
+`authorize` is required. This one opens the books to a user with the
+`finance` role of `@elements/auth`, and the chart of accounts and the close
+to one who is also an `owner`.
 
 The chart of accounts is rows the app adds in a migration of its own. The
 books start with no account, and a posting adds none. The posting functions
@@ -196,8 +222,8 @@ Everything an app must do is above. What follows is reference: read a section wh
 
 | Hook | Type | When the ledger calls it |
 |---|---|---|
-| `authorize` | `(action: AccountingLedgerAction) => boolean \| Promise<boolean>` | First in every page's `load`, every `@rpc` function and every write to the `journal` LiveTable. Only `true` allows. Any other answer, or no hook, is a `ForbiddenError`. An error the hook throws is thrown on unchanged. |
-| `classify` | `(transaction: ImportedTransaction, accounts: Account[]) => Classification \| Promise<Classification>` | For an imported transaction no saved rule matches. The answer is `{ accountId, confidence, reason, newAccount? }`: an id from `accounts`, a confidence from 0 to 1, a sentence, and a `{ code, name, kind }` to create on approval. A throw stores the error message as the reason. |
+| `authorize` | `(action: AccountingLedgerAction) => boolean \| Promise<boolean>` | First in every page's `load`, every `@rpc` function and every write to the `journal` LiveTable. Only `true` allows. Any other answer, or no hook, is a `ForbiddenError`. An error the hook throws is thrown on unchanged. With nobody signed in the ledger throws `AuthError`, which an app's guard sends to sign in, and does not call the hook. |
+| `classify` | `(transaction: ImportedTransaction, accounts: Account[]) => Classification \| Promise<Classification>` | For an imported transaction no saved rule matches. The answer is `{ accountId, confidence, reason, newAccount? }`: an id from `accounts`, a confidence from 0 to 1, a sentence, and a `{ code, name, kind }` to create on approval. After a throw the import waits with no suggestion, and the error is written to the app's log. |
 
 ## Pages
 
@@ -237,7 +263,8 @@ Everything here is imported from `@elements/accounting-ledger`. The types,
 the enums and the functions that only compute are also in
 `@elements/accounting-ledger/models`, which browser code can import.
 
-A day is a calendar day written `"2026-12-14"`. An id is a UUID, and a
+A day is a calendar day written `"2026-12-14"`, from `1900-01-01`
+(`FIRST_BOOK_DAY`) to `2199-12-31` (`LAST_BOOK_DAY`). An id is a UUID, and a
 reference is `TX-0001`. Balances, statements and pages count posted
 transactions only.
 
@@ -344,7 +371,7 @@ different account of the same kind is posted to with no error.
 
 | Imports and rules | Result |
 |---|---|
-| `importTransaction(transaction: ImportedTransaction): ImportResult` | Imports `{ source, sourceId, postedOn, description, amountCents, cashAccountId? or cashAccountCode? }`. A negative amount is money that left the cash account. The result is `{ status: ImportOutcome, transactionId?, importId? }`. A source record imported before is `duplicate`. The rule with the longest matching pattern posts the entry at once. An import no rule matches posts nothing until `approveImport`. |
+| `importTransaction(transaction: ImportedTransaction): ImportResult` | Imports `{ source, sourceId, postedOn, description, amountCents, cashAccountId? or cashAccountCode? }`. A negative amount is money that left the cash account. The result is `{ status: ImportOutcome, transactionId?, importId? }`. A source record imported before is `duplicate`. The rule with the longest matching pattern posts the entry at once, to an account other than the import's cash account. Any other import posts nothing until `approveImport`. |
 | `importTransactions(transactions, options?: { classify?: boolean }): ImportResult[]` | Imports several in one database transaction, then calls `classify` for each row no rule matched. With `{ classify: false }` those rows are stored as `pending`. |
 | `classifyPending(limit = 50): number` | Classifies up to `limit` pending rows and returns the count. A job calls it until it returns 0. |
 | `findImport(source, sourceId): ImportState \| undefined` | The import of a source record. |
@@ -362,8 +389,8 @@ different account of the same kind is posted to with no error.
 | `reverseTransaction(transactionId): string`, `reenterTransaction(transactionId): string` | Reverse a posted transaction and return the reversal's reference. The second also starts a draft with the same lines and returns the draft's reference. |
 | `journalPage`, `refreshEquation`, `journalExport(filter): string` | Read a page of the journal or of the equation worksheet again, and every posted line of a filter as CSV text. |
 | `saveAccount(account): Account`, `saveChart(accounts): Account[]` | Add or change one account, or save a chart in one call. A `SavedAccount` is `{ id?, code, name, kind }`. |
-| `approveImport(importId, approval?): Approved` | Posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`. An account that differs from the suggestion saves a rule. |
-| `approveImports(importIds): Approved[]`, `approveAtOrAbove(confidence): Approved[]` | Post several imports to their suggested accounts. |
+| `approveImport(importId, approval?): Approved` | Posts one import. `Approval` is `{ accountId?, createNewAccount?, pattern? }`. The account is any but the import's cash account. An account that differs from the suggestion adds a rule for a pattern that has none, which also asks for `ManageRules`. |
+| `approveImports(importIds): Approved[]`, `approveAtOrAbove(confidence): Approved[]` | Post several imports to their suggested accounts. `confidence` is a number from 0 to 1. |
 | `saveRule(rule): Rule`, `deleteRule(id): void` | Add, change or delete a rule. A `SavedRule` is `{ id?, pattern, kind?, accountId }`. |
 | `closeBooksThrough(through)`, `reopenBooksThrough(through?)`, `checkBooks()` | The `@rpc` forms of `closeBooks`, `reopenBooks` and `verify`. |
 
@@ -376,9 +403,9 @@ does not call `authorize`. The app code that calls it decides who may.
 |---|---|
 | `Read` | The `load` of every page but `books-check`, `journalPage`, `journalExport`, `refreshEquation` |
 | `Post` | The six `@rpc` functions named `...Transaction`, and each write to the `journal` LiveTable |
-| `ManageAccounts` | `saveAccount`, `saveChart` |
+| `ManageAccounts` | `saveAccount`, `saveChart`, which returns the chart and so asks for `Read` too |
 | `Approve` | The three `approve...` functions |
-| `ManageRules` | `saveRule`, `deleteRule` |
+| `ManageRules` | `saveRule`, `deleteRule`, and `approveImport` when it adds a rule |
 | `Verify` | The `load` of the `books-check` page, `checkBooks` |
 | `Close` | `closeBooksThrough`, `reopenBooksThrough` |
 
@@ -386,7 +413,9 @@ does not call `authorize`. The app code that calls it decides who may.
 
 Schema `accountingLedger`. Every table has `id` (a UUID), `createdAt` and
 `updatedAt`. `source` and `sourceId` have no foreign key. An account that
-has an entry, a rule or an import cannot be deleted.
+has an entry, a rule or an import cannot be deleted, and one that has an
+entry keeps its kind and its side of the codes `1100`, `1500` and, for
+equity, `3900`.
 
 | Table | Columns |
 |---|---|
