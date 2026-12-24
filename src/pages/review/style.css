@@ -5,6 +5,23 @@
     font-variant-numeric: tabular-nums lining-nums;
   }
 
+  /* A row is read along the line of its account select. The select has the
+     rule pattern's room under it and Approve has the effect link's room, so
+     a cell centred in the row's height sits below that line. Every cell
+     starts at the top of the row, and the first line of a cell's text and
+     the Approve button are centred on the select. */
+  .accounting-ledger-review tbody td {
+    vertical-align: top;
+  }
+
+  .accounting-ledger-review tbody td:not(:has(.accounting-ledger-review-account)) {
+    padding-block-start: calc(var(--table-row-padding-y) + (var(--control-height) - 1lh) / 2);
+  }
+
+  .accounting-ledger-review tbody td:has(.accounting-ledger-review-approve) {
+    padding-block-start: calc(var(--table-row-padding-y) + (var(--control-height) - var(--button-height-sm)) / 2);
+  }
+
   /* The account select, with the rule pattern under it when one will be
      saved. */
   .accounting-ledger-review-account {
