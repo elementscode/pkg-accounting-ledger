@@ -10,6 +10,7 @@ import {
 import { Account, AccountKind, JournalLine } from "./models";
 import load from "./pages/compare";
 import { Compare } from "./pages/compare/template";
+import { ComparisonTable } from "./templates/comparison-table";
 import { LINKS, strayLinks } from "./test-links";
 import { post } from "./services";
 import { RESPONSE, request, seedChart, writeDraft } from "./test-chart";
@@ -108,6 +109,29 @@ test("compare", () => {
 
     equal(revenue?.cells[1].query, `?kinds=income&from=2026-02-01&to=2026-02-28&${back}`);
     equal(revenue?.cells[2].total, true);
+  });
+
+  test("the table gives every column of figures the width of its longest figure", () => {
+    seedChart();
+
+    // The longest figure is "$10,000", seven characters, and a column has
+    // room for one more: eight characters of six tenths of an em each.
+    const cash = cashComparison(ACCOUNTS, LINES, "month");
+    const table = new ComparisonTable({ comparison: cash, label: "Cash flow statement", journal: "/journal" }).toHtml();
+
+    assert(table.includes("--accounting-ledger-comparison-figure: 4.8em"), "the figures are not eight characters wide");
+  });
+
+  test("the table draws each row's name in the cell that wraps it", () => {
+    seedChart();
+
+    const cash = cashComparison(ACCOUNTS, LINES, "month");
+    const table = new ComparisonTable({ comparison: cash, label: "Cash flow statement", journal: "/journal" }).toHtml();
+    const names = table.split("accounting-ledger-comparison-name").length - 1;
+
+    equal(names, cash.rows.length);
+    assert(table.includes(">Proceeds from Owner&#39;s Equity<") || table.includes(">Proceeds from Owner's Equity<"),
+      "what the owner paid in is not named as proceeds");
   });
 
   test("the query holds the span, and months are the span it opens on", () => {

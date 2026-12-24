@@ -10,20 +10,54 @@ function totalClass(total: boolean): string {
   return "";
 }
 
+/* How wide a character of a figure is at most, as a part of the size of
+   the type: a digit of a heavy total in the widest of the themes' faces. */
+const FIGURE_CHARACTER = 0.6;
+
+/* Every column of figures is as wide as the longest figure or column name
+   in the table, with one character to spare. The width is in ems, so it
+   follows the size of the table's own type. */
+function figureWidth(comparison: Comparison): string {
+  let longest = 0;
+
+  for (const column of comparison.columns) {
+    longest = Math.max(longest, column.label.length);
+  }
+
+  for (const row of comparison.rows) {
+    for (const cell of row.cells) {
+      longest = Math.max(longest, cell.amount.length);
+    }
+  }
+
+  return `--accounting-ledger-comparison-figure: ${((longest + 1) * FIGURE_CHARACTER).toFixed(1)}em`;
+}
+
+/* A statement opens at its newest period: the last month and the total are
+   read first, and the months before them are one scroll back. */
+function showNewest(table: HTMLElement): void {
+  const frame = table.parentElement;
+
+  if (frame) {
+    frame.scrollLeft = frame.scrollWidth;
+  }
+}
+
 /**
  * One statement with a column for each period, to read across. comparison
  * is what incomeComparison, balanceComparison or cashComparison returns.
  * An amount with a query links to the journal entries behind it. journal
  * is the address of the journal page, which whoever places the table
- * passes.
+ * passes. The names of the rows stay in view while the periods scroll
+ * under them, and the table opens at its newest period.
  */
 <ComparisonTable (
   comparison: Comparison,
   label: string,
   journal: string,
 )>
-  <Table {label} class="accounting-ledger-comparison">
-    <table>
+  <Table {label} class="accounting-ledger-comparison" style={figureWidth(comparison)}>
+    <table oninsert={(e) => showNewest(e.target as HTMLElement)}>
       <thead>
         <tr>
           <TableHead class="accounting-ledger-comparison-label">
@@ -40,7 +74,9 @@ function totalClass(total: boolean): string {
       </thead>
       <tbody>
         <tr e:for={row of comparison.rows} class={`is-${row.level}`}>
-          <TableHead scope="row" class="accounting-ledger-comparison-label">{row.label}</TableHead>
+          <TableHead scope="row" wrap class="accounting-ledger-comparison-label">
+            <span class="accounting-ledger-comparison-name">{row.label}</span>
+          </TableHead>
           <TableCell e:for={cell of row.cells} align="end" class={totalClass(cell.total)}>
             <a e:if={cell.query !== ""} class="accounting-ledger-comparison-link" href={journal + cell.query}>{cell.amount}</a>
             <span e:else>{cell.amount}</span>

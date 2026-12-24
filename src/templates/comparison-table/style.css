@@ -1,23 +1,99 @@
 @layer reset, tokens, base, components, templates, utilities, overrides;
 
 @layer templates {
-  /* The name of a row stays in view while the periods scroll under it. */
-  .accounting-ledger-comparison-label {
+  /* A statement taller than the window scrolls inside its card, so the
+     names of its periods stay over their columns and the bar it scrolls
+     sideways by is in the window with them. */
+  .accounting-ledger-comparison {
+    max-block-size: max(24rem, calc(100dvh - 6rem));
+  }
+
+  /* Each cell draws its own rules. A cell that stays in view while the
+     table scrolls would leave a rule shared with its neighbours behind. */
+  .accounting-ledger-comparison.table-container > table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+
+  /* Twelve months and a total share one row, so the cells are set closer than
+     a table's usual spacing. */
+  .accounting-ledger-comparison th,
+  .accounting-ledger-comparison td {
+    padding-inline: var(--space-3);
+    font-size: var(--text-sm);
+  }
+
+  /* Every column of figures has one width, the longest figure's, which the
+     template works out, so the figures of a column end at one edge and the
+     columns are evenly spaced. */
+  .accounting-ledger-comparison thead th,
+  .accounting-ledger-comparison td {
+    box-sizing: content-box;
+    min-width: var(--accounting-ledger-comparison-figure);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  /* The names of the periods stay in view while the rows scroll under them.
+     A cell that stays in view leaves its table's rule behind, so the rule
+     under the header row is drawn on its cells. */
+  .accounting-ledger-comparison thead th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: var(--surface-bg);
+    box-shadow: inset 0 calc(var(--surface-border-width) * -1) 0 var(--rule);
+  }
+
+  /* The name of a row stays in view while the periods scroll under it,
+     with a hairline at its edge. */
+  .accounting-ledger-comparison .accounting-ledger-comparison-label {
     position: sticky;
     inset-inline-start: 0;
     z-index: 1;
+    min-width: 0;
+    padding-inline-start: 0;
     background: var(--surface-bg);
+    box-shadow: inset calc(var(--surface-border-width) * -1) 0 0 var(--rule);
   }
 
-  /* A long row name wraps, which leaves the width to the periods. */
-  .accounting-ledger-comparison tbody .accounting-ledger-comparison-label {
-    min-width: 9rem;
-    max-width: 11rem;
-    white-space: normal;
+  .accounting-ledger-comparison thead .accounting-ledger-comparison-label {
+    z-index: 3;
+    box-shadow:
+      inset calc(var(--surface-border-width) * -1) 0 0 var(--rule),
+      inset 0 calc(var(--surface-border-width) * -1) 0 var(--rule);
   }
 
+  /* The Table shades the side more columns are on. On the side of the
+     names that shade would be under their column, so it is not drawn. */
+  .accounting-ledger-comparison.table-container[data-more-left] {
+    --table-more-left: transparent;
+  }
+
+  /* While periods are scrolled under the names, the edge of their column
+     casts a soft shadow over the periods instead. */
+  .accounting-ledger-comparison[data-more-left] .accounting-ledger-comparison-label {
+    box-shadow:
+      inset calc(var(--surface-border-width) * -1) 0 0 var(--rule),
+      var(--space-2) 0 var(--space-2) calc(var(--space-2) * -1) var(--scroll-more);
+  }
+
+  /* A hovered row is filled with a tint that lets what is under it show.
+     The name of the row covers the figures that scroll under it, so its
+     tint is drawn over the card's own fill. */
   .accounting-ledger-comparison tbody tr:hover .accounting-ledger-comparison-label {
-    background: inherit;
+    background: linear-gradient(var(--item-highlight), var(--item-highlight)), var(--surface-bg);
+  }
+
+  /* The column of names is as wide as its longest name, up to a width that
+     leaves room for the figures: under a third of a phone's width, and no
+     more than 22rem on a desk. A longer name wraps inside its own cell,
+     and its later lines are set in from its first. */
+  .accounting-ledger-comparison-name {
+    display: block;
+    width: max-content;
+    max-width: clamp(7rem, 30vw, 22rem);
+    padding-inline-start: var(--space-3);
+    text-indent: calc(var(--space-3) * -1);
   }
 
   /* The total of the periods is set apart from the periods. */
@@ -38,8 +114,16 @@
     text-decoration: underline;
   }
 
-  .accounting-ledger-comparison tbody tr.is-heading,
-  .accounting-ledger-comparison tbody tr.is-line {
+  /* A soft rule closes a group under its subtotal. */
+  .accounting-ledger-comparison .is-subtotal th,
+  .accounting-ledger-comparison .is-subtotal td,
+  .accounting-ledger-comparison .is-total th,
+  .accounting-ledger-comparison .is-total td {
+    border-bottom: 1px solid var(--rule-soft, var(--rule));
+  }
+
+  .accounting-ledger-comparison tbody tr:last-child th,
+  .accounting-ledger-comparison tbody tr:last-child td {
     border-bottom: 0;
   }
 
@@ -49,8 +133,10 @@
     font-weight: var(--weight-semibold);
   }
 
+  /* An account is set in under the heading of its group, and stays set in
+     when its name wraps. */
   .accounting-ledger-comparison .is-line th {
-    padding-inline-start: var(--space-6);
+    padding-inline-start: var(--space-4);
     font-weight: var(--weight-regular);
   }
 
@@ -67,36 +153,5 @@
     border-top: 3px double var(--rule-strong);
     color: var(--ink);
     font-weight: var(--weight-bold);
-  }
-
-  /* Twelve months and a total share one row, so the cells are set closer than
-     a table's usual spacing. */
-  .accounting-ledger-comparison th,
-  .accounting-ledger-comparison td {
-    padding-inline: var(--space-2);
-    font-size: var(--text-sm);
-  }
-
-  /* A statement wider than its card scrolls sideways. Its scrollbar is always
-     drawn, so a mouse with no sideways wheel has something to drag, and the
-     reader can see there are more periods. */
-  .accounting-ledger-comparison {
-    overflow-x: auto;
-    padding-bottom: var(--space-2);
-    scrollbar-width: thin;
-    scrollbar-color: var(--rule-strong) transparent;
-  }
-
-  .accounting-ledger-comparison::-webkit-scrollbar {
-    height: 0.625rem;
-  }
-
-  .accounting-ledger-comparison::-webkit-scrollbar-thumb {
-    border-radius: 999px;
-    background: var(--rule-strong);
-  }
-
-  .accounting-ledger-comparison::-webkit-scrollbar-track {
-    background: transparent;
   }
 }

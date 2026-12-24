@@ -15,9 +15,22 @@
     text-align: start;
   }
 
+  /* A figure stays on one line with clear room before it. The name beside
+     it takes the rest of the row and wraps when it is longer, with its
+     later lines set in from its first. */
   .accounting-ledger-statement td {
+    padding-inline-start: var(--space-4);
     text-align: end;
     font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+
+  .accounting-ledger-statement th > * {
+    display: block;
+    padding-inline-start: var(--space-3);
+    text-indent: calc(var(--space-3) * -1);
+    overflow-wrap: break-word;
   }
 
   /* A number links to the entries behind it. It reads as the statement's own
