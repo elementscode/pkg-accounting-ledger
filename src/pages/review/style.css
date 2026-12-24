@@ -22,6 +22,17 @@
     padding-block-start: calc(var(--table-row-padding-y) + (var(--control-height) - var(--button-height-sm)) / 2);
   }
 
+  /* The confidence that "Approve all at or above" goes by, named, and
+     beside that button. */
+  .accounting-ledger-review-sure {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+
   /* The account select, with the rule pattern under it when one will be
      saved. */
   .accounting-ledger-review-account {

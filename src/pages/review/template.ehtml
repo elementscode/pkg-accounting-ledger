@@ -328,11 +328,13 @@ function waitingCount(waiting: number): string {
       emptyTitle="Nothing is waiting for review"
     >
       <Toolbar slot="toolbar" role="group" label="Approve several">
-        <NativeSelect
-          value={bulk.confidence}
-          options={CONFIDENCES}
-          aria-label="Confidence"
-        />
+        <label slot="actions" class="accounting-ledger-review-sure">
+          <span>Confidence at least</span>
+          <NativeSelect
+            value={bulk.confidence}
+            options={CONFIDENCES}
+          />
+        </label>
 
         <Button
           slot="actions"
