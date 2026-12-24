@@ -357,7 +357,7 @@ function waitingCount(waiting: number): string {
         </Button>
       </Toolbar>
 
-      <Table label="Imports waiting for review">
+      <Table label="Pending transactions">
         <table>
           <thead>
             <tr>

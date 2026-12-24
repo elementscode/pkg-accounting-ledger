@@ -227,7 +227,7 @@ Every `load` returns `title`, which the template writes as its `<h1>`.
 | `account` | | | `req.params.code` and the query `page`. One page is 100 entries. Not found when no account has the code. |
 | `statements` | Statements | `trending-up` | The query `span` and `period`. |
 | `compare` | Compare | `move-horizontal` | The query `span`: `month` or `quarter`. |
-| `review` | Review | `inbox` | The query `page`. One page is 50 waiting imports, oldest first. |
+| `review` | Pending Transactions | `inbox` | The query `page`. One page is 50 waiting imports, oldest first. |
 | `rules` | Rules | `list-checks` | The query `page`. One page is 50 rules. |
 | `books-check` | Books Check | `check-circle` | Nothing from the request. It runs `verify()`. |
 

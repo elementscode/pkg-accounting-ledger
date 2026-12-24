@@ -336,7 +336,7 @@ test("imports", () => {
 
     const review = new Review({
       data: {
-        title: "Review",
+        title: "Pending Transactions",
         accounts: listAccounts(),
         imports: listPendingImports(1),
         waiting: 3,
@@ -365,7 +365,7 @@ test("imports", () => {
 
     const alone = new Review({
       data: {
-        title: "Review",
+        title: "Pending Transactions",
         accounts: listAccounts(),
         imports: listPendingImports(1),
         waiting: 3,

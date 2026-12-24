@@ -58,7 +58,7 @@ export default function load(req: Request, res: Response): ReviewData {
   const waiting = listPendingImportsPage(Number(req.query.page ?? 1));
 
   return {
-    title: "Review",
+    title: "Pending Transactions",
     accounts: listAccounts(),
     imports: waiting.imports,
     waiting: waiting.waiting,

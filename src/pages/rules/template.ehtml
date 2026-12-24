@@ -245,7 +245,7 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
   <div class="accounting-ledger-rules stack is-xl">
     <PageHeader label="Imports" title={data.title} description={ruleCount(data.total)}>
       <ButtonLink e:if={links.review !== null} slot="actions" variant="outline" href={links.review ?? ""}>
-        Review
+        Pending Transactions
       </ButtonLink>
     </PageHeader>
 
