@@ -26,16 +26,9 @@ import * as ledger from "@elements/accounting-ledger";
 ledger.configure({}, {
   authorize: () => session.isLoggedIn(),
 });
-
-ledger.addStandardChart();
 ```
 
-`authorize` is required. `addStandardChart` gives the books the chart of
-accounts of a small company, with every account the posting functions use.
-The first call adds the accounts, and a later call adds only an account
-whose code is missing and renames none. The web server, the job worker, an
-`elements run` program and the app's tests all run this file, so each has
-the chart and the app writes no chart of its own.
+`authorize` is required.
 
 ### Routes
 
@@ -43,6 +36,7 @@ The journal, the page of one transaction and the statements work by
 themselves. A link to a page the app does not route is `null`.
 
 ```ts index.ts
+import * as ledger from "@elements/accounting-ledger";
 import journal from "#app/pages/books/journal";
 import transaction from "#app/pages/books/transaction";
 import statements from "#app/pages/books/statements";
@@ -50,7 +44,25 @@ import statements from "#app/pages/books/statements";
 app.route("/books/journal", journal);
 app.route("/books/transactions/:reference", transaction);
 app.route("/books/statements", statements);
+
+/* The chart of accounts is stored before the app takes its first request. */
+function start() {
+  ledger.addStandardChart();
+  app.start(config);
+}
+
+start();
 ```
+
+`addStandardChart` gives the books the chart of accounts of a small
+company, with every account the posting functions use, so the app writes no
+chart of its own. The first call adds the accounts, and a later call adds
+only an account whose code is missing and renames none. Two processes of the
+app that start at the same moment can both call it. `start()` takes the
+place of the `app.start(config)` line: inside a function the second call
+waits for the first, and a call by itself at the top of a file is not waited
+for. A test that posts calls `ledger.addStandardChart()` in its body, and the
+accounts roll back with the test.
 
 ```ts app/pages/books/journal/index.ts
 import { Request, Response } from "@elements/app";

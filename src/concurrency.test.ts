@@ -3,10 +3,11 @@
 import { test, assert, equal, db } from "@elements/app";
 import { configure } from "./configure";
 import { addRules, approveImport, importTransaction, importTransactions, saveRule } from "./imports";
-import { AccountKind, ImportOutcome, JournalLine, PaymentFor, TransactionStatus } from "./models";
+import { AccountKind, ImportOutcome, JournalLine, PaymentFor, STANDARD_CHART, TransactionStatus } from "./models";
 import { postPayment, postPayout, postRefund } from "./postings";
 import {
   addAccounts,
+  addStandardChart,
   closeBooks,
   createTransaction,
   findTransaction,
@@ -46,6 +47,14 @@ const ACCOUNTS = [
 
 /* The codes of the chart that racers add in opposite orders. */
 const CHART_CODES = ["1393", "1394", "1395", "1396", "1397", "1398"];
+
+/* The codes of the standard chart, which the tests of addStandardChart
+   commit and purge. */
+const STANDARD_CODES = STANDARD_CHART.map((account) => account.code);
+
+/* How many times each race of addStandardChart is run. A deadlock needs
+   two racers to meet at the right moment, so one run proves little. */
+const CHART_ROUNDS = 20;
 
 /* The patterns of the rules that racers add in opposite orders. */
 const RULE_PATTERNS = ["race-rule-a", "race-rule-b", "race-rule-c", "race-rule-d", "race-rule-e", "race-rule-f"];
@@ -95,6 +104,7 @@ function purge(): void {
       delete from accountingLedger.accounts
       where code in (${FIRST}, ${SECOND})
         or code = any(${CHART_CODES}::text[])
+        or code = any(${STANDARD_CODES}::text[])
     `;
   });
 }
@@ -158,6 +168,17 @@ function firstBalance(): number {
   const sums = storedSums(FIRST)[0];
 
   return sums.debitCents - sums.creditCents;
+}
+
+/* The codes of the standard chart that are stored, in order. A code stored
+   twice would be listed twice. */
+function standardCodesStored(): string[] {
+  return db.query<{ code: string }>`
+    select code
+    from accountingLedger.accounts
+    where code = any(${STANDARD_CODES}::text[])
+    order by code
+  `.all().map((row) => row.code);
 }
 
 /* The books hold every rule after a race, and this file's two accounts
@@ -961,6 +982,87 @@ test("concurrency", () => {
     equal(firstBalance(), 700);
     booksHold();
     purge();
+  });
+
+  test("11: eight calls of addStandardChart at once on books without it add each account once", async () => {
+    try {
+      for (let round = 0; round < CHART_ROUNDS; round++) {
+        setUp();
+
+        const outcomes = await race(Array.from({ length: RACERS }, () => {
+          return async () => addStandardChart();
+        }));
+
+        equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+        equal(outcomes.reduce((sum, outcome) => sum + (outcome.value ?? 0), 0), STANDARD_CODES.length);
+        equal(standardCodesStored(), STANDARD_CODES);
+      }
+    } finally {
+      purge();
+    }
+  });
+
+  test("11: addStandardChart at once with a posting, an import, addAccounts and callers that hold two of its codes", async () => {
+    const own = [
+      [
+        { code: "1010", name: "Race Checking", kind: AccountKind.Asset },
+        { code: "5100", name: "Race Card Fees", kind: AccountKind.Expense },
+      ],
+      [
+        { code: "4000", name: "Race Sales", kind: AccountKind.Income },
+        { code: "6800", name: "Race Bank Fees", kind: AccountKind.Expense },
+      ],
+    ];
+
+    try {
+      for (let round = 0; round < CHART_ROUNDS; round++) {
+        setUp();
+
+        const hold = gate();
+
+        // A caller that adds two accounts of its own and then the standard
+        // chart, in one database transaction, as an app's setup or a test
+        // does. The first holds 1010 and 5100 and the second 4000 and 6800
+        // when each asks for the rest of the chart. Written with no turn
+        // taken, the first would wait at 4000 for the second and the second
+        // at 1010 for the first, and Postgres would stop one of them with
+        // "deadlock detected".
+        const holders = own.map((accounts) => outcomeOf(() => db.txAsync(async () => {
+          addAccounts(accounts);
+          await hold.opened;
+
+          return addStandardChart();
+        })));
+
+        await pause(100);
+
+        const racing = race<unknown>([
+          ...Array.from({ length: RACERS }, () => async () => addStandardChart()),
+          ...Array.from({ length: 2 }, () => async () => addAccounts(STANDARD_CHART.slice(0, 8))),
+          async () => transfer(100, "race beside the chart"),
+          async () => importTransaction({
+            source: "race",
+            sourceId: `chart-${round}`,
+            postedOn: DAY,
+            description: "race beside the chart",
+            amountCents: -500,
+            cashAccountCode: SECOND,
+          }),
+        ]);
+
+        await pause(50);
+        hold.open();
+
+        const outcomes = [...await Promise.all(holders), ...await racing];
+
+        equal(outcomes.filter((outcome) => outcome.error).map((outcome) => String(outcome.error)), []);
+        equal(standardCodesStored(), STANDARD_CODES);
+        equal(postedWith("race beside the chart"), 1);
+        booksHold();
+      }
+    } finally {
+      purge();
+    }
   });
 
   test("this file leaves nothing behind", () => {

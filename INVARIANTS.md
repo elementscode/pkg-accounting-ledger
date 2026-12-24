@@ -229,12 +229,20 @@ the error as its reason.
   share lock on the row of `accountingLedger.books`, so a posting and a close of the
   books wait for each other. `accountsGuard` locks the account row.
 - Code: `approveImport`, `classifyPending`, `correctImport` and
-  `withdrawImport` read the import `for update`.
+  `withdrawImport` read the import `for update`. `addAccounts`,
+  `addStandardChart` and `saveAccount` take one advisory lock,
+  `accountingLedger.chart`, before they write an account, and hold it until
+  their database transaction ends. So one database transaction at a time
+  writes the chart, and a second waits while it holds no code. A posting
+  does not take the lock.
 - A deadlock that Postgres reports ends one of the two database
   transactions with an error and nothing written. No path between two
   operations of the package is known to deadlock.
 - Tests: every test of `concurrency.test.ts`, which commits on separate
-  connections.
+  connections. For the chart: "11: eight calls of addStandardChart at once
+  on books without it add each account once" and "11: addStandardChart at
+  once with a posting, an import, addAccounts and callers that hold two of
+  its codes", each run 20 times in a build.
 
 ## 12. Nothing changes in a closed period
 

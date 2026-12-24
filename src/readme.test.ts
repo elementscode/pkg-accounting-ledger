@@ -64,7 +64,7 @@ const HOOKS = {
   },
 };
 
-test("the readme's payment hook posts the payment once to the chart the readme's setup adds", async () => {
+test("the readme's payment hook posts the payment once to the chart the readme's start adds", async () => {
   ledger.configure({}, { authorize: () => true });
   ledger.addStandardChart();
 

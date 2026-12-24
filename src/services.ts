@@ -71,18 +71,33 @@ export function findAccountById(id: string): Account {
   `.firstOrThrow("No account has that id.");
 }
 
+/*
+ * Lets one database transaction at a time write the chart of accounts: takes
+ * a lock that is given back when the caller's database transaction ends.
+ * addAccounts, addStandardChart and saveAccount call it before they write.
+ *
+ * A write of an account locks its code until the database transaction ends.
+ * One call writes its codes in order, but a database transaction that makes
+ * two calls takes the codes of the second after the codes of the first: it
+ * adds 1010 and 5100 and then the standard chart, so it holds 5100 when it
+ * asks for 1050. Another that adds 1050 and then 5100 holds 1050 when it
+ * asks for 5100. Each waits for the other, and Postgres stops one with
+ * "deadlock detected". With this lock the second writer waits here, holding
+ * no code, until the first is done. A posting takes no lock on a code and
+ * does not wait here.
+ */
+function lockChart(): void {
+  db.query`select pg_advisory_xact_lock(hashtextextended('accountingLedger.chart', 0))`;
+}
+
 /**
  * Adds accounts to the chart of accounts. An account whose code exists keeps
  * its row and takes the new name and kind, so an app can call this at every
  * start with its chart.
  *
- * The accounts are written in the order of their codes, whatever order they
- * are given in. Each write locks its code until the database transaction
- * ends, so two calls at once that share codes take those locks in the same
- * order and one waits for the other. Written in the order given, a call
- * holding code 2000 and asking for 1050 and a call holding 1050 and asking
- * for 2000 would each wait for the other, and Postgres would stop one with
- * "deadlock detected".
+ * One database transaction at a time writes the chart, so calls at once
+ * take turns and none stops another (see lockChart). The accounts are also
+ * written in the order of their codes, whatever order they are given in.
  *
  * @server
  */
@@ -96,6 +111,8 @@ export function addAccounts(accounts: NewAccount[]): void {
   });
 
   db.tx(() => {
+    lockChart();
+
     for (const account of byCode) {
       db.query`
         insert into accountingLedger.accounts (
@@ -123,33 +140,39 @@ export function addAccounts(accounts: NewAccount[]): void {
  * each time it starts: the first call adds the chart, and a later call
  * writes nothing.
  *
- * The call is one statement, so the chart is added in full or not at all.
- * The accounts are written in the order of their codes, as addAccounts
- * writes them, so two calls at once take the locks on the codes in the same
- * order: one waits for the other and then adds nothing.
+ * The accounts are written by one statement, so the chart is added in full
+ * or not at all. One database transaction at a time writes the chart (see
+ * lockChart), so of two calls at once, from two processes of an app that
+ * start together, one waits for the other and then adds nothing. The call
+ * returns when the accounts are stored: a caller that posts next waits for
+ * it first.
  *
  * @server
  */
 export function addStandardChart(): number {
-  return db.query<{ id: string }>`
-    insert into accountingLedger.accounts (
-      code,
-      name,
-      kind
-    )
-    select
-      standard.code,
-      standard.name,
-      standard.kind::accountingLedger.accountKind
-    from unnest(
-      ${STANDARD_CHART.map((account) => account.code)}::text[],
-      ${STANDARD_CHART.map((account) => account.name)}::text[],
-      ${STANDARD_CHART.map((account) => account.kind)}::text[]
-    ) as standard (code, name, kind)
-    order by standard.code
-    on conflict (code) do nothing
-    returning id
-  `.all().length;
+  return db.tx(() => {
+    lockChart();
+
+    return db.query<{ id: string }>`
+      insert into accountingLedger.accounts (
+        code,
+        name,
+        kind
+      )
+      select
+        standard.code,
+        standard.name,
+        standard.kind::accountingLedger.accountKind
+      from unnest(
+        ${STANDARD_CHART.map((account) => account.code)}::text[],
+        ${STANDARD_CHART.map((account) => account.name)}::text[],
+        ${STANDARD_CHART.map((account) => account.kind)}::text[]
+      ) as standard (code, name, kind)
+      order by standard.code
+      on conflict (code) do nothing
+      returning id
+    `.all().length;
+  });
 }
 
 /* A line is a debit or a credit, in whole cents. */
@@ -1177,48 +1200,54 @@ export function saveAccount(account: SavedAccount): Account {
     throw new ValidationError("Pick what kind of account it is.");
   }
 
-  const taken = db.query<{ id: string }>`
-    select id
-    from accountingLedger.accounts
-    where code = ${code}
-  `.first();
+  return db.tx(() => {
+    // The chart is locked before the code is read, so a code that another
+    // request is adding at this moment is seen here and refused in words.
+    lockChart();
 
-  if (taken && taken.id !== account.id) {
-    throw new ValidationError(`Another account has the code ${code}.`);
-  }
+    const taken = db.query<{ id: string }>`
+      select id
+      from accountingLedger.accounts
+      where code = ${code}
+    `.first();
 
-  if (account.id) {
+    if (taken && taken.id !== account.id) {
+      throw new ValidationError(`Another account has the code ${code}.`);
+    }
+
+    if (account.id) {
+      return db.query<Account>`
+        update accountingLedger.accounts
+        set
+          code = ${code},
+          name = ${name},
+          kind = ${account.kind}::accountingLedger.accountKind
+        where id = ${account.id}
+        returning
+          id,
+          code,
+          name,
+          kind
+      `.firstOrThrow("No such account.");
+    }
+
     return db.query<Account>`
-      update accountingLedger.accounts
-      set
-        code = ${code},
-        name = ${name},
-        kind = ${account.kind}::accountingLedger.accountKind
-      where id = ${account.id}
+      insert into accountingLedger.accounts (
+        code,
+        name,
+        kind
+      ) values (
+        ${code},
+        ${name},
+        ${account.kind}::accountingLedger.accountKind
+      )
       returning
         id,
         code,
         name,
         kind
-    `.firstOrThrow("No such account.");
-  }
-
-  return db.query<Account>`
-    insert into accountingLedger.accounts (
-      code,
-      name,
-      kind
-    ) values (
-      ${code},
-      ${name},
-      ${account.kind}::accountingLedger.accountKind
-    )
-    returning
-      id,
-      code,
-      name,
-      kind
-  `.firstOrThrow();
+    `.firstOrThrow();
+  });
 }
 
 /* The debit or credit of a line the browser sent, checked the way post
