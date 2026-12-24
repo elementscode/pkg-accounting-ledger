@@ -1,41 +1,37 @@
 import type { JournalData } from "./pages/journal";
 import { Journal } from "./pages/journal/template";
-import { TransactionEffect } from "./equation";
-import { EquationEffect } from "./templates/equation-effect";
+import type { StatementsData } from "./pages/statements";
+import { Statements } from "./pages/statements/template";
+import type { TransactionData } from "./pages/transaction";
+import { Transaction } from "./pages/transaction/template";
 
 /**
- * The part of an app's journal page that the README prints: the package's
- * template with the links the app passes, written in a template as an app
- * writes them. The build type checks it, and `src/readme.test.ts` draws it.
+ * The three package templates the README's Integration section places in an
+ * app's pages, with the links the README passes them, written in a
+ * template as an app writes them. The build type checks them, and
+ * `src/readme.test.ts` draws them.
  */
 <ReadmeJournal (
   data: JournalData,
 )>
-  <Journal
-    {data}
-    links={{
-      transaction: (reference: string) => `/b/books/transactions/${reference}`,
-    }}
-  />
+  <Journal {data} links={{ transaction: (reference) => `/books/transactions/${reference}` }} />
 </ReadmeJournal>
 
-/**
- * The README's panel of what a record did to the books, on an app's own
- * page of an invoice.
- */
-<ReadmeEffect (
-  books: TransactionEffect[] | null,
-  invoiceId: string,
+<ReadmeTransaction (
+  data: TransactionData,
 )>
-  <EquationEffect
-    effects={books ?? []}
+  <Transaction
+    {data}
     links={{
-      transaction: (reference: string) => `/b/books/transactions/${reference}`,
-      equation: "/b/books/equation",
-    }}
-    back={{
-      href: `/b/invoices/${invoiceId}`,
-      text: "Invoice",
+      journal: "/books/journal",
+      transaction: (reference) => `/books/transactions/${reference}`,
+      equation: null,
     }}
   />
-</ReadmeEffect>
+</ReadmeTransaction>
+
+<ReadmeStatements (
+  data: StatementsData,
+)>
+  <Statements {data} links={{ journal: "/books/journal", equation: null }} />
+</ReadmeStatements>
