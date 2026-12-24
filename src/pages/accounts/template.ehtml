@@ -175,11 +175,11 @@ function changeButton(change: AccountForm): HTMLElement | null {
               <Field label="Kind">
                 <NativeSelect name="kind" value={form.kind} options={KIND_OPTIONS} />
               </Field>
-            </FormRow>
 
-            <Field label="Name">
-              <Input name="name" value={form.name} placeholder="Cloud Hosting" />
-            </Field>
+              <Field label="Name">
+                <Input name="name" value={form.name} placeholder="Cloud Hosting" />
+              </Field>
+            </FormRow>
 
             <Button slot="footer" type="submit" variant="primary">Add account</Button>
             <p slot="footer" class="accounting-ledger-form-error" role="alert">{form.error}</p>

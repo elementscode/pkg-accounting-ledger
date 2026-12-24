@@ -27,4 +27,11 @@
     color: var(--ink-soft);
     font-family: var(--font-mono);
   }
+
+  /* The three fields of the form are one row as wide as the card, as the
+     table of accounts under it is. The class is written twice so this rule
+     holds whichever of the two stylesheets the browser reads last. */
+  .accounting-ledger-accounts-add.accounting-ledger-accounts-add :is(.form-section, .form-footer) {
+    --form-section-fields: 100%;
+  }
 }

@@ -326,11 +326,11 @@ function add(data: RulesData, rows: RuleRow[], form: RuleForm): void {
               <Field label="Pattern">
                 <Input name="pattern" value={form.pattern} placeholder="AWS" />
               </Field>
-            </FormRow>
 
-            <Field label="Account">
-              <NativeSelect name="accountId" value={form.accountId} options={accountOptions(data.accounts)} />
-            </Field>
+              <Field label="Account">
+                <NativeSelect name="accountId" value={form.accountId} options={accountOptions(data.accounts)} />
+              </Field>
+            </FormRow>
 
             <Button slot="footer" type="submit" variant="primary">Add rule</Button>
             <p slot="footer" class="accounting-ledger-form-error" role="alert">{form.error}</p>

@@ -12,4 +12,11 @@
   .accounting-ledger-rules-rule + .accounting-ledger-rules-rule {
     border-block-start-color: var(--rule-soft, var(--rule));
   }
+
+  /* The three fields of the form are one row as wide as the card, as the
+     list of rules under it is. The class is written twice so this rule
+     holds whichever of the two stylesheets the browser reads last. */
+  .accounting-ledger-rules-add.accounting-ledger-rules-add :is(.form-section, .form-footer) {
+    --form-section-fields: 100%;
+  }
 }

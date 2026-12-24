@@ -174,7 +174,7 @@ function reopen(data: BooksCheckData, form: Form): void {
       </Table>
     </TableFrame>
 
-    <Card>
+    <Card class="accounting-ledger-books-check-close">
       <CardContent>
         <FormSection
           title="Closed period"

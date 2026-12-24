@@ -52,4 +52,11 @@
     flex-wrap: wrap;
     max-width: 100%;
   }
+
+  /* The memo and the date are one row as wide as the card, as the table of
+     entries under them is. The class is written twice so this rule holds
+     whichever of the two stylesheets the browser reads last. */
+  .accounting-ledger-transaction-details.accounting-ledger-transaction-details .form-section {
+    --form-section-fields: 100%;
+  }
 }

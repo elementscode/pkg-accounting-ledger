@@ -444,7 +444,7 @@ function effectNote(transaction: Transaction): string {
 
     <p class="accounting-ledger-page-error" role="alert">{view.error}</p>
 
-    <Card>
+    <Card class="accounting-ledger-transaction-details">
       <CardContent>
         <FormSection>
           <FormRow>
