@@ -736,7 +736,8 @@ export function effectOfTransaction(id: string): TransactionEffect {
  * What every posted transaction of some source records did to the
  * equation, oldest first by day, then reference. A transaction that
  * reverses one of them is listed too, so a voided invoice shows its issue
- * and the reversal. A record nothing was posted for adds nothing, and no
+ * and the reversal. A record that `repost` posted again shows each of its
+ * transactions. A record nothing was posted for adds nothing, and no
  * records give an empty list. A draft is never listed.
  *
  * @server
@@ -756,7 +757,13 @@ export function effectsOfSources(records: SourceRecord[]): TransactionEffect[] {
             ${records.map((record) => record.source)}::text[],
             ${records.map((record) => record.sourceId)}::text[]
           ) as wanted (source, sourceId) on wanted.source = own.source
-            and wanted.sourceId = own.sourceId
+            and (
+              wanted.sourceId = own.sourceId
+              or (
+                left(own.sourceId, length(wanted.sourceId) + 2) = wanted.sourceId || '#r'
+                and substring(own.sourceId from length(wanted.sourceId) + 3) ~ '^[0-9]+$'
+              )
+            )
         )
         select named.id
         from named

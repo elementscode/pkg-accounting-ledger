@@ -27,11 +27,13 @@ import {
   closeBooks,
   createTransaction,
   discardTransaction,
+  findPosting,
   findTransaction,
   journal,
   post,
   postTransaction,
   reopenBooks,
+  repost,
   reverse,
   saveTransaction,
 } from "./services";
@@ -100,11 +102,28 @@ const RACERS = 8;
 
 /* Deletes everything this file committed. Only a database owner can switch
    the triggers off, and it lasts for this one database transaction. A
-   reversal and a correction of an import name the first transaction before
-   its memo, so a memo is this file's when it has "race" anywhere in it. */
+   transaction is this file's when its memo has "race" in it or one of its
+   entries is on an account of this file: a reversal's memo names the
+   reversed transaction and not this file. An entry whose account is gone
+   was left by a run of this file that was stopped before its purge. */
 function purge(): void {
   db.tx(() => {
     db.query`set local session_replication_role = replica`;
+
+    const codes = [FIRST, SECOND, ...CHART_CODES, ...STANDARD_CODES];
+
+    const ids = db.query<{ id: string }>`
+      select t.id
+      from accountingLedger.transactions t
+      where t.memo like '%race%'
+        or exists (
+          select 1
+          from accountingLedger.entries e
+          left join accountingLedger.accounts a on a.id = e.accountId
+          where e.transactionId = t.id
+            and (a.code = any(${codes}::text[]) or a.id is null)
+        )
+    `.all().map((row) => row.id);
 
     db.query`
       delete from accountingLedger.imports
@@ -118,23 +137,17 @@ function purge(): void {
 
     db.query`
       delete from accountingLedger.entries
-      where transactionId in (
-        select id
-        from accountingLedger.transactions
-        where memo like '%race%'
-      )
+      where transactionId = any(${ids}::uuid[])
     `;
 
     db.query`
       delete from accountingLedger.transactions
-      where memo like '%race%'
+      where id = any(${ids}::uuid[])
     `;
 
     db.query`
       delete from accountingLedger.accounts
-      where code in (${FIRST}, ${SECOND})
-        or code = any(${CHART_CODES}::text[])
-        or code = any(${STANDARD_CODES}::text[])
+      where code = any(${codes}::text[])
     `;
   });
 }
@@ -1437,6 +1450,78 @@ test("concurrency", () => {
 
       return errorsBut(outcomes);
     });
+  });
+
+  test("5, 11: eight reposts of one record at once with eight amounts leave one transaction that holds it", async () => {
+    await rounds(async (round) => {
+      setUp();
+      transfer(500, "race repost", "race", "repost-1");
+
+      const outcomes = await race(Array.from({ length: RACERS }, (unused, at) => {
+        return async () => repost({
+          postedOn: DAY,
+          memo: "race repost",
+          source: "race",
+          sourceId: "repost-1",
+          lines: [
+            { code: FIRST, debitCents: 1000 + at, creditCents: 0 },
+            { code: SECOND, debitCents: 0, creditCents: 1000 + at },
+          ],
+        });
+      }));
+
+      // Each call replaced the transaction the record had when its turn
+      // came, so the record went through nine transactions, and the one
+      // that holds it now is the only one not reversed.
+      const held = findPosting("race", "repost-1");
+      const balance = firstBalance();
+
+      equal(postedWith("race repost"), RACERS + 1);
+      equal(outcomes.filter((outcome) => outcome.value === held?.id).length, 1);
+      assert(balance >= 1000 && balance < 1000 + RACERS, `the balance is ${balance}`);
+      holdsAt(round);
+
+      return errorsBut(outcomes);
+    });
+  });
+
+  test("5, 11: eight reposts of one record at once with the same amount post it once", async () => {
+    setUp();
+
+    const outcomes = await race(Array.from({ length: RACERS }, () => {
+      return async () => repost({
+        postedOn: DAY,
+        memo: "race repost same",
+        source: "race",
+        sourceId: "repost-2",
+        lines: [
+          { code: FIRST, debitCents: 800, creditCents: 0 },
+          { code: SECOND, debitCents: 0, creditCents: 800 },
+        ],
+      });
+    }));
+
+    equal(errorsBut(outcomes), []);
+    equal(new Set(outcomes.map((outcome) => outcome.value)).size, 1);
+    equal(postedWith("race repost same"), 1);
+    equal(firstBalance(), 800);
+    booksHold();
+    purge();
+  });
+
+  test("4, 11: a change of the kind of six accounts at once with reposts of a record to the last and the first of them", async () => {
+    await kindsAgainst(() => {
+      transfer(500, "race repost kinds", "race", "repost-3");
+    }, Array.from({ length: 2 }, (unused, at) => () => repost({
+      postedOn: DAY,
+      memo: "race repost kinds",
+      source: "race",
+      sourceId: "repost-3",
+      lines: [
+        { code: KIND_LAST, debitCents: 700 + at, creditCents: 0 },
+        { code: KIND_FIRST, debitCents: 0, creditCents: 700 + at },
+      ],
+    })));
   });
 
   test("this file leaves nothing behind", () => {

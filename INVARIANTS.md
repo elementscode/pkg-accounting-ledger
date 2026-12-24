@@ -116,6 +116,16 @@ when two requests post it at the same moment.
   its transaction. `postPayment`, `postRefund`, `postPayout`, `postReceipt`
   and `postInvoice` read the accounts of their lines and then write only
   through `post`, and refuse a call with no source or no sourceId.
+- Code: `repost` posts a record whose amounts changed. It reverses the
+  transaction the record has and posts a second one whose stored sourceId
+  is the record's sourceId, "#r" and a number, so the unique constraint
+  holds for it too. One call at a time posts a record again: `repost` takes
+  an advisory lock named by the source and sourceId first. At most one
+  transaction of a record is not reversed, and `findPosting` returns it.
+- Tests: `repost.test.ts`, and `concurrency.test.ts` "5, 11: eight reposts
+  of one record at once with eight amounts leave one transaction that holds
+  it" (50 rounds in a build) and "5, 11: eight reposts of one record at once
+  with the same amount post it once".
 - Tests: `integrity.test.ts` "5: a source and sourceId are stored once".
   `concurrency.test.ts` "5, 11: eight requests posting one source at once
   write one transaction, and each gets its id", "5, 11: eight reports of
@@ -282,6 +292,7 @@ for an account that another holds a draft for.
 |---|---|
 | `post`, `postPayment`, `postRefund`, `postPayout`, `postReceipt`, `postInvoice` | The accounts of its lines, `for key share`, in the order of their codes. The unique key of its source and sourceId, when it has one. A share lock on the books. |
 | `reverse`, `reverseTransaction` | A share lock on the reversed transaction. The unique key of the reversal. The accounts of the reversed entries, `for key share`. A share lock on the books. |
+| `repost` | The advisory lock of its source record, before every lock above. The accounts of the transaction it reverses and of its new lines, together, in the order of their codes. Then the locks of `reverse` and of `post`. Test: "4, 11: a change of the kind of six accounts at once with reposts of a record to the last and the first of them". |
 | `reenterTransaction` | The locks of `reverse`. It then writes a new draft, which no other request can see. |
 | `importTransaction` | When a rule matches: the cash account and the rule's account, in the order of their codes. The unique key of the import. Then the locks of `post`. The classify hook's answer is stored by a second database transaction: the import, then the suggested account. |
 | `importTransactions` | The cash accounts and rule accounts of every row, in the order of their codes. Then for each row, in the order of source and sourceId, the locks of `importTransaction`. |

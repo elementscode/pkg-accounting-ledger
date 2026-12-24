@@ -1037,6 +1037,142 @@ export function reverse(transactionId: string, options: ReverseOptions = {}): st
   return id;
 }
 
+/* The transactions of a source record, as a condition on the transaction
+   `t`: the one posted with the record's sourceId, and each one repost
+   posted for the record after it, whose sourceId is the record's sourceId,
+   "#r" and a number. */
+function ofRecord(source: string, sourceId: string): Sql {
+  return sql`
+    t.source = ${source}
+    and (
+      t.sourceId = ${sourceId}
+      or (
+        left(t.sourceId, length(${sourceId}::text) + 2) = ${sourceId}::text || '#r'
+        and substring(t.sourceId from length(${sourceId}::text) + 3) ~ '^[0-9]+$'
+      )
+    )
+  `;
+}
+
+/**
+ * The posted transaction that holds a source record now: the one `post` or
+ * a posting function wrote for the source and sourceId, or the last one
+ * `repost` wrote for them. Undefined when nothing was posted for the
+ * record, and when its transaction was reversed and nothing was posted
+ * after. A hook that takes a record back reads the transaction here and
+ * passes its id to `reverse`.
+ *
+ * @server
+ */
+export function findPosting(source: string, sourceId: string): Transaction | undefined {
+  const found = transactions(sql`
+    where ${ofRecord(source, sourceId)}
+      and t.status = ${TransactionStatus.Posted}::accountingLedger.transactionStatus
+      and reversal.id is null
+    order by t.id desc
+    limit 1
+  `);
+
+  return db.query<Transaction>(found).first() ?? undefined;
+}
+
+/* One line of an entry as text, so the lines of two entries compare. */
+function lineKey(line: PostedLine): string {
+  return `${line.code} ${line.debitCents} ${line.creditCents}`;
+}
+
+/* Whether a posted transaction has a day and exactly some lines. */
+function holds(transaction: Transaction, postedOn: string, lines: PostedLine[]): boolean {
+  const stored = db.query<PostedLine>`
+    select
+      a.code,
+      e.debitCents::float8 as debitCents,
+      e.creditCents::float8 as creditCents
+    from accountingLedger.entries e
+    join accountingLedger.accounts a on a.id = e.accountId
+    where e.transactionId = ${transaction.id}
+  `.all();
+
+  const before = stored.map(lineKey).sort();
+  const after = lines.map(lineKey).sort();
+
+  return transaction.postedOn === postedOn
+    && before.length === after.length
+    && before.every((key, at) => key === after[at]);
+}
+
+/**
+ * Posts a source record whose amounts changed after it was posted, and
+ * returns the id of the transaction that holds the record now. The
+ * transaction the record has is reversed, and the posting is posted as a
+ * second transaction of the same source: its stored sourceId is the
+ * record's sourceId, "#r" and a number, and `findPosting` and
+ * `effectsOfSource` find it by the record's own sourceId. Both happen in
+ * one database transaction.
+ *
+ * A posting with the day and the lines the record already has writes
+ * nothing and returns the transaction it has, so the same change can
+ * arrive twice. A record nothing was posted for is posted as `post` posts
+ * it. Two calls for one record at the same moment run one after the other.
+ * A record an import posted is corrected with `correctImport`.
+ *
+ * @server
+ */
+export function repost(posting: Posting): string {
+  const source = posting.source || "";
+  const sourceId = posting.sourceId || "";
+
+  if (source === "" || sourceId === "") {
+    throw new ValidationError("A posting that replaces another names a source and a sourceId.");
+  }
+
+  const kept = posting.lines.filter((line) => !(line.debitCents === 0 && line.creditCents === 0));
+
+  return db.tx(() => {
+    // One call at a time posts a record again. The second waits here,
+    // before it reads which transaction the record has.
+    db.query`
+      select pg_advisory_xact_lock(
+        hashtextextended('accountingLedger.record ' || ${source}::text || ' ' || ${sourceId}::text, 0)
+      )
+    `;
+
+    const current = findPosting(source, sourceId);
+
+    if (current && holds(current, checkedDay(posting.postedOn), kept)) {
+      return current.id;
+    }
+
+    // The accounts of the transaction to reverse and of the new lines are
+    // locked together in the order of their codes, before either is
+    // written to (see lockAccounts).
+    db.query`
+      select a.id
+      from accountingLedger.accounts a
+      where a.code = any(${kept.map((line) => line.code)}::text[])
+        or a.id in (
+          select e.accountId
+          from accountingLedger.entries e
+          where e.transactionId = ${current?.id ?? null}::uuid
+        )
+      order by a.code
+      for key share of a
+    `;
+
+    if (current) {
+      reverse(current.id);
+    }
+
+    const posted = db.query<{ count: number }>`
+      select count(*)::int as count
+      from accountingLedger.transactions t
+      where ${ofRecord(source, sourceId)}
+    `.firstOrThrow().count;
+
+    return post({ ...posting, sourceId: posted === 0 ? sourceId : `${sourceId}#r${posted}` });
+  });
+}
+
 /**
  * Reverses a posted transaction and returns the reference of the reversal.
  *
