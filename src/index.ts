@@ -10,6 +10,7 @@ export * from "./cash-sources";
 export * from "./overview";
 export * from "./money";
 export * from "./patterns";
+export * from "./postings";
 export * from "./reports";
 export * from "./verify";
 export {

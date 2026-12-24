@@ -661,8 +661,8 @@ function transactions(filter: Sql): Sql {
   `;
 }
 
-/* The transaction with an id. */
-function transactionById(id: string): Transaction {
+/** The transaction with an id. @server */
+export function transactionById(id: string): Transaction {
   const found = transactions(sql`where t.id = ${id}`);
 
   return db.query<Transaction>(found).firstOrThrow("No such transaction.");

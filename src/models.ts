@@ -187,6 +187,137 @@ export interface Posting {
   sourceId?: string;
 }
 
+/**
+ * The accounts a posting of a payment, refund, payout, receipt or invoice
+ * uses, each by its code or its id. A member left out is the account with
+ * the code of POSTING_ACCOUNTS. shipping has no such code, and refunds left
+ * out is the account the payment credited.
+ */
+export interface PostingAccounts {
+  /** The bank account a payout or a receipt arrives in. An asset. */
+  bank?: string;
+
+  /** What the payment processor holds for the business. An asset. */
+  processor?: string;
+
+  /** What customers owe on invoices. An asset. */
+  receivable?: string;
+
+  /** Sales tax collected and owed to the state. A liability. */
+  salesTax?: string;
+
+  /** Money taken for something not delivered yet. A liability. */
+  deferredRevenue?: string;
+
+  /** What the business earns from its sales. Revenue. */
+  revenue?: string;
+
+  /** What customers pay for shipping. Revenue. */
+  shipping?: string;
+
+  /** Sales handed back, when they are kept apart from sales. Revenue. */
+  refunds?: string;
+
+  /** What the processor charges. A cost of sales or an operating cost. */
+  fees?: string;
+}
+
+/**
+ * The code of the account each posting uses when the call names none. A
+ * chart that has these accounts under these codes needs no `accounts`.
+ */
+export const POSTING_ACCOUNTS = {
+  bank: "1010",
+  processor: "1050",
+  receivable: "1100",
+  salesTax: "2200",
+  deferredRevenue: "2300",
+  revenue: "4000",
+  fees: "5100",
+} as const;
+
+/** What a customer's payment is for, which decides the account it credits. */
+export enum PaymentFor {
+  /** A sale earned now: the revenue account. */
+  Revenue = "revenue",
+
+  /** Something delivered later: the deferred revenue account. */
+  DeferredRevenue = "deferredRevenue",
+
+  /** An invoice posted before: the receivable account. */
+  Receivable = "receivable",
+}
+
+/**
+ * What every posting of a money event has. source and sourceId name the
+ * app's record, and the same two post once. postedOn is a calendar day,
+ * "2026-12-14".
+ */
+export interface MoneyPosting {
+  source: string;
+  sourceId: string;
+  postedOn: string;
+  memo: string;
+  accounts?: PostingAccounts;
+}
+
+/** A customer's payment through a processor, in whole cents. */
+export interface PaymentPosting extends MoneyPosting {
+  /** What the customer paid, with tax and shipping. */
+  grossCents: number;
+
+  /** What the processor kept. */
+  feeCents?: number;
+
+  /** The part of the gross that is sales tax. */
+  taxCents?: number;
+
+  /** The part of the gross that is the shipping charge. */
+  shippingCents?: number;
+  for?: PaymentFor;
+}
+
+/** A refund of a payment made through a processor, in whole cents. */
+export interface RefundPosting extends MoneyPosting {
+  /** What went back to the customer, with tax and shipping. */
+  amountCents: number;
+
+  /** The part of its fee the processor returned. */
+  feeRefundedCents?: number;
+
+  /** The part of the amount that is sales tax handed back. */
+  taxCents?: number;
+
+  /** The part of the amount that is the shipping charge handed back. */
+  shippingCents?: number;
+
+  /** What the refunded payment was for. */
+  for?: PaymentFor;
+}
+
+/** A payout from the processor's balance to the bank, in whole cents. */
+export interface PayoutPosting extends MoneyPosting {
+  /** What arrives at the bank. */
+  amountCents: number;
+
+  /** What the processor charged for the payout, on top of the amount. */
+  feeCents?: number;
+}
+
+/** Money a customer paid straight to the bank against a receivable, in whole cents. */
+export interface ReceiptPosting extends MoneyPosting {
+  amountCents: number;
+}
+
+/** An invoice a customer now owes, in whole cents. */
+export interface InvoicePosting extends MoneyPosting {
+  /** The invoice's total, with tax. */
+  amountCents: number;
+
+  /** The part of the total that is sales tax. */
+  taxCents?: number;
+}
+
 /** An account with the sum of its entries, in whole cents. */
 export interface AccountBalance {
   account: Account;
