@@ -363,6 +363,19 @@ export function toDay(postedOn: string | Date): string {
   return postedOn.slice(0, 10);
 }
 
+/**
+ * Today as "2026-12-01", on the clock of the machine that runs this code:
+ * its local calendar day, not the UTC day. At 5pm in Los Angeles on
+ * December 23 it is "2026-12-23", while the UTC day is already the 24th.
+ */
+export function localToday(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
 /** How far each transaction is from balancing, in cents, by transaction id. */
 export function imbalances(lines: JournalLine[]): Map<string, number> {
   const byTransaction = new Map<string, number>();

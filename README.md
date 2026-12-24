@@ -141,7 +141,7 @@ folder, and the tag is the folder name in PascalCase (`<BooksCheck>`,
 | `compare` | `app.route("/books/statements/compare", compare);` | `journal` | |
 | `review` | `app.route("/books/review", review);` | `rules?`, `equation?` | `review` on the rules page |
 | `rules` | `app.route("/books/rules", rules);` | `review?` | `rules` on the review page |
-| `books-check` | `app.route("/books/books-check", booksCheck);` | none: `<BooksCheck>` takes only `data` | |
+| `books-check` | `app.route("/books/check", booksCheck);` | none: `<BooksCheck>` takes only `data` | |
 
 ### Menu
 

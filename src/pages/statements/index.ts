@@ -3,7 +3,7 @@ import { SourcesAndUses } from "../../cash-sources";
 import { authorize } from "../../configure";
 import { EquationAmounts, equationTotals } from "../../equation";
 import { addressOf, backTo } from "../../filter";
-import { AccountingLedgerAction, StatementsChoice } from "../../models";
+import { AccountingLedgerAction, StatementsChoice, localToday } from "../../models";
 import { accountSumsByMonth, cashOnDays, cashSources, postedSpan, statements } from "../../reports";
 import { listAccounts } from "../../services";
 import {
@@ -112,7 +112,7 @@ export default function load(req: Request, res: Response): StatementsData {
   const accounts = listAccounts();
   const all = statements(range);
   const months = accountSumsByMonth({ to: range?.to });
-  const day = range?.to ?? new Date().toISOString().slice(0, 10);
+  const day = range?.to ?? localToday();
 
   return {
     title: "Financial statements",

@@ -10,7 +10,7 @@ import {
 } from "../../equation";
 import { addressOf } from "../../filter";
 import { PostedChange, postedChanges } from "../../live";
-import { Account, AccountingLedgerAction } from "../../models";
+import { Account, AccountingLedgerAction, localToday } from "../../models";
 import { postedSpan } from "../../reports";
 import { listAccounts } from "../../services";
 
@@ -89,7 +89,7 @@ export default function load(req: Request, res: Response): EquationData {
   // The page listens before it reads, so a transaction posted between the
   // two is in the rows or in a notification.
   const changes = postedChanges.listen();
-  const lastDay = postedSpan().period?.to ?? new Date().toISOString().slice(0, 10);
+  const lastDay = postedSpan().period?.to ?? localToday();
   const at = String(req.query.at ?? "");
   const place = at === "" ? null : equationPlaceOf(at, lastDay);
   const asked = askedFilter(req.query, lastDay, place);
