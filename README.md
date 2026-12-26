@@ -1,3 +1,5 @@
+![The financial statements page: an income statement for the year to date, a chart of revenue and costs by month, and the balance sheet equation of assets, liabilities and equity.](.github/accounting-ledger.png)
+
 # @elements/accounting-ledger
 
 The books of a business: a double-entry general ledger with a chart of
@@ -5,7 +7,13 @@ accounts, journal entries, the income statement, balance sheet and cash flow
 statement, and an import step that turns bank and payment processor
 transactions into journal entries. Money is an integer number of cents.
 
-Its page: https://elements.dev/packages/@elements/accounting-ledger
+Install [Elements](https://elements.dev), then add this package to your app:
+
+```bash Terminal
+elements install @elements/accounting-ledger
+```
+
+Or tell your agent to add `@elements/accounting-ledger` to your app.
 
 ## Integration
 
